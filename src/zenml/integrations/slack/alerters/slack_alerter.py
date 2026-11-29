@@ -337,10 +337,8 @@ class SlackAlerter(BaseAlerter):
             timestamp = response["ts"]
 
             # Wait for a response
-            start_time = time.time()
-
-            timeout = self._get_timeout_duration()
-            while time.time() - start_time < timeout:
+            deadline = time.monotonic() + self._get_timeout_duration()
+            while time.monotonic() < deadline:
                 try:
                     history = client.conversations_history(
                         channel=slack_channel_id, oldest=timestamp
@@ -353,11 +351,15 @@ class SlackAlerter(BaseAlerter):
                     retry_after = int(
                         error.response.headers.get("Retry-After", 1)
                     )
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    delay = min(retry_after, remaining)
                     logger.warning(
                         "Slack rate limit hit while waiting for a response; "
-                        f"retrying in {retry_after} seconds."
+                        f"pausing polling for {delay:g} seconds."
                     )
-                    time.sleep(retry_after)
+                    time.sleep(delay)
                     continue
                 for msg in history["messages"]:
                     if "ts" in msg and "user" in msg:
