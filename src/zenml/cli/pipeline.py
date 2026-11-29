@@ -16,11 +16,13 @@
 import json
 import os
 from datetime import timedelta
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Optional, Tuple, Union, cast
 from uuid import UUID
 
 import click
+from rich.markup import escape as rich_escape
 
+from zenml.cli import pipeline_run_display
 from zenml.cli import utils as cli_utils
 from zenml.cli.cli import TagGroup, cli
 from zenml.cli.utils import OutputFormat, fetch_snapshot, list_options
@@ -48,7 +50,7 @@ from zenml.models import (
 )
 from zenml.pipelines.pipeline_definition import Pipeline
 from zenml.utils import run_utils, source_utils, uuid_utils
-from zenml.utils.dashboard_utils import get_deployment_url
+from zenml.utils.dashboard_utils import get_deployment_url, get_run_url
 from zenml.utils.json_utils import parse_value_for_schema
 from zenml.utils.time_utils import utc_now
 from zenml.utils.yaml_utils import write_yaml
@@ -910,6 +912,193 @@ def list_pipeline_runs(
         output_format,
         cli_utils.generate_pipeline_run_row,
         empty_message="No pipeline runs found for this filter.",
+    )
+
+
+@runs.command(
+    "describe",
+    help="Describe a pipeline run, including parameters, steps, metadata, "
+    "and output artifacts.",
+)
+@click.argument("run_name_or_id", type=str, required=True)
+@click.option(
+    "--output",
+    "-o",
+    "output_format",
+    type=click.Choice(["table", "json", "yaml"], case_sensitive=False),
+    default=None,
+    help="Output format (table, json, yaml). Uses ZENML_DEFAULT_OUTPUT if "
+    "set, otherwise defaults to 'table'.",
+)
+def describe_pipeline_run(
+    run_name_or_id: str,
+    output_format: Optional[str] = None,
+) -> None:
+    """Describe a single pipeline run.
+
+    Args:
+        run_name_or_id: Name, ID, or prefix of the pipeline run to describe.
+        output_format: Output format (`table`, `json`, or `yaml`).
+    """
+    describe_format = pipeline_run_display.resolve_describe_format(
+        output_format
+    )
+    client = Client()
+    try:
+        with console.status(
+            f"Describing pipeline run '{rich_escape(run_name_or_id)}'..."
+        ):
+            run = client.get_pipeline_run(
+                name_id_or_prefix=run_name_or_id,
+                hydrate=True,
+            )
+            steps_by_run = pipeline_run_display.fetch_steps_for_runs(
+                client=client,
+                runs=[run],
+            )
+    except (KeyError, ValueError) as err:
+        cli_utils.exception(err)
+
+    description = pipeline_run_display.build_run_description(
+        run=run,
+        steps=steps_by_run.get(run.id, []),
+        dashboard_url=get_run_url(run),
+    )
+    pipeline_run_display.render_run_description(
+        description=description,
+        output_format=describe_format,
+    )
+
+
+@runs.command(
+    "compare",
+    help="Compare parameters and metrics across multiple pipeline runs.",
+)
+@click.argument("runs_or_ids", nargs=-1, type=str)
+@click.option(
+    "--pipeline",
+    "-p",
+    "pipeline_name_or_id",
+    type=str,
+    required=False,
+    default=None,
+    help="Pipeline name or ID whose recent runs should be compared.",
+)
+@click.option(
+    "--last",
+    "-n",
+    "last_n",
+    type=click.IntRange(min=2, max=pipeline_run_display.MAX_COMPARE_LAST_N),
+    required=False,
+    default=None,
+    help="Number of recent runs to compare (requires --pipeline; defaults to 5).",
+)
+@click.option(
+    "--status",
+    type=click.Choice(
+        [s.value for s in ExecutionStatus], case_sensitive=False
+    ),
+    required=False,
+    default=None,
+    help="Filter recent runs by execution status (requires --pipeline).",
+)
+@click.option(
+    "--metrics",
+    "-m",
+    "metrics",
+    type=str,
+    multiple=True,
+    help="Metadata keys to compare (comma-separated or repeated). Accepts "
+    "bare keys (e.g. `accuracy`) or step-qualified keys (e.g. "
+    "`evaluate::accuracy`).",
+)
+@click.option(
+    "--all-params",
+    is_flag=True,
+    default=False,
+    help="Show all parameters, including those identical across runs.",
+)
+@click.option(
+    "--output",
+    "-o",
+    "output_format",
+    type=click.Choice(
+        ["table", "json", "yaml", "csv", "tsv"], case_sensitive=False
+    ),
+    default=None,
+    help="Output format (table, json, yaml, csv, tsv). Uses "
+    "ZENML_DEFAULT_OUTPUT if set, otherwise defaults to 'table'.",
+)
+def compare_pipeline_runs(
+    runs_or_ids: Tuple[str, ...],
+    pipeline_name_or_id: Optional[str] = None,
+    last_n: Optional[int] = None,
+    status: Optional[str] = None,
+    metrics: Tuple[str, ...] = (),
+    all_params: bool = False,
+    output_format: Optional[str] = None,
+) -> None:
+    """Compare parameters and metadata metrics across multiple pipeline runs.
+
+    Args:
+        runs_or_ids: Explicit run names, IDs, or prefixes to compare.
+        pipeline_name_or_id: Pipeline name or ID when selecting recent runs.
+        last_n: Number of recent runs to compare for `--pipeline`.
+        status: Optional execution status filter when using `--pipeline`.
+        metrics: Optional metadata keys to include in the comparison.
+        all_params: If True, include parameters that are identical across runs.
+        output_format: Output format (`table`, `json`, `yaml`, `csv`, or `tsv`).
+    """
+    pipeline_run_display.validate_compare_arguments(
+        runs_or_ids=runs_or_ids,
+        pipeline_name_or_id=pipeline_name_or_id,
+        last_n=last_n,
+        status=status,
+    )
+    resolved_format: OutputFormat = cast(
+        OutputFormat,
+        output_format
+        if output_format is not None
+        else cli_utils.get_default_output_format(),
+    )
+    metric_filters = pipeline_run_display.parse_metric_filters(metrics)
+
+    client = Client()
+    try:
+        with console.status("Fetching pipeline runs for comparison..."):
+            resolved_runs = pipeline_run_display.resolve_runs_for_comparison(
+                client=client,
+                runs_or_ids=runs_or_ids,
+                pipeline_name_or_id=pipeline_name_or_id,
+                last_n=last_n,
+                status=status,
+            )
+            steps_by_run = pipeline_run_display.fetch_steps_for_runs(
+                client=client,
+                runs=resolved_runs,
+            )
+    except (KeyError, ValueError) as err:
+        cli_utils.exception(err)
+
+    comparison, unmatched_metrics = pipeline_run_display.build_run_comparison(
+        runs=resolved_runs,
+        steps_by_run=steps_by_run,
+        metric_filters=metric_filters or None,
+        include_all_params=all_params,
+    )
+    if unmatched_metrics:
+        escaped_unmatched = ", ".join(
+            rich_escape(metric) for metric in unmatched_metrics
+        )
+        cli_utils.warning(
+            f"Requested metric(s) not found in the compared runs: "
+            f"{escaped_unmatched}"
+        )
+
+    pipeline_run_display.render_run_comparison(
+        comparison=comparison,
+        output_format=resolved_format,
+        include_all_params=all_params,
     )
 
 
