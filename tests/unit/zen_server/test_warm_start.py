@@ -274,7 +274,7 @@ def test_port_uvicorn_rejects_is_refused(arguments: list[str]) -> None:
         warm_start._parse_port(arguments)
 
 
-@pytest.mark.parametrize("arguments", [[], ["app", "--host", "0.0.0.0"]])
+@pytest.mark.parametrize("arguments", [[], ["app", "--host", "127.0.0.1"]])
 def test_missing_port_is_refused(arguments: list[str]) -> None:
     """Starting without a port must fail clearly, not pick one."""
     with pytest.raises(ValueError, match="Missing --port argument."):
