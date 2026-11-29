@@ -192,3 +192,104 @@ def test_failed_identity_asks_back_off(
     )
 
     assert sleeps == [2, 4, 8, 16, 32, 60, 60]
+
+
+def _http_error(status_code: int) -> requests.HTTPError:
+    response = requests.Response()
+    response.status_code = status_code
+    return requests.HTTPError(response=response)
+
+
+@pytest.mark.parametrize(
+    ("expires_in", "min_leeway", "max_leeway"),
+    [(3600, 60, 300), (60, 6, 15)],
+)
+def test_token_renewals_spread_before_expiry(
+    monkeypatch: pytest.MonkeyPatch,
+    expires_in: int,
+    min_leeway: float,
+    max_leeway: float,
+) -> None:
+    """Slots started together must not all log in again at the same moment."""
+    for variable in (
+        "ZENML_SERVER_PRO_API_URL",
+        "ZENML_SERVER_PRO_WORKSPACE_ID",
+        "ZENML_SERVER_PRO_OAUTH2_CLIENT_SECRET",
+        "ZENML_SERVER_PRO_OAUTH2_AUDIENCE",
+    ):
+        monkeypatch.setenv(variable, "value")
+    monkeypatch.setattr(
+        warm_start, "time", SimpleNamespace(monotonic=lambda: 0.0)
+    )
+    login = SimpleNamespace(
+        raise_for_status=lambda: None,
+        json=lambda: {"access_token": "token", "expires_in": expires_in},
+    )
+    api = warm_start._ProApi()
+    api._session = SimpleNamespace(post=lambda *args, **kwargs: login)
+
+    leeways = set()
+    for _ in range(100):
+        api._token = None
+        api._authorization()
+        leeways.add(expires_in - api._token_expires_at)
+
+    assert min_leeway <= min(leeways)
+    assert max(leeways) <= max_leeway
+    assert len(leeways) > 1
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["app", "--port", "8080"],
+        ["app", "--port=8080"],
+        ["-p", "8080", "app"],
+        ["-p=8080"],
+    ],
+)
+def test_port_is_read_in_every_form(arguments: list[str]) -> None:
+    """The waiting server must hold the same port uvicorn will take."""
+    assert warm_start._parse_port(arguments) == 8080
+
+
+@pytest.mark.parametrize(
+    "arguments", [[], ["--host", "0.0.0.0"], ["--port"], ["--port="]]
+)
+def test_missing_port_is_refused(arguments: list[str]) -> None:
+    """Starting without a port must fail clearly, not pick one."""
+    with pytest.raises(ValueError, match="Missing --port argument."):
+        warm_start._parse_port(arguments)
+
+
+@pytest.mark.parametrize(
+    ("failures", "expected_reports", "expected_sleeps"),
+    [([404], 1, []), ([500, 500], 3, [2, 4])],
+)
+def test_ready_report_stops_only_when_the_workspace_is_gone(
+    monkeypatch: pytest.MonkeyPatch,
+    failures: list[int],
+    expected_reports: int,
+    expected_sleeps: list[float],
+) -> None:
+    """A deleted workspace can never open, but an API error can pass."""
+    sleeps: list[float] = []
+    answers = iter(failures)
+    reports = []
+
+    def report_ready() -> None:
+        reports.append(True)
+        for status_code in answers:
+            raise _http_error(status_code)
+
+    monkeypatch.setattr(
+        warm_start, "time", SimpleNamespace(sleep=sleeps.append)
+    )
+    monkeypatch.setattr(warm_start, "_is_serving", lambda port: True)
+
+    warm_start._report_when_serving(
+        port=1, api=SimpleNamespace(report_ready=report_ready)
+    )
+
+    assert len(reports) == expected_reports
+    assert sleeps == expected_sleeps

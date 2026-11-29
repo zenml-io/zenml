@@ -22,13 +22,14 @@ restart, which then doesn't wait.
 
 import importlib
 import os
+import random
 import signal
 import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import FrameType
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional, Sequence
 from uuid import UUID
 
 import requests
@@ -117,9 +118,13 @@ class _ProApi:
             response.raise_for_status()
             token = response.json()
             self._token = token["access_token"]
-            self._token_expires_at = (
-                time.monotonic() + token["expires_in"] - 60
-            )
+            expires_in = float(token["expires_in"])
+            # Renew at a random time before expiry, so that slots started
+            # together don't all log in again at once.
+            min_leeway = min(60.0, expires_in * 0.1)
+            max_leeway = max(min_leeway, min(300.0, expires_in * 0.25))
+            leeway = random.uniform(min_leeway, max_leeway)
+            self._token_expires_at = time.monotonic() + expires_in - leeway
         return {"Authorization": f"Bearer {self._token}"}
 
     def _request(self, method: str, path: str) -> requests.Response:
@@ -194,8 +199,13 @@ class _WaitingHandler(BaseHTTPRequestHandler):
     timeout = 5
 
     def do_GET(self) -> None:
-        """Answer a health or readiness check, and refuse anything else."""
-        assert isinstance(self.server, _WaitingServer)
+        """Answer a health or readiness check, and refuse anything else.
+
+        Raises:
+            RuntimeError: If the handler isn't served by a waiting server.
+        """
+        if not isinstance(self.server, _WaitingServer):
+            raise RuntimeError("The handler needs a waiting server.")
         path = self.path.split("?", 1)[0]
         healthy = path == "/health" or (
             path == "/ready" and self.server.answer_ready
@@ -354,7 +364,8 @@ def _report_when_serving(port: int, api: _ProApi) -> None:
 
     The browser opens the workspace on this report, so it waits for the port.
     Doing it during server startup would be too early. Nothing else can open
-    the workspace, so this doesn't give up while the process lives.
+    the workspace, so this doesn't give up while the process lives, unless the
+    API says the workspace no longer exists.
 
     Args:
         port: The port of the server.
@@ -368,16 +379,46 @@ def _report_when_serving(port: int, api: _ProApi) -> None:
         try:
             api.report_ready()
             return
+        except requests.HTTPError as e:
+            if e.response is not None and e.response.status_code == 404:
+                logger.warning(
+                    "Not reporting the server as ready: the workspace was "
+                    "deleted."
+                )
+                return
+            logger.warning("Could not report the server as ready: %s", e)
         except Exception as e:
             logger.warning("Could not report the server as ready: %s", e)
         time.sleep(retry_interval)
         retry_interval = min(retry_interval * 2, RETRY_MAX_INTERVAL_SECONDS)
 
 
+def _parse_port(arguments: Sequence[str]) -> int:
+    """Find the port in the `uvicorn` arguments.
+
+    Args:
+        arguments: The command line arguments.
+
+    Returns:
+        The port.
+
+    Raises:
+        ValueError: If no port is given.
+    """
+    for index, argument in enumerate(arguments):
+        flag, equals, value = argument.partition("=")
+        if flag in ("--port", "-p"):
+            if not equals and index + 1 < len(arguments):
+                value = arguments[index + 1]
+            if value:
+                return int(value)
+    raise ValueError("Missing --port argument.")
+
+
 def main() -> None:
     """Start a server in the same way as `uvicorn` would, once it has an identity."""
     arguments = sys.argv[1:]
-    port = int(arguments[arguments.index("--port") + 1])
+    port = _parse_port(arguments)
 
     api = wait_for_identity(
         port,
