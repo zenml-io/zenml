@@ -16,13 +16,17 @@
 import os
 import subprocess
 import sys
+from itertools import repeat
 from types import SimpleNamespace
+from typing import Iterable, Iterator, Union
 from unittest.mock import MagicMock
 from uuid import uuid4
 
+import click
 import pytest
 import requests
 from pydantic import ValidationError
+from uvicorn.main import main as uvicorn_main
 
 from zenml.zen_server import warm_start
 from zenml.zen_server.warm_start import WorkspaceIdentity
@@ -194,10 +198,14 @@ def test_failed_identity_asks_back_off(
     assert sleeps == [2, 4, 8, 16, 32, 60, 60]
 
 
-def _http_error(status_code: int) -> requests.HTTPError:
-    response = requests.Response()
-    response.status_code = status_code
-    return requests.HTTPError(response=response)
+def _set_pro_api_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    for variable in (
+        "ZENML_SERVER_PRO_API_URL",
+        "ZENML_SERVER_PRO_WORKSPACE_ID",
+        "ZENML_SERVER_PRO_OAUTH2_CLIENT_SECRET",
+        "ZENML_SERVER_PRO_OAUTH2_AUDIENCE",
+    ):
+        monkeypatch.setenv(variable, "value")
 
 
 @pytest.mark.parametrize(
@@ -211,13 +219,7 @@ def test_token_renewals_spread_before_expiry(
     max_leeway: float,
 ) -> None:
     """Slots started together must not all log in again at the same moment."""
-    for variable in (
-        "ZENML_SERVER_PRO_API_URL",
-        "ZENML_SERVER_PRO_WORKSPACE_ID",
-        "ZENML_SERVER_PRO_OAUTH2_CLIENT_SECRET",
-        "ZENML_SERVER_PRO_OAUTH2_AUDIENCE",
-    ):
-        monkeypatch.setenv(variable, "value")
+    _set_pro_api_environment(monkeypatch)
     monkeypatch.setattr(
         warm_start, "time", SimpleNamespace(monotonic=lambda: 0.0)
     )
@@ -244,52 +246,114 @@ def test_token_renewals_spread_before_expiry(
     [
         ["app", "--port", "8080"],
         ["app", "--port=8080"],
-        ["-p", "8080", "app"],
-        ["-p=8080"],
+        ["--port", "8000", "app", "--port", "8080"],
+        ["--port=8000", "app", "--port=8080"],
     ],
 )
-def test_port_is_read_in_every_form(arguments: list[str]) -> None:
+def test_port_is_the_one_uvicorn_binds(arguments: list[str]) -> None:
     """The waiting server must hold the same port uvicorn will take."""
-    assert warm_start._parse_port(arguments) == 8080
+    context = uvicorn_main.make_context("uvicorn", list(arguments))
+
+    assert warm_start._parse_port(arguments) == context.params["port"] == 8080
 
 
 @pytest.mark.parametrize(
-    "arguments", [[], ["--host", "0.0.0.0"], ["--port"], ["--port="]]
+    "arguments",
+    [
+        ["app", "--port"],
+        ["app", "--port="],
+        ["app", "-p", "8080"],
+        ["app", "-p=8080"],
+    ],
 )
+def test_port_uvicorn_rejects_is_refused(arguments: list[str]) -> None:
+    """Holding a port uvicorn won't start on would hide the failure."""
+    with pytest.raises(click.UsageError):
+        uvicorn_main.make_context("uvicorn", list(arguments))
+    with pytest.raises(ValueError, match="Missing --port argument."):
+        warm_start._parse_port(arguments)
+
+
+@pytest.mark.parametrize("arguments", [[], ["app", "--host", "0.0.0.0"]])
 def test_missing_port_is_refused(arguments: list[str]) -> None:
     """Starting without a port must fail clearly, not pick one."""
     with pytest.raises(ValueError, match="Missing --port argument."):
         warm_start._parse_port(arguments)
 
 
+def _response(status_code: int) -> requests.Response:
+    response = requests.Response()
+    response.status_code = status_code
+    response._content = b'{"access_token": "token", "expires_in": 3600}'
+    return response
+
+
 @pytest.mark.parametrize(
-    ("failures", "expected_reports", "expected_sleeps"),
-    [([404], 1, []), ([500, 500], 3, [2, 4])],
+    ("logins", "readies", "reported", "expected_sleeps"),
+    [
+        ([404, 200], [200], True, [2]),
+        ([200], [404], False, []),
+        (
+            [200],
+            [500, 429, requests.ConnectionError("API is down"), 200],
+            True,
+            [2, 4, 8],
+        ),
+        (repeat(200), repeat(401), False, [2, 4, 8, 16]),
+        (repeat(401), [], False, [2, 4, 8, 16]),
+        (
+            [200] * 6,
+            [401, 401, 500, *[401] * 8, 200],
+            True,
+            [2, 4, 8, 16, 32, 60],
+        ),
+    ],
+    ids=[
+        "login-404-retries",
+        "ready-404-stops",
+        "transient-errors-retry",
+        "ready-401-stops",
+        "login-401-stops",
+        "other-error-resets-401-count",
+    ],
 )
 def test_ready_report_stops_only_when_the_workspace_is_gone(
     monkeypatch: pytest.MonkeyPatch,
-    failures: list[int],
-    expected_reports: int,
+    logins: Iterable[Union[int, Exception]],
+    readies: Iterable[Union[int, Exception]],
+    reported: bool,
     expected_sleeps: list[float],
 ) -> None:
     """A deleted workspace can never open, but an API error can pass."""
     sleeps: list[float] = []
-    answers = iter(failures)
-    reports = []
+    ready_statuses = []
+    login_answers = iter(logins)
+    ready_answers = iter(readies)
 
-    def report_ready() -> None:
-        reports.append(True)
-        for status_code in answers:
-            raise _http_error(status_code)
+    def answer(answers: Iterator[Union[int, Exception]]) -> requests.Response:
+        item = next(answers)
+        if isinstance(item, Exception):
+            raise item
+        return _response(item)
 
+    def ready(*args: object, **kwargs: object) -> requests.Response:
+        response = answer(ready_answers)
+        ready_statuses.append(response.status_code)
+        return response
+
+    _set_pro_api_environment(monkeypatch)
     monkeypatch.setattr(
-        warm_start, "time", SimpleNamespace(sleep=sleeps.append)
+        warm_start,
+        "time",
+        SimpleNamespace(monotonic=lambda: 0.0, sleep=sleeps.append),
     )
     monkeypatch.setattr(warm_start, "_is_serving", lambda port: True)
-
-    warm_start._report_when_serving(
-        port=1, api=SimpleNamespace(report_ready=report_ready)
+    api = warm_start._ProApi()
+    api._session = SimpleNamespace(
+        post=lambda *args, **kwargs: answer(login_answers), request=ready
     )
 
-    assert len(reports) == expected_reports
+    warm_start._report_when_serving(port=1, api=api)
+
+    assert (200 in ready_statuses) == reported
     assert sleeps == expected_sleeps

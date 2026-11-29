@@ -46,6 +46,9 @@ WORKER_ASK_INTERVAL_SECONDS = 10.0
 HTTP_TIMEOUT_SECONDS = 10
 SERVING_CHECK_INTERVAL_SECONDS = 0.25
 RETRY_MAX_INTERVAL_SECONDS = 60.0
+# The API answers 401 for a deleted workspace even after a fresh login, so
+# rejected credentials stop the ready report after this many attempts in a row.
+MAX_UNAUTHORIZED_READY_ATTEMPTS = 5
 MAX_WAITING_THREADS = 32
 # What `zenml.zen_server.zen_server_api` imports, except its routers: they
 # import `zenml.zen_server.auth`, which reads the server settings when
@@ -83,6 +86,10 @@ class WorkspaceIdentity(BaseModel):
         if self.claimed and self.organization_id is None:
             raise ValueError("A claimed workspace must have an organization.")
         return self
+
+
+class _WorkspaceGoneError(Exception):
+    """The ZenML Pro API doesn't know the workspace of this process."""
 
 
 class _ProApi:
@@ -127,7 +134,7 @@ class _ProApi:
             self._token_expires_at = time.monotonic() + expires_in - leeway
         return {"Authorization": f"Bearer {self._token}"}
 
-    def _request(self, method: str, path: str) -> requests.Response:
+    def _send(self, method: str, path: str) -> requests.Response:
         """Send a request, logging in again if the token was rejected.
 
         Args:
@@ -135,7 +142,7 @@ class _ProApi:
             path: The path under this workspace.
 
         Returns:
-            The successful response.
+            The response, which may be an error.
         """
         url = f"{self._url}/workspaces/{self._workspace_id}/{path}"
         response = self._session.request(
@@ -152,6 +159,19 @@ class _ProApi:
                 headers=self._authorization(),
                 timeout=HTTP_TIMEOUT_SECONDS,
             )
+        return response
+
+    def _request(self, method: str, path: str) -> requests.Response:
+        """Send a request and fail on an error response.
+
+        Args:
+            method: The HTTP method.
+            path: The path under this workspace.
+
+        Returns:
+            The successful response.
+        """
+        response = self._send(method, path)
         response.raise_for_status()
         return response
 
@@ -166,8 +186,15 @@ class _ProApi:
         )
 
     def report_ready(self) -> None:
-        """Tell the ZenML Pro API that this server is taking requests."""
-        self._request("POST", "ready")
+        """Tell the ZenML Pro API that this server is taking requests.
+
+        Raises:
+            _WorkspaceGoneError: If the API doesn't know this workspace.
+        """
+        response = self._send("POST", "ready")
+        if response.status_code == 404:
+            raise _WorkspaceGoneError()
+        response.raise_for_status()
 
 
 class _WaitingServer(ThreadingHTTPServer):
@@ -365,7 +392,7 @@ def _report_when_serving(port: int, api: _ProApi) -> None:
     The browser opens the workspace on this report, so it waits for the port.
     Doing it during server startup would be too early. Nothing else can open
     the workspace, so this doesn't give up while the process lives, unless the
-    API says the workspace no longer exists.
+    API says the workspace no longer exists or keeps rejecting its credentials.
 
     Args:
         port: The port of the server.
@@ -375,26 +402,41 @@ def _report_when_serving(port: int, api: _ProApi) -> None:
         time.sleep(SERVING_CHECK_INTERVAL_SECONDS)
 
     retry_interval = ASK_INTERVAL_SECONDS
+    unauthorized_attempts = 0
     while True:
         try:
             api.report_ready()
             return
-        except requests.HTTPError as e:
-            if e.response is not None and e.response.status_code == 404:
-                logger.warning(
-                    "Not reporting the server as ready: the workspace was "
-                    "deleted."
-                )
-                return
-            logger.warning("Could not report the server as ready: %s", e)
+        except _WorkspaceGoneError:
+            logger.warning(
+                "Not reporting the server as ready: the workspace was deleted."
+            )
+            return
         except Exception as e:
             logger.warning("Could not report the server as ready: %s", e)
+            unauthorized = (
+                isinstance(e, requests.HTTPError)
+                and e.response is not None
+                and e.response.status_code == 401
+            )
+            unauthorized_attempts = (
+                unauthorized_attempts + 1 if unauthorized else 0
+            )
+            if unauthorized_attempts >= MAX_UNAUTHORIZED_READY_ATTEMPTS:
+                logger.warning(
+                    "Not reporting the server as ready: the workspace "
+                    "credentials were rejected %d times in a row.",
+                    unauthorized_attempts,
+                )
+                return
         time.sleep(retry_interval)
         retry_interval = min(retry_interval * 2, RETRY_MAX_INTERVAL_SECONDS)
 
 
 def _parse_port(arguments: Sequence[str]) -> int:
     """Find the port in the `uvicorn` arguments.
+
+    Like `uvicorn`, the last `--port` wins.
 
     Args:
         arguments: The command line arguments.
@@ -405,14 +447,19 @@ def _parse_port(arguments: Sequence[str]) -> int:
     Raises:
         ValueError: If no port is given.
     """
+    port = None
     for index, argument in enumerate(arguments):
         flag, equals, value = argument.partition("=")
-        if flag in ("--port", "-p"):
-            if not equals and index + 1 < len(arguments):
-                value = arguments[index + 1]
-            if value:
-                return int(value)
-    raise ValueError("Missing --port argument.")
+        if flag != "--port":
+            continue
+        if not equals and index + 1 < len(arguments):
+            value = arguments[index + 1]
+        if not value:
+            raise ValueError("Missing --port argument.")
+        port = int(value)
+    if port is None:
+        raise ValueError("Missing --port argument.")
+    return port
 
 
 def main() -> None:
