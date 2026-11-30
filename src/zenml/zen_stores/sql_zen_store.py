@@ -1221,6 +1221,8 @@ class SqlZenStore(BaseZenStore):
     _cached_onboarding_state: Optional[Set[str]] = None
     _default_user: Optional[UserResponse] = None
     _resource_pools: Optional[ResourcePoolsSQLStoreInterface] = None
+    _env_pro_config: Optional[ServerProConfiguration] = None
+    _confirmed_pro_identity: Optional[ServerProIdentity] = None
 
     @property
     def secrets_store(self) -> "BaseSecretsStore":
@@ -1982,25 +1984,55 @@ class SqlZenStore(BaseZenStore):
 
         A server deployed without an organization learns its identity at its
         first sign-in and reads it from the database, so every process of the
-        workspace sees it. A server deployed with an organization never reads
-        the stored identity.
+        workspace sees it. Once a read of the stored row confirms it, the
+        process keeps it in memory: a workspace never moves to another
+        organization, and only its names can change. A server deployed with
+        an organization never reads the stored identity.
 
         Returns:
             The ZenML Pro configuration, with the learned identity if the
             environment has none.
         """
-        pro_config = super().get_pro_config()
+        pro_config = self._get_env_pro_config()
         if pro_config.organization_id is not None:
             return pro_config
 
-        with Session(self.engine) as session:
-            identity = self._get_server_settings(
-                session=session
-            ).get_pro_identity(workspace_id=pro_config.workspace_id)
-
-        if identity is None:
+        if self._confirmed_pro_identity is None:
+            self._confirmed_pro_identity = self._read_pro_identity(
+                pro_config.workspace_id
+            )
+        if self._confirmed_pro_identity is None:
             return pro_config
-        return pro_config.with_learned_identity(identity)
+        return pro_config.with_learned_identity(self._confirmed_pro_identity)
+
+    def _get_env_pro_config(self) -> ServerProConfiguration:
+        """Get the ZenML Pro configuration from the environment.
+
+        The environment does not change while the process runs, so it is
+        parsed once.
+
+        Returns:
+            The ZenML Pro configuration from the environment.
+        """
+        if self._env_pro_config is None:
+            self._env_pro_config = super().get_pro_config()
+        return self._env_pro_config
+
+    def _read_pro_identity(
+        self, workspace_id: UUID
+    ) -> Optional[ServerProIdentity]:
+        """Read the ZenML Pro identity stored for a workspace.
+
+        Args:
+            workspace_id: The ZenML Pro workspace the server serves.
+
+        Returns:
+            The stored identity, or None if none was stored for the workspace.
+        """
+        with Session(self.engine) as session:
+            return self._get_server_settings(session=session).get_pro_identity(
+                workspace_id=workspace_id
+            )
 
     def learn_pro_identity(self, identity: ServerProIdentity) -> None:
         """Store the ZenML Pro identity reported for this server's workspace.
@@ -2015,19 +2047,25 @@ class SqlZenStore(BaseZenStore):
 
         Raises:
             IllegalOperationError: If the identity names another organization
-                than the one stored for this workspace. The stored identity is
-                removed, so no process attributes work to either organization
-                until an authorized sign-in stores one again.
+                than the one stored for this workspace. A workspace never
+                moves to another organization, so nothing is changed.
         """
-        pro_config = super().get_pro_config()
-        if pro_config.organization_id is not None:
+        pro_config = self._get_env_pro_config()
+        if (
+            pro_config.organization_id is not None
+            or self._confirmed_pro_identity == identity
+        ):
             return
 
         workspace_id = pro_config.workspace_id
+
         settings_table = ServerSettingsSchema
         with Session(self.engine) as session:
-            settings = self._get_server_settings(session=session)
-            if settings.get_pro_identity(workspace_id) == identity:
+            stored = self._get_server_settings(
+                session=session
+            ).get_pro_identity(workspace_id)
+            if stored == identity:
+                self._confirmed_pro_identity = stored
                 return
 
             first_learned = session.execute(
@@ -2046,47 +2084,33 @@ class SqlZenStore(BaseZenStore):
                 )
                 .execution_options(synchronize_session=False)
             )
-            names_refreshed = session.execute(
-                update(settings_table)
-                .where(
-                    col(settings_table.pro_workspace_id) == workspace_id,
-                    col(settings_table.pro_organization_id)
-                    == identity.organization_id,
-                )
-                .values(
-                    pro_organization_name=identity.organization_name,
-                    pro_workspace_name=identity.workspace_name,
-                )
-                .execution_options(synchronize_session=False)
-            )
-            conflict = (
-                first_learned.rowcount == 0  # type: ignore[attr-defined]
-                and names_refreshed.rowcount == 0  # type: ignore[attr-defined]
-            )
-            if conflict:
-                session.execute(
+            if first_learned.rowcount == 0:  # type: ignore[attr-defined]
+                names_refreshed = session.execute(
                     update(settings_table)
                     .where(
-                        col(settings_table.pro_workspace_id) == workspace_id
+                        col(settings_table.pro_workspace_id) == workspace_id,
+                        col(settings_table.pro_organization_id)
+                        == identity.organization_id,
                     )
                     .values(
-                        pro_workspace_id=None,
-                        pro_organization_id=None,
-                        pro_organization_name=None,
-                        pro_workspace_name=None,
+                        pro_organization_name=identity.organization_name,
+                        pro_workspace_name=identity.workspace_name,
                     )
                     .execution_options(synchronize_session=False)
                 )
+                if names_refreshed.rowcount == 0:  # type: ignore[attr-defined]
+                    session.rollback()
+                    raise IllegalOperationError(
+                        f"The ZenML Pro API reports organization "
+                        f"{identity.organization_id} for workspace "
+                        f"{workspace_id}, but this server belongs to another "
+                        f"organization. A workspace never moves to another "
+                        f"organization, so the sign-in is refused and the "
+                        f"stored identity is kept."
+                    )
             session.commit()
 
-        if conflict:
-            raise IllegalOperationError(
-                f"The ZenML Pro API reports organization "
-                f"{identity.organization_id} for workspace {workspace_id}, "
-                f"but this server stored another organization for it. The "
-                f"stored identity was removed; the next authorized sign-in "
-                f"stores it again."
-            )
+        self._confirmed_pro_identity = self._read_pro_identity(workspace_id)
 
     def get_server_settings(
         self, hydrate: bool = True

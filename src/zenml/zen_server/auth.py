@@ -1018,8 +1018,7 @@ def _require_pro_identity(reported: Optional[ServerProIdentity]) -> None:
         except IllegalOperationError as e:
             logger.error(str(e))
             raise AuthorizationException(
-                "The ZenML Pro organization of this workspace changed. Try "
-                "again."
+                "This workspace belongs to another ZenML Pro organization."
             )
     elif store.get_pro_config().organization_id is None:
         raise AuthorizationException(

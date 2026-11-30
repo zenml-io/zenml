@@ -25,6 +25,7 @@ import pytest
 import requests
 from fastapi import Request
 from pydantic import ValidationError
+from sqlalchemy import event
 
 from zenml.client import Client
 from zenml.config.server_config import ServerConfiguration
@@ -158,6 +159,33 @@ def readiness(query: str = "") -> int:
         middleware.skip_health_middleware(request, not_reached)
     )
     return int(response.status_code)
+
+
+def another_process(
+    pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> SqlZenStore:
+    """A store of another process on the same database, made the active one."""
+    store = SqlZenStore(
+        config=pro_server.store.config, skip_default_registrations=True
+    )
+    for module in (auth, server_utils):
+        monkeypatch.setattr(module, "zen_store", lambda: store)
+    return store
+
+
+def settings_reads(store: SqlZenStore) -> List[str]:
+    """Record every statement on the server settings table from now on."""
+    statements: List[str] = []
+    event.listen(
+        store.engine,
+        "before_cursor_execute",
+        lambda conn, cursor, statement, *args: (
+            statements.append(statement)
+            if "server_settings" in statement
+            else None
+        ),
+    )
+    return statements
 
 
 def stored_columns(store: SqlZenStore) -> Tuple[Any, ...]:
@@ -307,9 +335,10 @@ def test_a_database_restored_into_another_workspace_lends_it_no_owner(
     sign_in()
 
     monkeypatch.setenv("ZENML_SERVER_PRO_WORKSPACE_ID", str(uuid4()))
+    restored = another_process(pro_server, monkeypatch)
 
     assert server_utils.pro_config().organization_id is None
-    assert pro_server.store.get_store_info().pro_organization_id is None
+    assert restored.get_store_info().pro_organization_id is None
     with pytest.raises(IllegalOperationError):
         feature_gate_calls(pro_server)
     assert pro_server.control_plane.calls == []
@@ -321,24 +350,46 @@ def test_a_database_restored_into_another_workspace_lends_it_no_owner(
     assert server_utils.pro_config().organization_id == organization_id
 
 
-def test_a_conflicting_organization_stops_organization_scoped_work(
-    pro_server: SimpleNamespace,
+def test_a_conflicting_organization_is_refused_and_changes_nothing(
+    pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The sign-in is refused and no organization is used until a new one."""
-    pro_server.control_plane.claim(uuid4(), "org", "ws")
+    """A workspace never moves to another organization: the owner stays."""
+    organization_id = uuid4()
+    pro_server.control_plane.claim(organization_id, "org", "ws")
     sign_in()
+    stored = stored_columns(pro_server.store)
 
-    other_organization_id = uuid4()
-    pro_server.control_plane.claim(other_organization_id, "other", "ws")
+    pro_server.control_plane.claim(uuid4(), "other", "ws")
+    with pytest.raises(AuthorizationException):
+        sign_in()
+    another_process(pro_server, monkeypatch)
     with pytest.raises(AuthorizationException):
         sign_in()
 
-    assert server_utils.pro_config().organization_id is None
-    with pytest.raises(IllegalOperationError):
-        feature_gate_calls(pro_server)
+    assert stored_columns(pro_server.store) == stored
+    assert server_utils.pro_config().organization_id == organization_id
 
+
+def test_an_owned_process_reads_its_identity_from_memory(
+    pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unowned processes re-read the stored row; owned ones stop reading it."""
+    worker = SqlZenStore(
+        config=pro_server.store.config, skip_default_registrations=True
+    )
+    assert worker.get_pro_config().organization_id is None
+
+    organization_id = uuid4()
+    pro_server.control_plane.claim(organization_id, "org", "ws")
     sign_in()
-    assert server_utils.pro_config().organization_id == other_organization_id
+
+    assert worker.get_pro_config().organization_id == organization_id
+    reads = settings_reads(worker)
+    for _ in range(5):
+        assert worker.get_pro_config().organization_id == organization_id
+    monkeypatch.setattr(server_utils, "zen_store", lambda: worker)
+    feature_gate_calls(pro_server)
+    assert reads == []
 
 
 def test_static_pro_server_never_uses_a_learned_identity(
