@@ -27,7 +27,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Mapping, Optional, Sequence
+from typing import IO, Dict, List, Mapping, Optional, Sequence
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 FUZZ_ROOT = REPOSITORY_ROOT / "tests" / "fuzz"
@@ -352,17 +352,17 @@ def terminate_process(process: subprocess.Popen[bytes]) -> bool:
 
 
 def _stream_output(
-    pipe: object, log_file: object, stdout_stream: object
+    pipe: IO[bytes], log_file: IO[bytes], stdout_stream: IO[bytes]
 ) -> None:
     """Copy child output bytes to both the log file and console live."""
     while True:
-        chunk = pipe.read(4096)  # type: ignore[attr-defined]
+        chunk = pipe.read(4096)
         if not chunk:
             break
-        log_file.write(chunk)  # type: ignore[attr-defined]
-        log_file.flush()  # type: ignore[attr-defined]
-        stdout_stream.write(chunk)  # type: ignore[attr-defined]
-        stdout_stream.flush()  # type: ignore[attr-defined]
+        log_file.write(chunk)
+        log_file.flush()
+        stdout_stream.write(chunk)
+        stdout_stream.flush()
 
 
 def run_pytest(

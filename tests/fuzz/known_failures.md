@@ -14,9 +14,9 @@ ZenML's global `RequestValidationError` handler in `zen_server_api.py` returns `
 
 Tracked in [zenml-io/zenml#5269](https://github.com/zenml-io/zenml/issues/5269). `is_known_request_validation_422` skips response-schema conformance only for allowlisted operations returning status `422` with `["ValueError", "<str>"]`. Canary: `test_known_issue_5269_validation_error_uses_error_model`.
 
-## Unescaped SQL LIKE wildcards in `StrFilter`
+## Unescaped SQL LIKE wildcards in `StrFilter` (#5503)
 
-`StrFilter` passes raw pattern values directly into `column.like(...)` without escaping `%` or `_`. Generated filter strings omit `%` and `_` from `PORTABLE_TEXT` so literal oracle checks stay accurate, while `test_like_wildcards_in_contains_are_treated_literally` pins the current behavior as a strict `xfail` canary.
+Tracked in [zenml-io/zenml#5503](https://github.com/zenml-io/zenml/issues/5503). `StrFilter` passes raw pattern values directly into `column.like(...)` without escaping `%` or `_`. Generated filter strings omit `%` and `_` from `PORTABLE_TEXT` so literal oracle checks stay accurate, while `test_like_wildcards_in_contains_are_treated_literally` pins the current behavior as a strict `xfail` canary.
 
 ## Undocumented `400 Bad Request` domain errors
 

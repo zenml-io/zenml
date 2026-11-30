@@ -18,7 +18,7 @@ import os
 from typing import Dict, Generator, List, Union
 
 import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 from pydantic import ValidationError
 from sqlalchemy import Engine, delete
@@ -29,6 +29,7 @@ from tests.fuzz.filter_strategies import (
     PORTABLE_TEXT,
     FilterCase,
     FilterSpec,
+    RowValues,
     expected_ids,
     filter_cases,
 )
@@ -40,6 +41,7 @@ from zenml.models.v2.base.filter import (
     IntegerFilterOption,
     StringFilterOption,
 )
+from zenml.zen_stores.schemas import PipelineRunSchema
 
 
 class GeneratedFilter(BaseFilter):
@@ -99,6 +101,26 @@ def _execute_case(engine: Engine, case: FilterCase) -> List[int]:
 
 
 @given(case=filter_cases())
+@example(
+    case=FilterCase(
+        rows=[
+            RowValues(id=1, name="alpha", number=1),
+            RowValues(id=2, name=None, number=None),
+        ],
+        filters=[FilterSpec(column="name", operation="oneof", value=[])],
+        logical_operator="and",
+    )
+)
+@example(
+    case=FilterCase(
+        rows=[
+            RowValues(id=1, name="alpha", number=1),
+            RowValues(id=2, name=None, number=None),
+        ],
+        filters=[FilterSpec(column="name", operation="notoneof", value=[])],
+        logical_operator="and",
+    )
+)
 @settings(suppress_health_check=[HealthCheck.function_scoped_fixture])
 @pytest.mark.filterwarnings(r"ignore:Invoking and_\(\) without arguments")
 @pytest.mark.filterwarnings(r"ignore:Invoking or_\(\) without arguments")
@@ -135,10 +157,11 @@ def test_malformed_membership_values_fail_during_parsing(value: str) -> None:
     ),
     tag_names=st.lists(PORTABLE_TEXT, min_size=0, max_size=3),
 )
+@example(key="epoch", scalars=[1, 2], tag_names=["prod"])
 def test_real_pipeline_run_filter_parses_metadata_and_tags(
     key: str, scalars: List[Union[int, str]], tag_names: List[str]
 ) -> None:
-    """Real PipelineRunFilter accepts numeric run_metadata lists and tags."""
+    """Real PipelineRunFilter builds queries for numeric metadata and tags."""
     metadata_expr = f"{key}:oneof:{json.dumps(scalars)}"
     tag_expr = f"oneof:{json.dumps(tag_names)}"
     run_filter = PipelineRunFilter(
@@ -147,12 +170,14 @@ def test_real_pipeline_run_filter_parses_metadata_and_tags(
     )
     assert run_filter.run_metadata == metadata_expr
     assert run_filter.tags == tag_expr
+    custom_filters = run_filter.get_custom_filters(PipelineRunSchema)
+    assert len(custom_filters) == 2
 
 
 @pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
-    reason="StrFilter.contains passes raw '%'/'_' to SQL LIKE without escaping",
+    reason="zenml-io/zenml#5503: StrFilter.contains passes raw '%'/'_' to SQL LIKE without escaping",
 )
 def test_like_wildcards_in_contains_are_treated_literally(
     filter_engine: Engine,
