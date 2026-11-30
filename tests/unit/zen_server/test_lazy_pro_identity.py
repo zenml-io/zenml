@@ -139,14 +139,20 @@ def dashboard_redirect() -> str:
     return str(response.headers["location"])
 
 
-def readiness() -> int:
+def readiness(query: str = "") -> int:
     """Probe `/ready` through the middleware that answers it."""
 
     async def not_reached(request: Request) -> None:
         raise AssertionError("`/ready` is answered by the middleware.")
 
     request = Request(
-        {"type": "http", "method": "GET", "path": "/ready", "headers": []}
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/ready",
+            "query_string": query.encode(),
+            "headers": [],
+        }
     )
     response = asyncio.run(
         middleware.skip_health_middleware(request, not_reached)
@@ -364,7 +370,7 @@ def test_static_pro_server_never_uses_a_learned_identity(
     assert info.dashboard_url == f"{DASHBOARD}/workspaces/static-ws"
     assert dashboard_redirect() == f"{DASHBOARD}/workspaces/static-ws"
     pro_server.control_plane.reachable = False
-    assert readiness() == 200
+    assert readiness("check_control_plane=true") == 200
     entitlement, usage = feature_gate_calls(pro_server)
     assert entitlement[1].startswith(f"/organizations/{organization_id}/")
     assert usage[1]["organization_id"] == str(organization_id)
@@ -383,22 +389,26 @@ def test_pro_server_without_organization_or_opt_in_fails_at_start(
     assert error.value.errors()[0]["type"] == "missing"
 
 
-def test_unowned_server_is_ready_only_while_it_reaches_the_control_plane(
+def test_only_a_control_plane_readiness_probe_of_an_unowned_server_calls_it(
     pro_server: SimpleNamespace,
 ) -> None:
-    """Readiness checks the Pro API only when probed, and only until claimed."""
+    """Bare `/ready` stays local; the flagged probe checks until a claim."""
     control_plane = pro_server.control_plane
+    check = "check_control_plane=true"
+    control_plane.reachable = False
+
+    assert readiness() == 200
     assert control_plane.calls == []
 
-    control_plane.reachable = False
-    assert readiness() == 503
+    assert readiness(check) == 503
     control_plane.reachable = True
-    assert readiness() == 200
+    assert readiness(check) == 200
     assert [call for call, _ in control_plane.calls] == ["health", "health"]
 
     control_plane.claim(uuid4(), "org", "ws")
     sign_in()
     control_plane.calls.clear()
     control_plane.reachable = False
+    assert readiness(check) == 200
     assert readiness() == 200
     assert control_plane.calls == []

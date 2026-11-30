@@ -419,6 +419,11 @@ async def record_requests(request: Request, call_next: Any) -> Any:
     return response
 
 
+# Asked by the ZenML Pro API before it assigns an unowned server to a
+# workspace. The Kubernetes readiness probe asks for a bare `/ready`.
+CHECK_CONTROL_PLANE_QUERY = "check_control_plane"
+
+
 def _can_serve_first_sign_in() -> bool:
     """Check that a Pro server without an owner can reach the ZenML Pro API.
 
@@ -447,8 +452,10 @@ async def skip_health_middleware(request: Request, call_next: Any) -> Any:
         The response to the request.
     """
     path = get_request_path(request)
-    if path == READY and not await to_thread.run_sync(
-        _can_serve_first_sign_in
+    if (
+        path == READY
+        and request.query_params.get(CHECK_CONTROL_PLANE_QUERY) == "true"
+        and not await to_thread.run_sync(_can_serve_first_sign_in)
     ):
         return PlainTextResponse("not ready", status_code=503)
     if path in [HEALTH, READY]:

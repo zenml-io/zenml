@@ -25,8 +25,8 @@ logger = get_logger(__name__)
 
 _cloud_connection: Optional["ZenMLCloudConnection"] = None
 
-# Short enough to answer a readiness probe well within its own timeout.
-CONTROL_PLANE_HEALTH_TIMEOUT = 3
+# The ZenML Pro API gives its own readiness probes two seconds.
+CONTROL_PLANE_HEALTH_TIMEOUT = 1.0
 
 
 class ZenMLCloudConnection:
