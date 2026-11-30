@@ -16,7 +16,27 @@
 from typing import Any, Dict, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    ValidatorFunctionWrapHandler,
+    field_validator,
+)
+
+
+class ServerProIdentity(BaseModel):
+    """The ZenML Pro organization and names of the workspace a server serves.
+
+    A server deployed before its owner is known learns these from the ZenML
+    Pro API at its first sign-in. All fields are required, so an identity is
+    either complete or absent.
+    """
+
+    organization_id: UUID
+    organization_name: str = Field(min_length=1)
+    workspace_name: str = Field(min_length=1)
 
 
 class ExternalUserModel(BaseModel):
@@ -30,5 +50,30 @@ class ExternalUserModel(BaseModel):
     is_service_account: bool = False
     avatar_url: Optional[str] = None
     oidc_claims: Optional[Dict[str, Any]] = None
+    # Older ZenML Pro APIs leave out the workspace the server serves.
+    workspace: Optional[ServerProIdentity] = None
 
     model_config = ConfigDict(extra="ignore")
+
+    @field_validator("workspace", mode="wrap")
+    @classmethod
+    def _ignore_incomplete_workspace(
+        cls, value: Any, handler: ValidatorFunctionWrapHandler
+    ) -> Optional[ServerProIdentity]:
+        """Treat an incomplete workspace identity as a missing one.
+
+        A server with a configured organization never needs the identity, so
+        a malformed one must not refuse its users.
+
+        Args:
+            value: The workspace identity reported by the ZenML Pro API.
+            handler: The default validation handler.
+
+        Returns:
+            The workspace identity, or None if it is incomplete.
+        """
+        try:
+            identity: Optional[ServerProIdentity] = handler(value)
+        except ValidationError:
+            return None
+        return identity

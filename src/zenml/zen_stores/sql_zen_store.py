@@ -136,7 +136,10 @@ from zenml.config.pipeline_run_configuration import (
     ReplayRunConfiguration,
 )
 from zenml.config.secrets_store_config import SecretsStoreConfiguration
-from zenml.config.server_config import ServerConfiguration
+from zenml.config.server_config import (
+    ServerConfiguration,
+    ServerProConfiguration,
+)
 from zenml.config.source import Source
 from zenml.config.step_configurations import StepConfiguration, StepSpec
 from zenml.config.store_config import StoreConfiguration
@@ -328,6 +331,7 @@ from zenml.models import (
     ServerActivationRequest,
     ServerDatabaseType,
     ServerModel,
+    ServerProIdentity,
     ServerSettingsResponse,
     ServerSettingsUpdate,
     ServiceAccountFilter,
@@ -1972,6 +1976,117 @@ class SqlZenStore(BaseZenStore):
             raise RuntimeError("The server settings have not been initialized")
 
         return settings
+
+    def get_pro_config(self) -> ServerProConfiguration:
+        """Get the ZenML Pro configuration of this server.
+
+        A server deployed without an organization learns its identity at its
+        first sign-in and reads it from the database, so every process of the
+        workspace sees it. A server deployed with an organization never reads
+        the stored identity.
+
+        Returns:
+            The ZenML Pro configuration, with the learned identity if the
+            environment has none.
+        """
+        pro_config = super().get_pro_config()
+        if pro_config.organization_id is not None:
+            return pro_config
+
+        with Session(self.engine) as session:
+            identity = self._get_server_settings(
+                session=session
+            ).get_pro_identity(workspace_id=pro_config.workspace_id)
+
+        if identity is None:
+            return pro_config
+        return pro_config.with_learned_identity(identity)
+
+    def learn_pro_identity(self, identity: ServerProIdentity) -> None:
+        """Store the ZenML Pro identity reported for this server's workspace.
+
+        Only a server deployed without an organization stores one. The first
+        identity reported for the workspace sets its organization, later ones
+        refresh the names. Each write is conditional on what is stored, so
+        concurrent first sign-ins converge on one organization.
+
+        Args:
+            identity: The identity the ZenML Pro API reported.
+
+        Raises:
+            IllegalOperationError: If the identity names another organization
+                than the one stored for this workspace. The stored identity is
+                removed, so no process attributes work to either organization
+                until an authorized sign-in stores one again.
+        """
+        pro_config = super().get_pro_config()
+        if pro_config.organization_id is not None:
+            return
+
+        workspace_id = pro_config.workspace_id
+        settings_table = ServerSettingsSchema
+        with Session(self.engine) as session:
+            settings = self._get_server_settings(session=session)
+            if settings.get_pro_identity(workspace_id) == identity:
+                return
+
+            first_learned = session.execute(
+                update(settings_table)
+                .where(
+                    or_(
+                        col(settings_table.pro_workspace_id).is_(None),
+                        col(settings_table.pro_workspace_id) != workspace_id,
+                    )
+                )
+                .values(
+                    pro_workspace_id=workspace_id,
+                    pro_organization_id=identity.organization_id,
+                    pro_organization_name=identity.organization_name,
+                    pro_workspace_name=identity.workspace_name,
+                )
+                .execution_options(synchronize_session=False)
+            )
+            names_refreshed = session.execute(
+                update(settings_table)
+                .where(
+                    col(settings_table.pro_workspace_id) == workspace_id,
+                    col(settings_table.pro_organization_id)
+                    == identity.organization_id,
+                )
+                .values(
+                    pro_organization_name=identity.organization_name,
+                    pro_workspace_name=identity.workspace_name,
+                )
+                .execution_options(synchronize_session=False)
+            )
+            conflict = (
+                first_learned.rowcount == 0  # type: ignore[attr-defined]
+                and names_refreshed.rowcount == 0  # type: ignore[attr-defined]
+            )
+            if conflict:
+                session.execute(
+                    update(settings_table)
+                    .where(
+                        col(settings_table.pro_workspace_id) == workspace_id
+                    )
+                    .values(
+                        pro_workspace_id=None,
+                        pro_organization_id=None,
+                        pro_organization_name=None,
+                        pro_workspace_name=None,
+                    )
+                    .execution_options(synchronize_session=False)
+                )
+            session.commit()
+
+        if conflict:
+            raise IllegalOperationError(
+                f"The ZenML Pro API reports organization "
+                f"{identity.organization_id} for workspace {workspace_id}, "
+                f"but this server stored another organization for it. The "
+                f"stored identity was removed; the next authorized sign-in "
+                f"stores it again."
+            )
 
     def get_server_settings(
         self, hydrate: bool = True
@@ -14459,7 +14574,9 @@ class SqlZenStore(BaseZenStore):
         """
         default_project_enabled = True
         if ENV_ZENML_SERVER in os.environ:
-            from zenml.config.server_config import ServerConfiguration
+            from zenml.config.server_config import (
+                ServerConfiguration,
+            )
 
             if ServerConfiguration.get_server_config().is_pro_server:
                 default_project_enabled = False

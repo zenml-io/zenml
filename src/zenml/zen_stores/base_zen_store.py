@@ -29,7 +29,10 @@ from pydantic import BaseModel, ConfigDict, model_validator
 
 import zenml
 from zenml.config.global_config import GlobalConfiguration
-from zenml.config.server_config import ServerConfiguration
+from zenml.config.server_config import (
+    ServerConfiguration,
+    ServerProConfiguration,
+)
 from zenml.config.store_config import StoreConfiguration
 from zenml.constants import (
     DEFAULT_PROJECT_NAME,
@@ -384,6 +387,14 @@ class BaseZenStore(
 
         return active_project, active_stack
 
+    def get_pro_config(self) -> ServerProConfiguration:
+        """Get the ZenML Pro configuration of this server.
+
+        Returns:
+            The ZenML Pro configuration from the environment.
+        """
+        return ServerProConfiguration.get_server_config()
+
     def get_store_info(self, force_refresh: bool = False) -> ServerModel:
         """Get information about the store.
 
@@ -394,6 +405,10 @@ class BaseZenStore(
             Information about the store.
         """
         server_config = ServerConfiguration.get_server_config()
+        pro_config: Optional[ServerProConfiguration] = None
+        if server_config.is_pro_server:
+            pro_config = self.get_pro_config()
+            server_config = ServerConfiguration.get_server_config(pro_config)
         deployment_type = server_config.deployment_type
         auth_scheme = server_config.auth_scheme
         metadata = server_config.metadata
@@ -416,11 +431,7 @@ class BaseZenStore(
         )
 
         # Add ZenML Pro specific store information to the server model, if available.
-        if server_config.is_pro_server:
-            from zenml.config.server_config import ServerProConfiguration
-
-            pro_config = ServerProConfiguration.get_server_config()
-
+        if pro_config is not None:
             store_info.pro_api_url = pro_config.api_url
             store_info.pro_dashboard_url = pro_config.dashboard_url
             store_info.pro_organization_id = pro_config.organization_id

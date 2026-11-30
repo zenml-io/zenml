@@ -22,6 +22,7 @@ from sqlalchemy import TEXT, Column
 from sqlmodel import Field, SQLModel
 
 from zenml.models import (
+    ServerProIdentity,
     ServerSettingsResponse,
     ServerSettingsResponseBody,
     ServerSettingsResponseMetadata,
@@ -48,6 +49,37 @@ class ServerSettingsSchema(SQLModel, table=True):
     )
     last_user_activity: datetime = Field(default_factory=utc_now)
     updated: datetime = Field(default_factory=utc_now)
+    # The ZenML Pro identity a server deployed without an organization learns
+    # at its first sign-in, with the workspace it was learned for. A database
+    # restored into another workspace must not lend that workspace its owner.
+    pro_workspace_id: Optional[UUID] = Field(nullable=True)
+    pro_organization_id: Optional[UUID] = Field(nullable=True)
+    pro_organization_name: Optional[str] = Field(nullable=True)
+    pro_workspace_name: Optional[str] = Field(nullable=True)
+
+    def get_pro_identity(
+        self, workspace_id: UUID
+    ) -> Optional[ServerProIdentity]:
+        """Get the ZenML Pro identity this server learned for a workspace.
+
+        Args:
+            workspace_id: The ZenML Pro workspace the server serves.
+
+        Returns:
+            The identity, or None if none was learned for this workspace.
+        """
+        if (
+            self.pro_workspace_id != workspace_id
+            or self.pro_organization_id is None
+            or not self.pro_organization_name
+            or not self.pro_workspace_name
+        ):
+            return None
+        return ServerProIdentity(
+            organization_id=self.pro_organization_id,
+            organization_name=self.pro_organization_name,
+            workspace_name=self.pro_workspace_name,
+        )
 
     def update(
         self, settings_update: ServerSettingsUpdate

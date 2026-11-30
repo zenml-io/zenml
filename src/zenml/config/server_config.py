@@ -70,7 +70,7 @@ from zenml.constants import (
 )
 from zenml.enums import AuthScheme
 from zenml.logger import get_logger
-from zenml.models import ServerDeploymentType
+from zenml.models import ServerDeploymentType, ServerProIdentity
 from zenml.utils.pydantic_utils import before_validator_handler
 
 logger = get_logger(__name__)
@@ -828,8 +828,15 @@ class ServerConfiguration(BaseModel):
         return self.deployment_type == ServerDeploymentType.CLOUD
 
     @classmethod
-    def get_server_config(cls) -> "ServerConfiguration":
+    def get_server_config(
+        cls, pro_config: Optional["ServerProConfiguration"] = None
+    ) -> "ServerConfiguration":
         """Get the server configuration.
+
+        Args:
+            pro_config: The ZenML Pro configuration to apply to a Pro server,
+                with the identity the server learned. Defaults to the one in
+                the environment.
 
         Returns:
             The server configuration.
@@ -855,7 +862,9 @@ class ServerConfiguration(BaseModel):
             # configuration overrides to the server config automatically.
             # TODO: these should be retrieved dynamically from the ZenML Pro
             # API.
-            server_pro_config = ServerProConfiguration.get_server_config()
+            server_pro_config = (
+                pro_config or ServerProConfiguration.get_server_config()
+            )
             server_config.auth_scheme = AuthScheme.EXTERNAL
             server_config.external_login_url = (
                 f"{server_pro_config.dashboard_url}/api/auth/login"
@@ -869,13 +878,18 @@ class ServerConfiguration(BaseModel):
             )
             server_config.feature_gate_implementation_source = "zenml.zen_server.feature_gate.zenml_cloud_feature_gate.ZenMLCloudFeatureGateInterface"
             server_config.reportable_resources = DEFAULT_REPORTABLE_RESOURCES
-            server_config.dashboard_url = f"{server_pro_config.dashboard_url}/workspaces/{server_pro_config.workspace_name}"
-            server_config.metadata.update(
-                dict(
-                    account_id=str(server_pro_config.organization_id),
-                    organization_id=str(server_pro_config.organization_id),
-                    workspace_id=str(server_pro_config.workspace_id),
+            if server_pro_config.organization_id is not None:
+                server_config.dashboard_url = (
+                    server_pro_config.workspace_dashboard_url
                 )
+                server_config.metadata.update(
+                    dict(
+                        account_id=str(server_pro_config.organization_id),
+                        organization_id=str(server_pro_config.organization_id),
+                    )
+                )
+            server_config.metadata["workspace_id"] = str(
+                server_pro_config.workspace_id
             )
             if server_pro_config.organization_name:
                 server_config.metadata["organization_name"] = (
@@ -946,7 +960,9 @@ class ServerProConfiguration(BaseModel):
         oauth2_client_secret: The ZenML Pro OAuth2 client secret used to
             authenticate the ZenML server with the ZenML Pro API.
         oauth2_audience: The OAuth2 audience.
-        organization_id: The ZenML Pro organization ID.
+        organization_id: The ZenML Pro organization ID. A server deployed
+            without one learns its organization and names at its first
+            sign-in.
         organization_name: The ZenML Pro organization name.
         workspace_id: The ZenML Pro workspace ID.
         workspace_name: The ZenML Pro workspace name.
@@ -956,7 +972,7 @@ class ServerProConfiguration(BaseModel):
     dashboard_url: str
     oauth2_client_secret: str
     oauth2_audience: str
-    organization_id: UUID
+    organization_id: Optional[UUID] = None
     organization_name: Optional[str] = None
     workspace_id: UUID
     workspace_name: Optional[str] = None
@@ -992,6 +1008,42 @@ class ServerProConfiguration(BaseModel):
                 ] = v
 
         return ServerProConfiguration(**env_server_config)
+
+    @property
+    def workspace_dashboard_url(self) -> str:
+        """Get the URL of the workspace in the ZenML Pro dashboard.
+
+        Returns:
+            The URL of the workspace, or of the dashboard itself while the
+            server does not know its organization.
+        """
+        if self.organization_id is None:
+            return self.dashboard_url
+        return f"{self.dashboard_url}/workspaces/{self.workspace_name}"
+
+    def with_learned_identity(
+        self, identity: ServerProIdentity
+    ) -> "ServerProConfiguration":
+        """Apply the identity this server learned at its first sign-in.
+
+        The identity applies only where the environment has no organization,
+        so a server deployed with one keeps it.
+
+        Args:
+            identity: The identity the server learned.
+
+        Returns:
+            The configuration with the identity applied.
+        """
+        if self.organization_id is not None:
+            return self
+        return self.model_copy(
+            update=dict(
+                organization_id=identity.organization_id,
+                organization_name=identity.organization_name,
+                workspace_name=identity.workspace_name,
+            )
+        )
 
     model_config = ConfigDict(
         # Allow extra attributes from configs of previous ZenML versions to
