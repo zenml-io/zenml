@@ -1,0 +1,340 @@
+#  Copyright (c) ZenML GmbH 2026. All Rights Reserved.
+#
+#  Licensed under the Apache License, Version 2.0 (the "License");
+#  you may not use this file except in compliance with the License.
+#  You may obtain a copy of the License at:
+#
+#       https://www.apache.org/licenses/LICENSE-2.0
+#
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express
+#  or implied. See the License for the specific language governing
+#  permissions and limitations under the License.
+"""A Pro server deployed without an organization learns it at sign-in."""
+
+import asyncio
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+from typing import Any, Dict, List, Optional, Tuple
+from uuid import UUID, uuid4
+
+import pytest
+
+from zenml.client import Client
+from zenml.config.server_config import ServerConfiguration
+from zenml.exceptions import AuthorizationException, IllegalOperationError
+from zenml.models import UserFilter
+from zenml.zen_server import auth, zen_server_api
+from zenml.zen_server import utils as server_utils
+from zenml.zen_server.feature_gate import zenml_cloud_feature_gate
+from zenml.zen_stores.schemas import ServerSettingsSchema
+from zenml.zen_stores.sql_zen_store import SqlZenStore
+
+DASHBOARD = "https://cloud.example.com"
+
+
+class StubControlPlane:
+    """Stands in for the ZenML Pro API: sign-in, entitlement and usage."""
+
+    def __init__(self) -> None:
+        self.workspace: Optional[Dict[str, Any]] = None
+        self.knows_workspace = False
+        self.calls: List[Tuple[str, Any]] = []
+
+    def claim(self, organization_id: UUID, org: str, workspace: str) -> None:
+        self.knows_workspace = True
+        self.workspace = {
+            "organization_id": str(organization_id),
+            "organization_name": org,
+            "workspace_name": workspace,
+        }
+
+    def authorize_server(self, url: str, **kwargs: Any) -> SimpleNamespace:
+        self.calls.append(("authorize_server", kwargs["params"]))
+        if not self.knows_workspace:
+            return SimpleNamespace(status_code=404, json=lambda: {})
+        payload: Dict[str, Any] = {
+            "id": str(uuid4()),
+            "username": str(uuid4()),
+        }
+        if self.workspace is not None:
+            payload["workspace"] = self.workspace
+        return SimpleNamespace(status_code=200, json=lambda: payload)
+
+    def get(self, endpoint: str, params: Any) -> SimpleNamespace:
+        self.calls.append(("get", endpoint))
+        return SimpleNamespace(status_code=200, json=lambda: {})
+
+    def post(self, endpoint: str, data: Any = None) -> SimpleNamespace:
+        self.calls.append(("post", data))
+        return SimpleNamespace(status_code=200, json=lambda: {})
+
+
+@pytest.fixture
+def pro_server(clean_client: Client, monkeypatch: pytest.MonkeyPatch):
+    """A Pro server on a real SQL store, deployed without an organization."""
+    workspace_id = uuid4()
+    for key, value in {
+        "ZENML_SERVER_DEPLOYMENT_TYPE": "cloud",
+        "ZENML_SERVER_PRO_API_URL": "https://api.example.com",
+        "ZENML_SERVER_PRO_DASHBOARD_URL": DASHBOARD,
+        "ZENML_SERVER_PRO_OAUTH2_CLIENT_SECRET": "secret",
+        "ZENML_SERVER_PRO_OAUTH2_AUDIENCE": "audience",
+        "ZENML_SERVER_PRO_WORKSPACE_ID": str(workspace_id),
+        "ZENML_SERVER_PRO_ORGANIZATION_ID": "",
+        "ZENML_SERVER_PRO_ORGANIZATION_NAME": "",
+        "ZENML_SERVER_PRO_WORKSPACE_NAME": "",
+    }.items():
+        monkeypatch.setenv(key, value)
+
+    store = clean_client.zen_store
+    assert isinstance(store, SqlZenStore)
+    control_plane = StubControlPlane()
+    for module in (auth, server_utils):
+        monkeypatch.setattr(module, "zen_store", lambda: store)
+    for module in (auth, zen_server_api):
+        monkeypatch.setattr(
+            module, "server_config", ServerConfiguration.get_server_config
+        )
+    monkeypatch.setattr(auth.requests, "get", control_plane.authorize_server)
+    monkeypatch.setattr(
+        zenml_cloud_feature_gate, "cloud_connection", lambda: control_plane
+    )
+    return SimpleNamespace(
+        store=store, control_plane=control_plane, workspace_id=workspace_id
+    )
+
+
+def sign_in() -> UUID:
+    return auth.authenticate_external_user("external-token").user.id
+
+
+def feature_gate_calls(pro_server: SimpleNamespace) -> List[Tuple[str, Any]]:
+    """Check an entitlement and report a usage, return the calls they made."""
+    pro_server.control_plane.calls.clear()
+    gate = zenml_cloud_feature_gate.ZenMLCloudFeatureGateInterface()
+    gate.check_entitlement("pipeline_run")
+    gate.report_event("pipeline_run", resource_id=uuid4())
+    return pro_server.control_plane.calls
+
+
+def dashboard_redirect() -> str:
+    response = asyncio.run(zen_server_api.dashboard(request=None))
+    return str(response.headers["location"])
+
+
+def stored_columns(store: SqlZenStore) -> Tuple[Any, ...]:
+    from sqlmodel import Session, select
+
+    with Session(store.engine) as session:
+        row = session.exec(select(ServerSettingsSchema)).one()
+        return (
+            row.pro_workspace_id,
+            row.pro_organization_id,
+            row.pro_organization_name,
+            row.pro_workspace_name,
+        )
+
+
+def test_unowned_server_refuses_sign_in_and_organization_scoped_work(
+    pro_server: SimpleNamespace,
+) -> None:
+    """Before a claim: no names, users refused, no organization-scoped call."""
+    users_before = pro_server.store.list_users(UserFilter()).total
+    info = pro_server.store.get_store_info()
+    assert info.pro_workspace_id == pro_server.workspace_id
+    assert info.pro_organization_id is None
+    assert info.pro_organization_name is None
+    assert info.pro_workspace_name is None
+    assert "organization_id" not in info.metadata
+    assert info.dashboard_url == ""
+    assert dashboard_redirect() == DASHBOARD
+
+    with pytest.raises(IllegalOperationError):
+        feature_gate_calls(pro_server)
+    assert pro_server.control_plane.calls == []
+
+    with pytest.raises(AuthorizationException):
+        sign_in()
+    assert pro_server.control_plane.calls == [
+        ("authorize_server", f"server_id={pro_server.workspace_id}")
+    ]
+    assert pro_server.store.list_users(UserFilter()).total == users_before
+    assert stored_columns(pro_server.store) == (None, None, None, None)
+
+
+def test_incomplete_first_response_is_refused_and_a_retry_succeeds(
+    pro_server: SimpleNamespace,
+) -> None:
+    """No user exists without an organization; the first complete one sticks."""
+    organization_id = uuid4()
+    pro_server.control_plane.claim(organization_id, "org", "ws")
+    users_before = pro_server.store.list_users(UserFilter()).total
+
+    pro_server.control_plane.workspace = None
+    with pytest.raises(AuthorizationException):
+        sign_in()
+    pro_server.control_plane.workspace = {
+        "organization_id": str(organization_id),
+        "organization_name": "org",
+    }
+    with pytest.raises(AuthorizationException):
+        sign_in()
+    assert pro_server.store.list_users(UserFilter()).total == users_before
+
+    pro_server.control_plane.claim(organization_id, "org", "ws")
+    sign_in()
+
+    info = pro_server.store.get_store_info()
+    assert info.pro_organization_id == organization_id
+    assert info.pro_organization_name == "org"
+    assert info.pro_workspace_name == "ws"
+    assert info.metadata["organization_id"] == str(organization_id)
+    assert info.dashboard_url == f"{DASHBOARD}/workspaces/ws"
+    assert dashboard_redirect() == f"{DASHBOARD}/workspaces/ws"
+    entitlement, usage = feature_gate_calls(pro_server)
+    assert entitlement == (
+        "get",
+        f"/organizations/{organization_id}/entitlement/pipeline_run",
+    )
+    assert usage[1]["organization_id"] == str(organization_id)
+    assert usage[1]["metadata"]["workspace_id"] == str(pro_server.workspace_id)
+
+
+def test_concurrent_first_sign_ins_converge_on_one_owner(
+    pro_server: SimpleNamespace,
+) -> None:
+    """Every concurrent first sign-in succeeds and one identity is stored."""
+    organization_id = uuid4()
+    pro_server.control_plane.claim(organization_id, "org", "ws")
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        users = list(executor.map(lambda _: sign_in(), range(8)))
+
+    assert len(set(users)) == 8
+    assert stored_columns(pro_server.store) == (
+        pro_server.workspace_id,
+        organization_id,
+        "org",
+        "ws",
+    )
+
+
+def test_another_process_reads_the_stored_identity_before_any_sign_in(
+    pro_server: SimpleNamespace,
+) -> None:
+    """A restarted server or a worker knows the owner without a sign-in."""
+    organization_id = uuid4()
+    pro_server.control_plane.claim(organization_id, "org", "ws")
+    sign_in()
+
+    script = (
+        "from zenml.zen_server.utils import initialize_zen_store, pro_config\n"
+        "initialize_zen_store()\n"
+        "config = pro_config()\n"
+        "print(config.organization_id, config.workspace_name)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert result.stdout.splitlines()[-1].split() == [
+        str(organization_id),
+        "ws",
+    ]
+
+
+def test_a_rename_refreshes_the_names(pro_server: SimpleNamespace) -> None:
+    """Later authorized responses refresh the names of the same owner."""
+    organization_id = uuid4()
+    pro_server.control_plane.claim(organization_id, "org", "ws")
+    sign_in()
+
+    pro_server.control_plane.claim(organization_id, "new-org", "new-ws")
+    sign_in()
+
+    info = pro_server.store.get_store_info()
+    assert info.pro_organization_name == "new-org"
+    assert info.pro_workspace_name == "new-ws"
+    assert dashboard_redirect() == f"{DASHBOARD}/workspaces/new-ws"
+
+
+def test_a_database_restored_into_another_workspace_lends_it_no_owner(
+    pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The old workspace's owner is never used; a sign-in learns the new one."""
+    pro_server.control_plane.claim(uuid4(), "old-org", "old-ws")
+    sign_in()
+
+    monkeypatch.setenv("ZENML_SERVER_PRO_WORKSPACE_ID", str(uuid4()))
+
+    assert server_utils.pro_config().organization_id is None
+    assert pro_server.store.get_store_info().pro_organization_id is None
+    with pytest.raises(IllegalOperationError):
+        feature_gate_calls(pro_server)
+    assert pro_server.control_plane.calls == []
+
+    organization_id = uuid4()
+    pro_server.control_plane.claim(organization_id, "org", "ws")
+    sign_in()
+
+    assert server_utils.pro_config().organization_id == organization_id
+
+
+def test_a_conflicting_organization_stops_organization_scoped_work(
+    pro_server: SimpleNamespace,
+) -> None:
+    """The sign-in is refused and no organization is used until a new one."""
+    pro_server.control_plane.claim(uuid4(), "org", "ws")
+    sign_in()
+
+    other_organization_id = uuid4()
+    pro_server.control_plane.claim(other_organization_id, "other", "ws")
+    with pytest.raises(AuthorizationException):
+        sign_in()
+
+    assert server_utils.pro_config().organization_id is None
+    with pytest.raises(IllegalOperationError):
+        feature_gate_calls(pro_server)
+
+    sign_in()
+    assert server_utils.pro_config().organization_id == other_organization_id
+
+
+def test_static_pro_server_never_uses_a_learned_identity(
+    pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A configured organization takes the path it took before."""
+    organization_id = uuid4()
+    monkeypatch.setenv(
+        "ZENML_SERVER_PRO_ORGANIZATION_ID", str(organization_id)
+    )
+    monkeypatch.setenv("ZENML_SERVER_PRO_WORKSPACE_NAME", "static-ws")
+
+    def fail(*args: Any, **kwargs: Any) -> None:
+        raise AssertionError("A static Pro server read its stored identity.")
+
+    monkeypatch.setattr(ServerSettingsSchema, "get_pro_identity", fail)
+
+    pro_server.control_plane.claim(uuid4(), "reported-org", "reported-ws")
+    sign_in()
+    pro_server.control_plane.workspace = None
+    sign_in()
+    pro_server.control_plane.workspace = {"organization_id": "not-a-uuid"}
+    sign_in()
+
+    assert stored_columns(pro_server.store) == (None, None, None, None)
+    info = pro_server.store.get_store_info()
+    assert info.pro_organization_id == organization_id
+    assert info.metadata["organization_id"] == str(organization_id)
+    assert info.dashboard_url == f"{DASHBOARD}/workspaces/static-ws"
+    assert dashboard_redirect() == f"{DASHBOARD}/workspaces/static-ws"
+    entitlement, usage = feature_gate_calls(pro_server)
+    assert entitlement[1].startswith(f"/organizations/{organization_id}/")
+    assert usage[1]["organization_id"] == str(organization_id)
