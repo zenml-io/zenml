@@ -46,6 +46,7 @@ from zenml.constants import (
     PIPELINE_CONFIGURATION,
     REFRESH,
     REPLAY,
+    RETRY,
     RUN_TEMPLATE_TRIGGERS_FEATURE_NAME,
     RUNS,
     STATISTICS,
@@ -706,6 +707,33 @@ if server_config().workload_manager_enabled:
             replay_configuration=run_configuration,
             original_run=run,
         )
+
+    @router.post(
+        "/{run_id}" + RETRY,
+        responses={
+            401: error_response,
+            404: error_response,
+            422: error_response,
+        },
+    )
+    @async_fastapi_endpoint_wrapper
+    def retry_pipeline_run(
+        run_id: UUID,
+        _: AuthContext = Security(authorize),
+    ) -> None:
+        """Retries a failed pipeline run from the server.
+
+        Args:
+            run_id: ID of the run to retry.
+        """
+        from zenml.zen_server.pipeline_execution.utils import retry_run
+
+        run = verify_permissions_and_get_entity(
+            id=run_id, get_method=zen_store().get_run, hydrate=True
+        )
+        verify_permission_for_model(run, action=Action.UPDATE)
+
+        retry_run(run=run)
 
 
 def streaming_enabled() -> None:
