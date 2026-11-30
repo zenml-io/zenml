@@ -55,6 +55,7 @@ from zenml.enums import (
 from zenml.exceptions import (
     AuthorizationException,
     CredentialsNotValid,
+    IllegalOperationError,
     OAuthError,
 )
 from zenml.logger import get_logger
@@ -66,6 +67,7 @@ from zenml.models import (
     OAuthDeviceInternalResponse,
     OAuthDeviceInternalUpdate,
     OAuthTokenResponse,
+    ServerProIdentity,
     ServiceAccountFilter,
     ServiceAccountInternalRequest,
     ServiceAccountInternalUpdate,
@@ -824,6 +826,10 @@ def authenticate_external_user(
     if not external_user:
         raise AuthorizationException("Unknown external authenticator error")
 
+    # Before the user is created, so that no account, request or usage event
+    # exists without an organization.
+    _require_pro_identity(external_user.workspace)
+
     # With an external user object, we can now authenticate the user against
     # the ZenML server
 
@@ -986,6 +992,40 @@ def authenticate_external_user(
             )
 
     return AuthContext(user=user)
+
+
+def _require_pro_identity(reported: Optional[ServerProIdentity]) -> None:
+    """Make sure a ZenML Pro server knows its organization before serving.
+
+    A server deployed without an organization learns its identity from the
+    workspace in the ZenML Pro API's authorization response, and refuses
+    every user until it knows one.
+
+    Args:
+        reported: The workspace identity the ZenML Pro API reported, if any.
+
+    Raises:
+        AuthorizationException: If the server does not know its organization,
+            or the reported one conflicts with the stored one.
+    """
+    if not server_config().is_pro_server:
+        return
+
+    store = zen_store()
+    if reported is not None:
+        try:
+            store.learn_pro_identity(reported)
+        except IllegalOperationError as e:
+            logger.error(str(e))
+            raise AuthorizationException(
+                "The ZenML Pro organization of this workspace changed. Try "
+                "again."
+            )
+    elif store.get_pro_config().organization_id is None:
+        raise AuthorizationException(
+            "The ZenML Pro API did not report the organization of this "
+            "workspace."
+        )
 
 
 def authenticate_api_key(

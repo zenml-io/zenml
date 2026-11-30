@@ -286,6 +286,7 @@ def test_external_authentication_synchronizes_oidc_claims(
         lambda: SimpleNamespace(
             external_user_info_url="https://example.com/authorize",
             get_external_server_id=lambda: uuid4(),
+            is_pro_server=False,
         ),
     )
     monkeypatch.setattr(
