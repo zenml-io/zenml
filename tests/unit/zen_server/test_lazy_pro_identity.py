@@ -22,12 +22,15 @@ from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID, uuid4
 
 import pytest
+import requests
+from fastapi import Request
+from pydantic import ValidationError
 
 from zenml.client import Client
 from zenml.config.server_config import ServerConfiguration
 from zenml.exceptions import AuthorizationException, IllegalOperationError
 from zenml.models import UserFilter
-from zenml.zen_server import auth, zen_server_api
+from zenml.zen_server import auth, middleware, zen_server_api
 from zenml.zen_server import utils as server_utils
 from zenml.zen_server.feature_gate import zenml_cloud_feature_gate
 from zenml.zen_stores.schemas import ServerSettingsSchema
@@ -37,12 +40,21 @@ DASHBOARD = "https://cloud.example.com"
 
 
 class StubControlPlane:
-    """Stands in for the ZenML Pro API: sign-in, entitlement and usage."""
+    """Stands in for the ZenML Pro API: health, sign-in, entitlement, usage."""
 
     def __init__(self) -> None:
         self.workspace: Optional[Dict[str, Any]] = None
         self.knows_workspace = False
+        self.reachable = True
         self.calls: List[Tuple[str, Any]] = []
+
+    def requests_get(self, url: str, **kwargs: Any) -> SimpleNamespace:
+        if url.endswith("/health"):
+            self.calls.append(("health", url))
+            if not self.reachable:
+                raise requests.ConnectionError("unreachable")
+            return SimpleNamespace(status_code=200, ok=True)
+        return self.authorize_server(url, **kwargs)
 
     def claim(self, organization_id: UUID, org: str, workspace: str) -> None:
         self.knows_workspace = True
@@ -84,6 +96,7 @@ def pro_server(clean_client: Client, monkeypatch: pytest.MonkeyPatch):
         "ZENML_SERVER_PRO_OAUTH2_CLIENT_SECRET": "secret",
         "ZENML_SERVER_PRO_OAUTH2_AUDIENCE": "audience",
         "ZENML_SERVER_PRO_WORKSPACE_ID": str(workspace_id),
+        "ZENML_SERVER_PRO_IDENTITY_FROM_CONTROL_PLANE": "true",
         "ZENML_SERVER_PRO_ORGANIZATION_ID": "",
         "ZENML_SERVER_PRO_ORGANIZATION_NAME": "",
         "ZENML_SERVER_PRO_WORKSPACE_NAME": "",
@@ -95,11 +108,11 @@ def pro_server(clean_client: Client, monkeypatch: pytest.MonkeyPatch):
     control_plane = StubControlPlane()
     for module in (auth, server_utils):
         monkeypatch.setattr(module, "zen_store", lambda: store)
-    for module in (auth, zen_server_api):
+    for module in (auth, middleware, zen_server_api):
         monkeypatch.setattr(
             module, "server_config", ServerConfiguration.get_server_config
         )
-    monkeypatch.setattr(auth.requests, "get", control_plane.authorize_server)
+    monkeypatch.setattr(requests, "get", control_plane.requests_get)
     monkeypatch.setattr(
         zenml_cloud_feature_gate, "cloud_connection", lambda: control_plane
     )
@@ -124,6 +137,21 @@ def feature_gate_calls(pro_server: SimpleNamespace) -> List[Tuple[str, Any]]:
 def dashboard_redirect() -> str:
     response = asyncio.run(zen_server_api.dashboard(request=None))
     return str(response.headers["location"])
+
+
+def readiness() -> int:
+    """Probe `/ready` through the middleware that answers it."""
+
+    async def not_reached(request: Request) -> None:
+        raise AssertionError("`/ready` is answered by the middleware.")
+
+    request = Request(
+        {"type": "http", "method": "GET", "path": "/ready", "headers": []}
+    )
+    response = asyncio.run(
+        middleware.skip_health_middleware(request, not_reached)
+    )
+    return int(response.status_code)
 
 
 def stored_columns(store: SqlZenStore) -> Tuple[Any, ...]:
@@ -335,6 +363,42 @@ def test_static_pro_server_never_uses_a_learned_identity(
     assert info.metadata["organization_id"] == str(organization_id)
     assert info.dashboard_url == f"{DASHBOARD}/workspaces/static-ws"
     assert dashboard_redirect() == f"{DASHBOARD}/workspaces/static-ws"
+    pro_server.control_plane.reachable = False
+    assert readiness() == 200
     entitlement, usage = feature_gate_calls(pro_server)
     assert entitlement[1].startswith(f"/organizations/{organization_id}/")
     assert usage[1]["organization_id"] == str(organization_id)
+
+
+def test_pro_server_without_organization_or_opt_in_fails_at_start(
+    pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a deployment that opts in may leave out its organization."""
+    monkeypatch.setenv("ZENML_SERVER_PRO_IDENTITY_FROM_CONTROL_PLANE", "")
+
+    with pytest.raises(ValidationError) as error:
+        ServerConfiguration.get_server_config()
+
+    assert error.value.errors()[0]["loc"] == ("organization_id",)
+    assert error.value.errors()[0]["type"] == "missing"
+
+
+def test_unowned_server_is_ready_only_while_it_reaches_the_control_plane(
+    pro_server: SimpleNamespace,
+) -> None:
+    """Readiness checks the Pro API only when probed, and only until claimed."""
+    control_plane = pro_server.control_plane
+    assert control_plane.calls == []
+
+    control_plane.reachable = False
+    assert readiness() == 503
+    control_plane.reachable = True
+    assert readiness() == 200
+    assert [call for call, _ in control_plane.calls] == ["health", "health"]
+
+    control_plane.claim(uuid4(), "org", "ws")
+    sign_in()
+    control_plane.calls.clear()
+    control_plane.reachable = False
+    assert readiness() == 200
+    assert control_plane.calls == []

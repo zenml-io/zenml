@@ -25,9 +25,11 @@ from pydantic import (
     Field,
     PositiveFloat,
     PositiveInt,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
+from pydantic_core import PydanticCustomError
 
 from zenml.constants import (
     API,
@@ -960,9 +962,12 @@ class ServerProConfiguration(BaseModel):
         oauth2_client_secret: The ZenML Pro OAuth2 client secret used to
             authenticate the ZenML server with the ZenML Pro API.
         oauth2_audience: The OAuth2 audience.
-        organization_id: The ZenML Pro organization ID. A server deployed
-            without one learns its organization and names at its first
-            sign-in.
+        identity_from_control_plane: Whether the deployment may leave out the
+            organization and names. A server deployed without them learns
+            them at its first sign-in. SaaS warm workspaces use this, because
+            they have no owner until one is assigned to them.
+        organization_id: The ZenML Pro organization ID. Required unless the
+            deployment gets the identity from the control plane.
         organization_name: The ZenML Pro organization name.
         workspace_id: The ZenML Pro workspace ID.
         workspace_name: The ZenML Pro workspace name.
@@ -972,11 +977,38 @@ class ServerProConfiguration(BaseModel):
     dashboard_url: str
     oauth2_client_secret: str
     oauth2_audience: str
-    organization_id: Optional[UUID] = None
+    identity_from_control_plane: bool = False
+    organization_id: Optional[UUID] = Field(
+        default=None, validate_default=True
+    )
     organization_name: Optional[str] = None
     workspace_id: UUID
     workspace_name: Optional[str] = None
     http_timeout: int = DEFAULT_HTTP_TIMEOUT
+
+    @field_validator("organization_id")
+    @classmethod
+    def _require_organization_unless_learned(
+        cls, organization_id: Optional[UUID], info: ValidationInfo
+    ) -> Optional[UUID]:
+        """Require an organization unless the deployment opts out of it.
+
+        Args:
+            organization_id: The organization ID.
+            info: The values validated so far.
+
+        Returns:
+            The organization ID.
+
+        Raises:
+            PydanticCustomError: If the organization is missing and the
+                deployment does not get its identity from the control plane.
+        """
+        if organization_id is None and not info.data.get(
+            "identity_from_control_plane"
+        ):
+            raise PydanticCustomError("missing", "Field required")
+        return organization_id
 
     @field_validator("api_url", "dashboard_url")
     @classmethod
