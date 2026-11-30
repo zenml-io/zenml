@@ -48,6 +48,7 @@ from zenml.logger import (
     logging_context,
 )
 from zenml.utils.time_utils import utc_now
+from zenml.zen_server.cloud_utils import is_control_plane_reachable
 from zenml.zen_server.request_management import RequestContext
 from zenml.zen_server.secure_headers import (
     secure_headers,
@@ -56,6 +57,7 @@ from zenml.zen_server.utils import (
     get_request_path,
     get_system_metrics,
     is_user_request,
+    pro_config,
     request_manager,
     server_config,
     zen_store,
@@ -417,6 +419,23 @@ async def record_requests(request: Request, call_next: Any) -> Any:
     return response
 
 
+def _can_serve_first_sign_in() -> bool:
+    """Check that a Pro server without an owner can reach the ZenML Pro API.
+
+    Its first sign-in needs the ZenML Pro API. Every other server, and a Pro
+    server that knows its owner, is ready without the check.
+
+    Returns:
+        False if the server has no owner and cannot reach the ZenML Pro API.
+    """
+    if not server_config().is_pro_server:
+        return True
+    config = pro_config()
+    return config.organization_id is not None or is_control_plane_reachable(
+        config.api_url
+    )
+
+
 async def skip_health_middleware(request: Request, call_next: Any) -> Any:
     """Skip health and ready endpoints.
 
@@ -427,7 +446,12 @@ async def skip_health_middleware(request: Request, call_next: Any) -> Any:
     Returns:
         The response to the request.
     """
-    if get_request_path(request) in [HEALTH, READY]:
+    path = get_request_path(request)
+    if path == READY and not await to_thread.run_sync(
+        _can_serve_first_sign_in
+    ):
+        return PlainTextResponse("not ready", status_code=503)
+    if path in [HEALTH, READY]:
         # Skip expensive processing
         return PlainTextResponse("ok")
 

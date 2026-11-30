@@ -25,6 +25,9 @@ logger = get_logger(__name__)
 
 _cloud_connection: Optional["ZenMLCloudConnection"] = None
 
+# Short enough to answer a readiness probe well within its own timeout.
+CONTROL_PLANE_HEALTH_TIMEOUT = 3
+
 
 class ZenMLCloudConnection:
     """Class to use for communication between server and control plane."""
@@ -356,3 +359,25 @@ def cloud_connection() -> ZenMLCloudConnection:
 def send_pro_workspace_status_update() -> None:
     """Send a workspace status update to the Cloud API."""
     cloud_connection().patch("/workspace_status")
+
+
+def is_control_plane_reachable(api_url: str) -> bool:
+    """Check that the ZenML Pro API answers its health check.
+
+    The health check needs no credentials, so a server that has no owner yet
+    can make it.
+
+    Args:
+        api_url: The ZenML Pro API URL.
+
+    Returns:
+        Whether the ZenML Pro API answered that it is healthy.
+    """
+    try:
+        response = requests.get(
+            f"{api_url}/health", timeout=CONTROL_PLANE_HEALTH_TIMEOUT
+        )
+    except requests.RequestException as e:
+        logger.warning(f"The ZenML Pro API at {api_url} is not reachable: {e}")
+        return False
+    return response.ok
