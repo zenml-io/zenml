@@ -27,7 +27,10 @@ class RunAIIntegration(Integration):
 
     NAME = RUNAI
     REQUIREMENTS = [
-        "runapy>=1.224.0",
+        # runapy>=1.225.0 (1.225.0–1.227.0) ships invalid Python syntax
+        # (`&#39;None&#39;`) in runai/models/workload_v2_configuration.py,
+        # breaking both `import runai` at runtime and mypy in CI.
+        "runapy>=1.224.0,<1.225.0",
     ]
 
     @classmethod
