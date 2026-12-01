@@ -101,7 +101,7 @@ ZENML_INSTALL_NO_MODIFY_PATH=1, ZENML_INSTALL_QUIET=1,
 ZENML_INSTALL_VERBOSE=1, NO_COLOR.
 
 The installer reports one anonymous usage event when it finishes. Set
-ZENML_ANALYTICS_OPT_IN=false or DO_NOT_TRACK=1 to turn that off.
+ZENML_ANALYTICS_OPT_IN=false to turn that off.
 USAGE
 }
 
@@ -169,13 +169,10 @@ have() { command -v "$1" >/dev/null 2>&1; }
 
 # Usage analytics: after the install, the ZenML CLI reports one anonymous
 # "installed with the script" event, the same way it reports other usage.
-# ZenML's own opt-out switch and DO_NOT_TRACK both turn it off.
+# ZenML's own opt-out switch turns it off.
 analytics_opted_out() {
   case "$(printf '%s' "${ZENML_ANALYTICS_OPT_IN:-}" | tr '[:upper:]' '[:lower:]')" in
     0|false|no|off|n|f) return 0 ;;
-  esac
-  case "$(printf '%s' "${DO_NOT_TRACK:-}" | tr '[:upper:]' '[:lower:]')" in
-    1|true|yes) return 0 ;;
   esac
   return 1
 }
@@ -188,8 +185,8 @@ REPORT_PID=""
 report_install() {
   if analytics_opted_out; then return 0; fi
   # Say so before anything is sent, on stderr so --quiet does not hide it.
-  printf '  %sZenML reports this install as anonymous usage data. To skip that, set%s\n' "$C_DIM" "$C_RESET" >&2
-  printf '  %sZENML_ANALYTICS_OPT_IN=false before installing; later: zenml analytics opt-out%s\n' "$C_DIM" "$C_RESET" >&2
+  printf '  %sZenML reports this install as anonymous usage data unless analytics are turned off.%s\n' "$C_DIM" "$C_RESET" >&2
+  printf '  %sTo opt out: ZENML_ANALYTICS_OPT_IN=false or zenml analytics opt-out%s\n' "$C_DIM" "$C_RESET" >&2
   "$ZENML_BIN" analytics report-install --scope "$ZENML_INSTALL_SCOPE" >/dev/null 2>&1 </dev/null &
   REPORT_PID=$!
 }

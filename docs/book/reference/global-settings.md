@@ -98,7 +98,7 @@ zenml analytics opt-out
 
 You can also set the environment variable `ZENML_ANALYTICS_OPT_IN=false`.
 
-The [one-line installer](../getting-started/installation.md) reports one event of this kind when it finishes, saying that ZenML was installed with the script. It carries the same anonymous client ID as every other event. Because the installer runs before you have had a chance to opt out, set `ZENML_ANALYTICS_OPT_IN=false` (or `DO_NOT_TRACK=1`) before running it if you do not want the install reported.
+The [one-line installer](../getting-started/installation.md) reports one event of this kind when it finishes, saying that ZenML was installed with the script (unless analytics are turned off or a remote store is already configured). It carries the same anonymous client ID as every other event. Because the installer runs before you have had a chance to opt out, pass `ZENML_ANALYTICS_OPT_IN=false` to `bash` (`curl -fsSL https://zenml.io/install-zenml | ZENML_ANALYTICS_OPT_IN=false bash`) if you do not want the install reported.
 
 #### Why does ZenML collect analytics? <a href="#motivation" id="motivation"></a>
 

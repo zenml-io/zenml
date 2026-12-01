@@ -318,9 +318,9 @@ def install_report():
     for name in ("analytics_opted_out", "report_install", "wait_for_report"):
         definitions += name + "() {" + source.read_text().split(name + "() {", 1)[1].split("\n}", 1)[0] + "\n}\n"
     for opt_out, expected in (({}, "analytics report-install --scope global"),
-                              ({"ZENML_ANALYTICS_OPT_IN": "false"}, None), ({"DO_NOT_TRACK": "1"}, None)):
+                              ({"ZENML_ANALYTICS_OPT_IN": "false"}, None)):
         observed.unlink(missing_ok=True)
-        case_env = {key: value for key, value in env.items() if key not in ("ZENML_ANALYTICS_OPT_IN", "DO_NOT_TRACK")}
+        case_env = {key: value for key, value in env.items() if key != "ZENML_ANALYTICS_OPT_IN"}
         case_env.update(opt_out, ZENML_BIN=str(stub), ZENML_INSTALL_SCOPE="global")
         result = subprocess.run([sys.argv[3], "-eu", "-c", definitions + "\nreport_install; wait_for_report"],
                                 env=case_env, capture_output=True, text=True)
@@ -332,7 +332,8 @@ def install_report():
     # A CLI without the command (an older pinned ZenML) must not fail the install.
     stub.write_text("#!/bin/sh\nexit 2\n")
     result = subprocess.run([sys.argv[3], "-eu", "-c", definitions + "\nreport_install; wait_for_report"],
-                            env={**case_env, "DO_NOT_TRACK": "0"}, capture_output=True, text=True)
+                            env={key: value for key, value in case_env.items() if key != "ZENML_ANALYTICS_OPT_IN"},
+                            capture_output=True, text=True)
     assert result.returncode == 0 and not result.stdout, result.stderr
     assert [line for line in result.stderr.splitlines() if "ZENML" not in line.upper()] == [], result.stderr
 

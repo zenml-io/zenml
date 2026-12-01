@@ -13,7 +13,8 @@
 #  permissions and limitations under the License.
 """CLI for manipulating ZenML local and global config file."""
 
-from typing import Optional
+import os
+from typing import Any, Dict, Optional
 
 import click
 
@@ -24,6 +25,7 @@ from zenml.cli import utils as cli_utils
 from zenml.cli.cli import TagGroup, cli
 from zenml.config.global_config import GlobalConfiguration
 from zenml.enums import CliCategories, LoggingLevels
+from zenml.utils import io_utils
 
 
 # Analytics
@@ -73,17 +75,29 @@ def report_install(scope: Optional[str] = None) -> None:
 
     The install script runs this once, after it installs ZenML. It sends a
     single usage event with the same anonymous client ID as every other
-    event, and sends nothing when analytics are opted out.
+    event, and sends nothing when analytics are opted out or when the
+    configured store is not the local SQLite store.
 
     Args:
         scope: Where the install script put ZenML.
     """
-    metadata = {"install_method": "script"}
+    config_file = os.path.join(
+        io_utils.get_global_config_directory(), "config.yaml"
+    )
+    new_config = not os.path.exists(config_file)
+    gc = GlobalConfiguration()
+    if not gc.analytics_opt_in or not gc.uses_local_store:
+        return
+
+    metadata: Dict[str, Any] = {
+        "install_method": "script",
+        "new_config": new_config,
+    }
     if scope:
         metadata["install_scope"] = scope
     # Analytics only send once the store is set up, and on a machine that
     # has just installed ZenML nothing has set it up yet.
-    GlobalConfiguration().zen_store
+    gc.zen_store
     track(AnalyticsEvent.INSTALL_SCRIPT_COMPLETED, metadata)
 
 
