@@ -34,6 +34,7 @@ import json
 import os
 import socket
 from contextlib import contextmanager
+from functools import cached_property
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -575,6 +576,7 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
         pod_settings: Optional[KubernetesPodSettings] = None,
         backoff_limit: Optional[int] = None,
         pod_failure_policy: Optional[Dict[str, Any]] = None,
+        owner_references: Optional[List[k8s_client.V1OwnerReference]] = None,
     ) -> k8s_client.V1Job:
         """Prepares the job manifest for a Kubernetes job.
 
@@ -594,6 +596,7 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
             backoff_limit: The backoff limit for the job.
             pod_failure_policy: Default pod failure policy for the job. The
                 `pod_failure_policy` setting takes precedence over this value.
+            owner_references: The owner references of the job.
 
         Returns:
             The job manifest.
@@ -674,6 +677,7 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
             ttl_seconds_after_finished=settings.ttl_seconds_after_finished,
             active_deadline_seconds=settings.active_deadline_seconds,
             pod_failure_policy=pod_failure_policy,
+            owner_references=owner_references,
             labels=labels,
             annotations=annotations,
         )
@@ -972,6 +976,60 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
                 f"{body.get('message', '')}"
             )
 
+    @cached_property
+    def _step_job_owner_references(
+        self,
+    ) -> Optional[List[k8s_client.V1OwnerReference]]:
+        """Owner references that let the orchestrator job own step jobs.
+
+        Deleting the orchestrator job then also deletes the jobs of isolated
+        steps, like it does for the step jobs of static pipelines. The
+        orchestrator pod doesn't change, so it is only looked up once.
+
+        Returns:
+            The owner references, or `None` if they are skipped or this code
+            doesn't run in an orchestrator pod of this orchestrator.
+        """
+        if self.config.skip_owner_references:
+            return None
+
+        try:
+            pod_owners = kube_utils.get_pod_owner_references(
+                core_api=self._k8s_core_api,
+                pod_name=socket.gethostname(),
+                namespace=self.config.kubernetes_namespace,
+                api_request_timeout=self.config.api_request_timeout,
+                max_retries=self.config.max_api_retries,
+            )
+            job_owner = next(
+                (owner for owner in pod_owners if owner.kind == "Job"), None
+            )
+            if not job_owner:
+                return None
+
+            job = kube_utils.get_job(
+                batch_api=self._k8s_batch_api,
+                namespace=self.config.kubernetes_namespace,
+                job_name=job_owner.name,
+                api_request_timeout=self.config.api_request_timeout,
+                max_retries=self.config.max_api_retries,
+            )
+        except Exception as e:
+            logger.warning("Failed to get pod owner references: %s", e)
+            return None
+
+        # Isolated steps can also be launched outside an orchestrator pod, for
+        # example by a pipeline deployment. Kubernetes deletes a step job
+        # together with its owner, so no other job may own it.
+        annotations = job.metadata.annotations or {}
+        if annotations.get(ORCHESTRATOR_ANNOTATION_KEY) != str(self.id):
+            return None
+
+        # Like for static step jobs, a controller owner reference would mess
+        # with the garbage collection logic.
+        job_owner.controller = False
+        return [job_owner]
+
     def submit_isolated_step_with_allocation(
         self,
         step_run_info: "StepRunInfo",
@@ -1072,6 +1130,7 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
                 # orchestrator level because the entrypoint args contain a
                 # step run ID.
                 backoff_limit=settings.backoff_limit_margin,
+                owner_references=self._step_job_owner_references,
             )
 
             kube_utils.create_job(
