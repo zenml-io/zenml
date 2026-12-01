@@ -30,11 +30,20 @@ from sqlalchemy import event
 
 from zenml.client import Client
 from zenml.config.server_config import ServerConfiguration
-from zenml.exceptions import AuthorizationException, IllegalOperationError
-from zenml.models import UserFilter
+from zenml.exceptions import (
+    AuthorizationException,
+    CredentialsNotValid,
+    IllegalOperationError,
+)
+from zenml.models import (
+    APIKeyRequest,
+    ServiceAccountInternalRequest,
+    UserFilter,
+)
 from zenml.zen_server import auth, middleware, zen_server_api
 from zenml.zen_server import utils as server_utils
 from zenml.zen_server.feature_gate import zenml_cloud_feature_gate
+from zenml.zen_server.jwt import JWTToken
 from zenml.zen_stores.schemas import ServerSettingsSchema
 from zenml.zen_stores.sql_zen_store import SqlZenStore
 
@@ -537,3 +546,41 @@ def test_a_rename_back_on_another_process_reaches_every_process(
         )
         activate(store, monkeypatch)
         assert dashboard_redirect() == f"{DASHBOARD}/workspaces/ws"
+
+
+def test_local_credentials_are_refused_until_a_lazy_server_has_an_owner(
+    pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A restored local API key or token needs an owner; static servers too."""
+    account = pro_server.store.create_service_account(
+        ServiceAccountInternalRequest(name="legacy-sa", active=True)
+    )
+    api_key = pro_server.store.create_api_key(
+        service_account_id=account.id,
+        api_key=APIKeyRequest(name="legacy-key"),
+    ).key
+    assert api_key is not None
+    token = JWTToken(user_id=account.id).encode()
+
+    def accepted() -> List[bool]:
+        results = []
+        for credential in (api_key, token):
+            try:
+                auth.authenticate_credentials(access_token=credential)
+            except CredentialsNotValid:
+                results.append(False)
+            else:
+                results.append(True)
+        return results
+
+    monkeypatch.setenv("ZENML_SERVER_PRO_ORGANIZATION_ID", str(uuid4()))
+    another_process(pro_server, monkeypatch)
+    assert accepted() == [True, True]
+
+    monkeypatch.setenv("ZENML_SERVER_PRO_ORGANIZATION_ID", "")
+    another_process(pro_server, monkeypatch)
+    assert accepted() == [False, False]
+
+    pro_server.control_plane.claim(uuid4(), "org", "ws")
+    sign_in()
+    assert accepted() == [True, True]
