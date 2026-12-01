@@ -1026,8 +1026,12 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
             return None
 
         # Like for static step jobs, a controller owner reference would mess
-        # with the garbage collection logic.
+        # with the garbage collection logic. Blocking the deletion of the
+        # orchestrator job would need `update` permissions on its finalizers
+        # on clusters that enforce owner reference permissions, which would
+        # keep isolated step jobs from being created.
         job_owner.controller = False
+        job_owner.block_owner_deletion = False
         return [job_owner]
 
     def submit_isolated_step_with_allocation(
