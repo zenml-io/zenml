@@ -273,6 +273,11 @@ Set it through the orchestrator settings, not through `pod_settings`:
 `KubernetesPodSettings` has no `service_account_name` field, and an unknown
 key passed to `pod_settings` is accepted without error and never applied.
 
+In [dynamic pipelines](../../how-to/steps-pipelines/dynamic_pipelines.md),
+steps with `runtime="isolated"` run in their own step pods and use this service
+account as well. Inline steps run inside the orchestrator pod, so they use the
+orchestrator pod's service account.
+
 ```python
 from zenml.integrations.kubernetes.flavors.kubernetes_orchestrator_flavor import KubernetesOrchestratorSettings
 from kubernetes.client.models import V1Toleration

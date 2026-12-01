@@ -559,7 +559,9 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
         labels: Dict[str, str],
         annotations: Dict[str, str],
         settings: KubernetesOrchestratorSettings,
+        service_account_name: Optional[str],
         pod_settings: Optional[KubernetesPodSettings] = None,
+        privileged: bool = False,
         backoff_limit: Optional[int] = None,
         pod_failure_policy: Optional[Dict[str, Any]] = None,
     ) -> k8s_client.V1Job:
@@ -574,7 +576,10 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
             labels: The labels to add to the job.
             annotations: The annotations to add to the job.
             settings: Component settings for the orchestrator.
+            service_account_name: The service account for the pod. If `None`,
+                the pod uses the namespace's default service account.
             pod_settings: Optional settings for the pod.
+            privileged: Whether to run the container in privileged mode.
             backoff_limit: The backoff limit for the job.
             pod_failure_policy: Default pod failure policy for the job. The
                 `pod_failure_policy` setting takes precedence over this value.
@@ -582,9 +587,6 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
         Returns:
             The job manifest.
         """
-        # Authorize pod to run Kubernetes commands inside the cluster.
-        service_account_name = self._get_service_account_name(settings)
-
         # We set some default minimum resource requests for the orchestrator pod
         # here if the user has not specified any, because the orchestrator pod
         # takes up some memory resources itself and, if not specified, the pod
@@ -608,7 +610,7 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
             image_name=image,
             command=command,
             args=args,
-            privileged=False,
+            privileged=privileged,
             pod_settings=pod_settings,
             service_account_name=service_account_name,
             env=environment,
@@ -870,6 +872,11 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
                     labels=labels,
                     annotations=annotations,
                     settings=settings,
+                    # The orchestrator pod uses the Kubernetes API to launch
+                    # and monitor the step jobs.
+                    service_account_name=self._get_service_account_name(
+                        settings
+                    ),
                     pod_settings=orchestrator_pod_settings,
                     backoff_limit=settings.orchestrator_job_backoff_limit,
                     pod_failure_policy=pod_failure_policy,
@@ -1035,7 +1042,9 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
             labels=labels,
             annotations=annotations,
             settings=settings,
+            service_account_name=settings.resolved_step_pod_service_account_name,
             pod_settings=pod_settings,
+            privileged=settings.privileged,
             # In the dynamic pipeline case, we can't handle retries at the
             # orchestrator level because the entrypoint args contain a step
             # run ID.
