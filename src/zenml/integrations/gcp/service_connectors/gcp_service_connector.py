@@ -1245,10 +1245,10 @@ class GCPServiceConnector(ServiceConnector):
                     == _AWS_SUBJECT_TOKEN_TYPE
                 ):
                     if ZenMLAwsSecurityCredentialsSupplier is not None:
-                        account_info[
-                            "aws_security_credentials_supplier"
-                        ] = ZenMLAwsSecurityCredentialsSupplier(
-                            account_info.pop("credential_source"),
+                        account_info["aws_security_credentials_supplier"] = (
+                            ZenMLAwsSecurityCredentialsSupplier(
+                                account_info.pop("credential_source"),
+                            )
                         )
                     credentials = (
                         ZenMLGCPAWSExternalAccountCredentials.from_info(
@@ -2436,10 +2436,9 @@ class GCPServiceConnector(ServiceConnector):
 
             cluster = cluster_map[cluster_name]
 
-            (
-                cluster_server,
-                cluster_ca_cert,
-            ) = self._resolve_gke_kubernetes_api_connection(cluster)
+            cluster_server, cluster_ca_cert = (
+                self._resolve_gke_kubernetes_api_connection(cluster)
+            )
             bearer_token = credentials.token
 
             # Create a client-side Kubernetes connector instance with the
