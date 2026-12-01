@@ -183,7 +183,7 @@ def test_resolved_step_pod_service_account_name(
     settings: KubernetesOrchestratorSettings,
     expected_service_account: Optional[str],
 ) -> None:
-    """Step pods fall back to the orchestrator pod's service account."""
+    """Step pods fall back to service_account_name, then to the namespace default."""
     assert (
         settings.resolved_step_pod_service_account_name
         == expected_service_account
