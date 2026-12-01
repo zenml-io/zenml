@@ -78,7 +78,7 @@ jobs:
           mkdir -p dependency-audit-reports
           SITE_PACKAGES="$(.venv-audit-target/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
           set +e
-          uvx pip-audit \
+          uvx --exclude-newer "3 days" pip-audit \
             --path "$SITE_PACKAGES" \
             --strict \
             --progress-spinner off \

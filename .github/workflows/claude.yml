@@ -63,8 +63,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 1
-      # `allow_fork_prs` is intentionally left at its default ("false") so @claude
-      # skips pull requests from forks and runs only on same-repo PRs and issues.
       - name: Run Claude Code
         id: claude
         uses: anthropics/claude-code-action@eb56b6666facdbd501035f4a0269d8caee2e7a8b  # v1.0.289
@@ -72,6 +70,8 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Explicit opt-out so future upstream default changes cannot enable fork PRs.
+          allow_fork_prs: 'false'
           track_progress: true
           additional_permissions: |
             actions: read
