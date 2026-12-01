@@ -248,7 +248,7 @@ Tests template compatibility by running test actions from template repos. Failur
 
 ### claude.yml
 
-AI code review integration. Triggered by `@claude` mentions in issues/PRs. Gated to internal team members via `teams.yml`.
+AI code review integration. Triggered by `@claude` mentions in issues and same-repo PRs (`allow_fork_prs: 'false'` skips fork PRs silently with no reply, even for team members). Gated to internal team members via `teams.yml`.
 
 ### snack-it.yml
 
