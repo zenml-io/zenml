@@ -54,8 +54,13 @@ dependencies = [
     "docker~=7.1.0",
     "gitpython>=3.1.18,<4.0.0",
     "jsonref",
-    "opentelemetry-instrumentation-logging==0.66b2",
-    "opentelemetry-sdk==1.45.2",
+    # The log stores use the unstable logs SDK (`opentelemetry.sdk._logs`),
+    # which has broken across minor releases, so stay below the next minor
+    # while letting users pick up patch releases with security fixes. The API
+    # floor excludes the quadratic `traceparent` parsing (GHSA-mf5v-w3w3-f6cg).
+    "opentelemetry-api>=1.45.2",
+    "opentelemetry-instrumentation-logging>=0.66b2,<0.67b0",
+    "opentelemetry-sdk>=1.45.2,<1.46.0",
     "packaging>=24.1",
     "psutil>=5.0.0",
     "pydantic>=2.0,<=2.12.5",
