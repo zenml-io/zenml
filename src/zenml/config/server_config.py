@@ -25,11 +25,11 @@ from pydantic import (
     Field,
     PositiveFloat,
     PositiveInt,
-    ValidationInfo,
+    ValidationError,
     field_validator,
     model_validator,
 )
-from pydantic_core import PydanticCustomError
+from pydantic_core import InitErrorDetails
 
 from zenml.constants import (
     API,
@@ -829,6 +829,41 @@ class ServerConfiguration(BaseModel):
         """
         return self.deployment_type == ServerDeploymentType.CLOUD
 
+    def apply_pro_identity(self, pro_config: "ServerProConfiguration") -> None:
+        """Apply a resolved ZenML Pro identity to this server configuration.
+
+        When the deployment does not know its organization yet, any generic
+        dashboard URL or organization metadata from the environment is cleared
+        so an unowned server cannot publish an older owner.
+
+        Args:
+            pro_config: The resolved ZenML Pro configuration.
+        """
+        if pro_config.organization_id is not None:
+            self.dashboard_url = pro_config.workspace_dashboard_url
+            self.metadata.update(
+                dict(
+                    account_id=str(pro_config.organization_id),
+                    organization_id=str(pro_config.organization_id),
+                )
+            )
+            if pro_config.organization_name:
+                self.metadata["organization_name"] = (
+                    pro_config.organization_name
+                )
+            if pro_config.workspace_name:
+                self.metadata["workspace_name"] = pro_config.workspace_name
+        else:
+            self.dashboard_url = None
+            for key in (
+                "account_id",
+                "organization_id",
+                "organization_name",
+                "workspace_name",
+            ):
+                self.metadata.pop(key, None)
+        self.metadata["workspace_id"] = str(pro_config.workspace_id)
+
     @classmethod
     def get_server_config(
         cls, pro_config: Optional["ServerProConfiguration"] = None
@@ -880,27 +915,8 @@ class ServerConfiguration(BaseModel):
             )
             server_config.feature_gate_implementation_source = "zenml.zen_server.feature_gate.zenml_cloud_feature_gate.ZenMLCloudFeatureGateInterface"
             server_config.reportable_resources = DEFAULT_REPORTABLE_RESOURCES
-            if server_pro_config.organization_id is not None:
-                server_config.dashboard_url = (
-                    server_pro_config.workspace_dashboard_url
-                )
-                server_config.metadata.update(
-                    dict(
-                        account_id=str(server_pro_config.organization_id),
-                        organization_id=str(server_pro_config.organization_id),
-                    )
-                )
-            server_config.metadata["workspace_id"] = str(
-                server_pro_config.workspace_id
-            )
-            if server_pro_config.organization_name:
-                server_config.metadata["organization_name"] = (
-                    server_pro_config.organization_name
-                )
+            server_config.apply_pro_identity(server_pro_config)
             if server_pro_config.workspace_name:
-                server_config.metadata["workspace_name"] = (
-                    server_pro_config.workspace_name
-                )
                 # Set default OTEL_SERVICE_NAME to the workspace name, if not set.
                 if "otel_service_name" not in env_server_config:
                     server_config.otel_service_name = (
@@ -978,37 +994,38 @@ class ServerProConfiguration(BaseModel):
     oauth2_client_secret: str
     oauth2_audience: str
     identity_from_control_plane: bool = False
-    organization_id: Optional[UUID] = Field(
-        default=None, validate_default=True
-    )
+    organization_id: Optional[UUID] = None
     organization_name: Optional[str] = None
     workspace_id: UUID
     workspace_name: Optional[str] = None
     http_timeout: int = DEFAULT_HTTP_TIMEOUT
 
-    @field_validator("organization_id")
-    @classmethod
-    def _require_organization_unless_learned(
-        cls, organization_id: Optional[UUID], info: ValidationInfo
-    ) -> Optional[UUID]:
+    @model_validator(mode="after")
+    def _require_organization_unless_learned(self) -> "ServerProConfiguration":
         """Require an organization unless the deployment opts out of it.
 
-        Args:
-            organization_id: The organization ID.
-            info: The values validated so far.
-
         Returns:
-            The organization ID.
+            The validated configuration.
 
         Raises:
-            PydanticCustomError: If the organization is missing and the
+            ValidationError: If the organization is missing and the
                 deployment does not get its identity from the control plane.
         """
-        if organization_id is None and not info.data.get(
-            "identity_from_control_plane"
+        if (
+            self.organization_id is None
+            and not self.identity_from_control_plane
         ):
-            raise PydanticCustomError("missing", "Field required")
-        return organization_id
+            raise ValidationError.from_exception_data(
+                self.__class__.__name__,
+                [
+                    InitErrorDetails(
+                        type="missing",
+                        loc=("organization_id",),
+                        input=self.organization_id,
+                    )
+                ],
+            )
+        return self
 
     @field_validator("api_url", "dashboard_url")
     @classmethod

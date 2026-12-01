@@ -35,6 +35,7 @@ from starlette.types import ASGIApp
 
 from zenml.analytics import source_context
 from zenml.constants import (
+    CHECK_CONTROL_PLANE_QUERY,
     DEFAULT_ZENML_SERVER_REPORT_USER_ACTIVITY_TO_DB_SECONDS,
     ENV_ZENML_DEFAULT_ANALYTICS_SOURCE,
     HEALTH,
@@ -417,11 +418,6 @@ async def record_requests(request: Request, call_next: Any) -> Any:
         response = _error_response()
 
     return response
-
-
-# Asked by the ZenML Pro API before it assigns an unowned server to a
-# workspace. The Kubernetes readiness probe asks for a bare `/ready`.
-CHECK_CONTROL_PLANE_QUERY = "check_control_plane"
 
 
 def _can_serve_first_sign_in() -> bool:

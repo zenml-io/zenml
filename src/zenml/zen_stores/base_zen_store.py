@@ -416,7 +416,7 @@ class BaseZenStore(
         pro_config: Optional[ServerProConfiguration] = None
         if server_config.is_pro_server:
             pro_config = self.get_pro_config_with_names()
-            server_config = ServerConfiguration.get_server_config(pro_config)
+            server_config.apply_pro_identity(pro_config)
         deployment_type = server_config.deployment_type
         auth_scheme = server_config.auth_scheme
         metadata = server_config.metadata

@@ -25,6 +25,10 @@ from pydantic import (
     field_validator,
 )
 
+from zenml.logger import get_logger
+
+logger = get_logger(__name__)
+
 
 class ServerProIdentity(BaseModel):
     """The ZenML Pro organization and names of the workspace a server serves.
@@ -74,6 +78,11 @@ class ExternalUserModel(BaseModel):
         """
         try:
             identity: Optional[ServerProIdentity] = handler(value)
-        except ValidationError:
+        except ValidationError as exc:
+            logger.warning(
+                "Ignoring incomplete workspace identity from the ZenML Pro "
+                "API: %s",
+                exc,
+            )
             return None
         return identity

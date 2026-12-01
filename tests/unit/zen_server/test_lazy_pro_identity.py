@@ -14,10 +14,13 @@
 """A Pro server deployed without an organization learns it at sign-in."""
 
 import asyncio
+import json
+import logging
 import subprocess
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID, uuid4
@@ -38,6 +41,8 @@ from zenml.exceptions import (
 )
 from zenml.models import (
     APIKeyRequest,
+    ExternalUserModel,
+    ServerProIdentity,
     ServiceAccountInternalRequest,
     UserFilter,
 )
@@ -98,7 +103,9 @@ class StubControlPlane:
 
 
 @pytest.fixture
-def pro_server(clean_client: Client, monkeypatch: pytest.MonkeyPatch):
+def pro_server(
+    clean_client: Client, monkeypatch: pytest.MonkeyPatch
+) -> SimpleNamespace:
     """A Pro server on a real SQL store, deployed without an organization."""
     workspace_id = uuid4()
     for key, value in {
@@ -624,3 +631,85 @@ def test_only_a_direct_2xx_health_answer_makes_an_unowned_server_ready(
     ]:
         monkeypatch.setattr(requests, "get", get)
         assert readiness("check_control_plane=true") == expected
+
+
+def test_unowned_server_drops_generic_org_metadata_and_dashboard_url(
+    pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Generic env vars cannot publish an old owner before a claim."""
+    monkeypatch.setenv("ZENML_SERVER_DASHBOARD_URL", "https://stale.example")
+    monkeypatch.setenv(
+        "ZENML_SERVER_METADATA",
+        json.dumps(
+            {
+                "account_id": str(uuid4()),
+                "organization_id": str(uuid4()),
+                "organization_name": "stale-org",
+                "workspace_name": "stale-ws",
+                "custom": "kept",
+            }
+        ),
+    )
+
+    info = pro_server.store.get_store_info()
+    assert info.dashboard_url == ""
+    assert info.metadata == {
+        "workspace_id": str(pro_server.workspace_id),
+        "custom": "kept",
+    }
+
+
+def test_learn_pro_identity_refreshes_updated_and_heals_half_written_row(
+    pro_server: SimpleNamespace,
+) -> None:
+    """Learning or renaming bumps updated, and a half-written row heals."""
+    old = datetime.utcnow() - timedelta(days=1)
+    with pro_server.store.engine.begin() as connection:
+        connection.execute(
+            ServerSettingsSchema.__table__.update().values(
+                pro_workspace_id=pro_server.workspace_id,
+                pro_organization_id=None,
+                updated=old,
+            )
+        )
+
+    organization_id = uuid4()
+    pro_server.store.learn_pro_identity(
+        ServerProIdentity(
+            organization_id=organization_id,
+            organization_name="org-a",
+            workspace_name="ws-a",
+        )
+    )
+    after_learn = pro_server.store.get_server_settings().updated
+    assert after_learn > old
+
+    with pro_server.store.engine.begin() as connection:
+        connection.execute(
+            ServerSettingsSchema.__table__.update().values(updated=old)
+        )
+    pro_server.store.learn_pro_identity(
+        ServerProIdentity(
+            organization_id=organization_id,
+            organization_name="org-b",
+            workspace_name="ws-b",
+        )
+    )
+    assert pro_server.store.get_server_settings().updated > old
+
+
+def test_malformed_workspace_identity_logs_a_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Ignoring an incomplete workspace payload leaves a warning in logs."""
+    with caplog.at_level(logging.WARNING):
+        user = ExternalUserModel.model_validate(
+            {
+                "id": str(uuid4()),
+                "username": "tester",
+                "workspace": {"organization_id": "not-a-uuid"},
+            }
+        )
+
+    assert user.workspace is None
+    assert "incomplete workspace identity" in caplog.text

@@ -2097,6 +2097,7 @@ class SqlZenStore(BaseZenStore):
                     or_(
                         col(settings_table.pro_workspace_id).is_(None),
                         col(settings_table.pro_workspace_id) != workspace_id,
+                        col(settings_table.pro_organization_id).is_(None),
                     )
                 )
                 .values(
@@ -2104,6 +2105,7 @@ class SqlZenStore(BaseZenStore):
                     pro_organization_id=identity.organization_id,
                     pro_organization_name=identity.organization_name,
                     pro_workspace_name=identity.workspace_name,
+                    updated=utc_now(),
                 )
                 .execution_options(synchronize_session=False)
             )
@@ -2118,6 +2120,7 @@ class SqlZenStore(BaseZenStore):
                     .values(
                         pro_organization_name=identity.organization_name,
                         pro_workspace_name=identity.workspace_name,
+                        updated=utc_now(),
                     )
                     .execution_options(synchronize_session=False)
                 )
@@ -14621,9 +14624,7 @@ class SqlZenStore(BaseZenStore):
         """
         default_project_enabled = True
         if ENV_ZENML_SERVER in os.environ:
-            from zenml.config.server_config import (
-                ServerConfiguration,
-            )
+            from zenml.config.server_config import ServerConfiguration
 
             if ServerConfiguration.get_server_config().is_pro_server:
                 default_project_enabled = False
