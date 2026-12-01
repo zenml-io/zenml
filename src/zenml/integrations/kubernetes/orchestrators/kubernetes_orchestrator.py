@@ -560,8 +560,8 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
         annotations: Dict[str, str],
         settings: KubernetesOrchestratorSettings,
         service_account_name: Optional[str],
+        privileged: bool,
         pod_settings: Optional[KubernetesPodSettings] = None,
-        privileged: bool = False,
         backoff_limit: Optional[int] = None,
         pod_failure_policy: Optional[Dict[str, Any]] = None,
     ) -> k8s_client.V1Job:
@@ -578,8 +578,8 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
             settings: Component settings for the orchestrator.
             service_account_name: The service account for the pod. If `None`,
                 the pod uses the namespace's default service account.
-            pod_settings: Optional settings for the pod.
             privileged: Whether to run the container in privileged mode.
+            pod_settings: Optional settings for the pod.
             backoff_limit: The backoff limit for the job.
             pod_failure_policy: Default pod failure policy for the job. The
                 `pod_failure_policy` setting takes precedence over this value.
@@ -587,11 +587,11 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
         Returns:
             The job manifest.
         """
-        # We set some default minimum resource requests for the orchestrator pod
-        # here if the user has not specified any, because the orchestrator pod
-        # takes up some memory resources itself and, if not specified, the pod
-        # will be scheduled on any node regardless of available memory and risk
-        # negatively impacting or even crashing the node due to memory pressure.
+        # We set some default minimum resource requests for the pod here if the
+        # user has not specified any, because the pod takes up some memory
+        # resources itself and, if not specified, the pod will be scheduled on
+        # any node regardless of available memory and risk negatively impacting
+        # or even crashing the node due to memory pressure.
         pod_settings = kube_utils.apply_default_resource_requests(
             memory="400Mi",
             cpu="100m",
@@ -877,6 +877,7 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
                     service_account_name=self._get_service_account_name(
                         settings
                     ),
+                    privileged=False,
                     pod_settings=orchestrator_pod_settings,
                     backoff_limit=settings.orchestrator_job_backoff_limit,
                     pod_failure_policy=pod_failure_policy,
@@ -1043,8 +1044,8 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
             annotations=annotations,
             settings=settings,
             service_account_name=settings.resolved_step_pod_service_account_name,
-            pod_settings=pod_settings,
             privileged=settings.privileged,
+            pod_settings=pod_settings,
             # In the dynamic pipeline case, we can't handle retries at the
             # orchestrator level because the entrypoint args contain a step
             # run ID.

@@ -179,13 +179,37 @@ def _submit_dynamic_pipeline(
         (KubernetesOrchestratorSettings(), None),
     ],
 )
+def test_resolved_step_pod_service_account_name(
+    settings: KubernetesOrchestratorSettings,
+    expected_service_account: Optional[str],
+) -> None:
+    """Step pods fall back to the orchestrator pod's service account."""
+    assert (
+        settings.resolved_step_pod_service_account_name
+        == expected_service_account
+    )
+
+
+@pytest.mark.parametrize(
+    ("settings", "expected_service_account"),
+    [
+        (
+            KubernetesOrchestratorSettings(
+                service_account_name="orchestrator-sa",
+                step_pod_service_account_name="step-sa",
+            ),
+            "step-sa",
+        ),
+        (KubernetesOrchestratorSettings(), None),
+    ],
+)
 def test_isolated_step_pod_uses_step_pod_service_account(
     settings: KubernetesOrchestratorSettings,
     expected_service_account: Optional[str],
     submitted_jobs: List[k8s_client.V1Job],
     create_edit_service_account: MagicMock,
 ) -> None:
-    """Isolated step pods use the step pod service account fallback chain."""
+    """Isolated step pods don't use the orchestrator pod's service account."""
     pod_spec = _submit_isolated_step(settings, submitted_jobs)
 
     assert pod_spec.service_account_name == expected_service_account
@@ -196,7 +220,6 @@ def test_isolated_step_pod_uses_step_pod_service_account(
 def test_isolated_step_pod_uses_privileged_setting(
     privileged: bool,
     submitted_jobs: List[k8s_client.V1Job],
-    create_edit_service_account: MagicMock,
 ) -> None:
     """Isolated step pods run in privileged mode if configured."""
     pod_spec = _submit_isolated_step(
