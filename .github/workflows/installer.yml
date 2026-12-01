@@ -202,19 +202,22 @@ jobs:
         # OBJC_DISABLE_INITIALIZE_FORK_SAFETY, which the installer prints.
         # The command pulls zenmldocker/zenml-server:<installed version>, which
         # the release workflow publishes after PyPI. A release PR's version has
-        # no image yet (nor does develop's, until that release step is done):
-        # skip while Docker Hub has no such tag.
+        # no image yet (nor does develop's, until that release step is done), so
+        # PR runs skip while Docker Hub has no such tag. Manual and
+        # workflow_call runs check a published release, whose image must exist,
+        # so they never skip.
         if: matrix.os == 'ubuntu-latest'
         run: |
           set -euxo pipefail
           export PATH="$HOME/.local/bin:$PATH"
           grep -q 'zenml login --local --docker' "$RUNNER_TEMP/install.log"
-          version="$(zenml --version 2>&1 | tail -1 | awk '{print $NF}')"
-          # Only a definite 404 skips; if Docker Hub cannot be asked, run anyway.
-          tag="$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' "https://hub.docker.com/v2/namespaces/zenmldocker/repositories/zenml-server/tags/$version" || true)"
-          if [ "$tag" = 404 ]; then
-            echo "::notice::zenmldocker/zenml-server:$version is not published yet (the release workflow publishes it); skipping zenml login --local --docker."
-            exit 0
+          if [ "${GITHUB_EVENT_NAME:-}" = pull_request ]; then
+            version="$(zenml --version 2>&1 | tail -1 | awk '{print $NF}')"
+            # Only a definite 404 skips; if Docker Hub cannot be asked, run anyway.
+            if tag="$(curl -sS --connect-timeout 10 --max-time 20 --retry 3 -o /dev/null -w '%{http_code}' "https://hub.docker.com/v2/namespaces/zenmldocker/repositories/zenml-server/tags/$version")" && [ "$tag" = 404 ]; then
+              echo "::notice::zenmldocker/zenml-server:$version is not published yet (the release workflow publishes it); skipping zenml login --local --docker."
+              exit 0
+            fi
           fi
           zenml login --local --docker
           zenml status
@@ -358,8 +361,9 @@ jobs:
           uv run --no-sync zenml --version
           uv run --no-sync kitaru --version
           # On PRs, the project must have locked the PR's wheel, not PyPI's.
-          if [ -n "${UV_INDEX:-}" ]; then
-            uv run --no-sync python - ../uv.lock "$UV_INDEX" <<'PY'
+          # Gated on the event, not on UV_INDEX, so a lost export fails here.
+          if [ "${GITHUB_EVENT_NAME:-}" = pull_request ]; then
+            uv run --no-sync python - ../uv.lock "${UV_INDEX:?UV_INDEX must be set on pull_request}" <<'PY'
           import sys, tomllib
           from pathlib import Path
           lock = tomllib.loads(Path(sys.argv[1]).read_text())
