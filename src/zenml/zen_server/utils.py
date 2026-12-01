@@ -595,18 +595,32 @@ def server_config() -> ServerConfiguration:
 
 
 def pro_config() -> ServerProConfiguration:
-    """Returns the ZenML Pro configuration with the workspace identity.
+    """Returns the ZenML Pro configuration with the workspace's organization.
 
     A server deployed without an organization learns its organization and
     names at its first sign-in. Until then, and while the identity stored in
     the database belongs to another workspace, the organization is None and
     no organization-scoped work may run. Read the identity through this
-    function on every use, never once at import or startup.
+    function on every use, never once at import or startup. Such a server
+    leaves out the names here; `pro_config_with_names` reads them.
 
     Returns:
         The ZenML Pro configuration.
     """
     return zen_store().get_pro_config()
+
+
+def pro_config_with_names() -> ServerProConfiguration:
+    """Returns the ZenML Pro configuration with the workspace's names.
+
+    A server deployed without an organization reads the names from the
+    database on every call, because a sign-in on any of its processes can
+    rename the workspace.
+
+    Returns:
+        The ZenML Pro configuration.
+    """
+    return zen_store().get_pro_config_with_names()
 
 
 def request_manager() -> RequestManager:

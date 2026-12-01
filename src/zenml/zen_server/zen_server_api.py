@@ -111,6 +111,7 @@ from zenml.zen_server.utils import (
     initialize_zen_store,
     maintenance_executor,
     pro_config,
+    pro_config_with_names,
     register_event_handlers,
     register_webhook_event_handlers,
     server_config,
@@ -296,7 +297,7 @@ async def _pro_dashboard_redirect() -> RedirectResponse:
     Returns:
         The redirect response.
     """
-    config = await run_in_threadpool(pro_config)
+    config = await run_in_threadpool(pro_config_with_names)
     return RedirectResponse(url=config.workspace_dashboard_url)
 
 

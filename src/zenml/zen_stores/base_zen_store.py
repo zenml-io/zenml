@@ -395,6 +395,14 @@ class BaseZenStore(
         """
         return ServerProConfiguration.get_server_config()
 
+    def get_pro_config_with_names(self) -> ServerProConfiguration:
+        """Get the ZenML Pro configuration of this server, with its names.
+
+        Returns:
+            The ZenML Pro configuration from the environment.
+        """
+        return self.get_pro_config()
+
     def get_store_info(self, force_refresh: bool = False) -> ServerModel:
         """Get information about the store.
 
@@ -407,7 +415,7 @@ class BaseZenStore(
         server_config = ServerConfiguration.get_server_config()
         pro_config: Optional[ServerProConfiguration] = None
         if server_config.is_pro_server:
-            pro_config = self.get_pro_config()
+            pro_config = self.get_pro_config_with_names()
             server_config = ServerConfiguration.get_server_config(pro_config)
         deployment_type = server_config.deployment_type
         auth_scheme = server_config.auth_scheme

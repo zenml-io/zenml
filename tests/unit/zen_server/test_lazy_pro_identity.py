@@ -16,6 +16,7 @@
 import asyncio
 import subprocess
 import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple
@@ -161,6 +162,12 @@ def readiness(query: str = "") -> int:
     return int(response.status_code)
 
 
+def activate(store: SqlZenStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make a store the one the server uses."""
+    for module in (auth, server_utils):
+        monkeypatch.setattr(module, "zen_store", lambda: store)
+
+
 def another_process(
     pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> SqlZenStore:
@@ -168,8 +175,7 @@ def another_process(
     store = SqlZenStore(
         config=pro_server.store.config, skip_default_registrations=True
     )
-    for module in (auth, server_utils):
-        monkeypatch.setattr(module, "zen_store", lambda: store)
+    activate(store, monkeypatch)
     return store
 
 
@@ -294,9 +300,12 @@ def test_another_process_reads_the_stored_identity_before_any_sign_in(
     sign_in()
 
     script = (
-        "from zenml.zen_server.utils import initialize_zen_store, pro_config\n"
+        "from zenml.zen_server.utils import (\n"
+        "    initialize_zen_store,\n"
+        "    pro_config_with_names,\n"
+        ")\n"
         "initialize_zen_store()\n"
-        "config = pro_config()\n"
+        "config = pro_config_with_names()\n"
         "print(config.organization_id, config.workspace_name)\n"
     )
     result = subprocess.run(
@@ -463,3 +472,68 @@ def test_only_a_control_plane_readiness_probe_of_an_unowned_server_calls_it(
     assert readiness(check) == 200
     assert readiness() == 200
     assert control_plane.calls == []
+
+
+def test_a_read_that_raced_the_first_sign_in_keeps_the_learned_owner(
+    pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A read that found no owner never evicts the one a sign-in stored."""
+    store = pro_server.store
+    read_stored = store._read_pro_identity
+    found_no_owner = threading.Event()
+    resume = threading.Event()
+
+    def paused_read(workspace_id: UUID) -> Any:
+        identity = read_stored(workspace_id)
+        if threading.current_thread().name == "unowned-read":
+            found_no_owner.set()
+            resume.wait(timeout=30)
+        return identity
+
+    monkeypatch.setattr(store, "_read_pro_identity", paused_read)
+    results: List[Any] = []
+    reader = threading.Thread(
+        target=lambda: results.append(store.get_pro_config()),
+        name="unowned-read",
+    )
+    reader.start()
+    assert found_no_owner.wait(timeout=30)
+
+    organization_id = uuid4()
+    pro_server.control_plane.claim(organization_id, "org", "ws")
+    sign_in()
+    resume.set()
+    reader.join(timeout=30)
+
+    assert results[0].organization_id is None
+    reads = settings_reads(store)
+    assert store.get_pro_config().organization_id == organization_id
+    assert reads == []
+
+
+def test_a_rename_back_on_another_process_reaches_every_process(
+    pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Names come from the stored row, so no process shows an old one."""
+    first = pro_server.store
+    organization_id = uuid4()
+    pro_server.control_plane.claim(organization_id, "org", "ws")
+    sign_in()
+    second = another_process(pro_server, monkeypatch)
+    assert second.get_store_info().pro_workspace_name == "ws"
+
+    pro_server.control_plane.claim(organization_id, "new-org", "new-ws")
+    sign_in()
+    activate(first, monkeypatch)
+    pro_server.control_plane.claim(organization_id, "org", "ws")
+    sign_in()
+
+    fresh = SqlZenStore(config=first.config, skip_default_registrations=True)
+    for store in (first, second, fresh):
+        info = store.get_store_info()
+        assert (info.pro_organization_name, info.pro_workspace_name) == (
+            "org",
+            "ws",
+        )
+        activate(store, monkeypatch)
+        assert dashboard_redirect() == f"{DASHBOARD}/workspaces/ws"
