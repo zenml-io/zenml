@@ -27,6 +27,7 @@ import requests
 from fastapi import Request
 from pydantic import ValidationError
 from sqlalchemy import event
+from sqlalchemy.exc import OperationalError
 
 from zenml.client import Client
 from zenml.config.server_config import ServerConfiguration
@@ -584,3 +585,42 @@ def test_local_credentials_are_refused_until_a_lazy_server_has_an_owner(
     pro_server.control_plane.claim(uuid4(), "org", "ws")
     sign_in()
     assert accepted() == [True, True]
+
+
+def test_a_database_error_makes_the_control_plane_probe_unready(
+    pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The flagged probe answers 503, not an unhandled error."""
+
+    def database_gone(workspace_id: UUID) -> None:
+        raise OperationalError("SELECT", {}, Exception("server has gone away"))
+
+    monkeypatch.setattr(pro_server.store, "_read_pro_identity", database_gone)
+
+    assert readiness("check_control_plane=true") == 503
+
+
+def test_only_a_direct_2xx_health_answer_makes_an_unowned_server_ready(
+    pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A redirect or a 304 from the ZenML Pro API is not healthy."""
+
+    def health(status: int, after_redirect: Optional[int] = None) -> Any:
+        def get(url: str, allow_redirects: bool = True, **kwargs: Any) -> Any:
+            response = requests.Response()
+            response.status_code = status
+            if after_redirect is not None and allow_redirects:
+                response.status_code = after_redirect
+            return response
+
+        return get
+
+    for get, expected in [
+        (health(200), 200),
+        (health(204), 200),
+        (health(503), 503),
+        (health(304), 503),
+        (health(302, after_redirect=200), 503),
+    ]:
+        monkeypatch.setattr(requests, "get", get)
+        assert readiness("check_control_plane=true") == expected

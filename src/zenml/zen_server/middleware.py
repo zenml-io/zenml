@@ -431,11 +431,16 @@ def _can_serve_first_sign_in() -> bool:
     server that knows its owner, is ready without the check.
 
     Returns:
-        False if the server has no owner and cannot reach the ZenML Pro API.
+        False if the server has no owner and cannot reach the ZenML Pro API,
+        or cannot read whether it has an owner.
     """
     if not server_config().is_pro_server:
         return True
-    config = pro_config()
+    try:
+        config = pro_config()
+    except Exception as e:
+        logger.warning(f"Could not read the ZenML Pro identity: {e}")
+        return False
     return config.organization_id is not None or is_control_plane_reachable(
         config.api_url
     )

@@ -371,13 +371,16 @@ def is_control_plane_reachable(api_url: str) -> bool:
         api_url: The ZenML Pro API URL.
 
     Returns:
-        Whether the ZenML Pro API answered that it is healthy.
+        Whether the ZenML Pro API answered that it is healthy, with a 2xx
+        status and no redirect.
     """
     try:
         response = requests.get(
-            f"{api_url}/health", timeout=CONTROL_PLANE_HEALTH_TIMEOUT
+            f"{api_url}/health",
+            timeout=CONTROL_PLANE_HEALTH_TIMEOUT,
+            allow_redirects=False,
         )
     except requests.RequestException as e:
         logger.warning(f"The ZenML Pro API at {api_url} is not reachable: {e}")
         return False
-    return response.ok
+    return 200 <= response.status_code < 300
