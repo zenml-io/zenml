@@ -18,7 +18,7 @@ behave like the step jobs of static pipelines.
 """
 
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 from unittest.mock import ANY, MagicMock, patch
 from uuid import UUID, uuid4
 
@@ -29,6 +29,7 @@ from kubernetes.client import ApiException
 from zenml.enums import StackComponentType
 from zenml.integrations.kubernetes.constants import (
     KUBERNETES_SECRET_TOKEN_KEY_NAME,
+    ORCHESTRATOR_ANNOTATION_KEY,
 )
 from zenml.integrations.kubernetes.flavors.kubernetes_orchestrator_flavor import (
     KubernetesOrchestratorConfig,
@@ -66,10 +67,20 @@ def kube_utils(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
         A mock whose attributes replace the used `kube_utils` functions.
     """
     mock = MagicMock()
-    for name in ("create_job", "create_or_update_secret", "delete_secret"):
+    for name in (
+        "create_job",
+        "create_or_update_secret",
+        "delete_secret",
+        "get_pod_owner_references",
+        "get_job",
+    ):
         monkeypatch.setattr(
             kubernetes_orchestrator.kube_utils, name, getattr(mock, name)
         )
+    mock.get_pod_owner_references.return_value = []
+    monkeypatch.setattr(
+        kubernetes_orchestrator.socket, "gethostname", lambda: "pod"
+    )
 
     client = MagicMock()
     client.active_user.oidc_claims = {}
@@ -81,11 +92,11 @@ def kube_utils(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
 
 def _submit_isolated_step(
     orchestrator: KubernetesOrchestrator,
-    environment: Dict[str, str],
-    step_run_id: UUID,
+    environment: Optional[Dict[str, str]] = None,
+    step_run_id: Optional[UUID] = None,
 ) -> None:
     step_run_info = MagicMock()
-    step_run_info.step_run_id = step_run_id
+    step_run_info.step_run_id = step_run_id or uuid4()
     step_run_info.pipeline_step_name = "trainer"
     step_run_info.pipeline.name = "training"
     step_run_info.get_image.return_value = "image"
@@ -104,15 +115,39 @@ def _submit_isolated_step(
     ):
         orchestrator.submit_isolated_step_with_allocation(
             step_run_info=step_run_info,
-            environment=environment,
+            environment=environment or {},
             allocated_resource_request=None,
         )
 
 
+def _submitted_job(kube_utils: MagicMock) -> k8s_client.V1Job:
+    return kube_utils.create_job.call_args.kwargs["job_manifest"]
+
+
 def _container_env(kube_utils: MagicMock) -> List[Dict[str, Any]]:
-    job = kube_utils.create_job.call_args.kwargs["job_manifest"]
-    manifest = k8s_client.ApiClient().sanitize_for_serialization(job)
+    manifest = k8s_client.ApiClient().sanitize_for_serialization(
+        _submitted_job(kube_utils)
+    )
     return manifest["spec"]["template"]["spec"]["containers"][0]["env"]
+
+
+def _job_owner() -> k8s_client.V1OwnerReference:
+    return k8s_client.V1OwnerReference(
+        api_version="batch/v1",
+        kind="Job",
+        name="orchestrator-job",
+        uid="orchestrator-job-uid",
+        controller=True,
+        block_owner_deletion=True,
+    )
+
+
+def _job(annotations: Dict[str, str]) -> k8s_client.V1Job:
+    return k8s_client.V1Job(
+        metadata=k8s_client.V1ObjectMeta(
+            name="orchestrator-job", annotations=annotations
+        )
+    )
 
 
 def test_isolated_step_token_is_passed_as_secret(
@@ -160,7 +195,6 @@ def test_isolated_step_token_is_passed_as_env_var_by_default(
     _submit_isolated_step(
         _orchestrator(),
         environment={"ZENML_STORE_API_TOKEN": "step-token"},
-        step_run_id=uuid4(),
     )
 
     kube_utils.create_or_update_secret.assert_not_called()
@@ -226,3 +260,75 @@ def test_cleanup_isolated_step_without_token_secret(
     _orchestrator().cleanup_isolated_step(MagicMock(id=uuid4()))
 
     kube_utils.delete_secret.assert_not_called()
+
+
+def test_isolated_step_job_is_owned_by_orchestrator_job(
+    kube_utils: MagicMock,
+) -> None:
+    """Deleting the orchestrator job also deletes isolated step jobs."""
+    orchestrator = _orchestrator()
+    kube_utils.get_pod_owner_references.return_value = [_job_owner()]
+    kube_utils.get_job.return_value = _job(
+        {ORCHESTRATOR_ANNOTATION_KEY: str(orchestrator.id)}
+    )
+
+    _submit_isolated_step(orchestrator)
+
+    assert (
+        kube_utils.get_pod_owner_references.call_args.kwargs["pod_name"]
+        == "pod"
+    )
+    expected_owner = _job_owner()
+    expected_owner.controller = False
+    assert _submitted_job(kube_utils).metadata.owner_references == [
+        expected_owner
+    ]
+
+
+@pytest.mark.parametrize(
+    "pod_owners",
+    [
+        [],
+        [
+            k8s_client.V1OwnerReference(
+                api_version="apps/v1",
+                kind="ReplicaSet",
+                name="deployment",
+                uid="deployment-uid",
+            )
+        ],
+        [_job_owner()],
+    ],
+    ids=["no-pod", "pod-of-replica-set", "pod-of-other-job"],
+)
+def test_isolated_step_job_launched_outside_orchestrator_pod_has_no_owner(
+    pod_owners: List[k8s_client.V1OwnerReference],
+    kube_utils: MagicMock,
+) -> None:
+    """Only the orchestrator job may own isolated step jobs."""
+    kube_utils.get_pod_owner_references.return_value = pod_owners
+    kube_utils.get_job.return_value = _job({})
+
+    _submit_isolated_step(_orchestrator())
+
+    assert _submitted_job(kube_utils).metadata.owner_references is None
+
+
+def test_isolated_step_job_is_launched_if_owner_lookup_fails(
+    kube_utils: MagicMock,
+) -> None:
+    """Failing to look up the owner doesn't keep the step from running."""
+    kube_utils.get_pod_owner_references.side_effect = RuntimeError("403")
+
+    _submit_isolated_step(_orchestrator())
+
+    assert _submitted_job(kube_utils).metadata.owner_references is None
+
+
+def test_isolated_step_job_owner_can_be_skipped(
+    kube_utils: MagicMock,
+) -> None:
+    """The `skip_owner_references` option also applies to isolated steps."""
+    _submit_isolated_step(_orchestrator(skip_owner_references=True))
+
+    kube_utils.get_pod_owner_references.assert_not_called()
