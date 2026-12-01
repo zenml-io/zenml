@@ -280,6 +280,7 @@ def test_isolated_step_job_is_owned_by_orchestrator_job(
     )
     expected_owner = _job_owner()
     expected_owner.controller = False
+    expected_owner.block_owner_deletion = False
     assert _submitted_job(kube_utils).metadata.owner_references == [
         expected_owner
     ]
