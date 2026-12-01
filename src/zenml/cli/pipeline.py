@@ -1393,6 +1393,18 @@ def retry_pipeline_run(run_name_or_id: str) -> None:
                 "Unable to retry run because the stack is missing."
             )
 
+        if snapshot.runnable:
+            try:
+                client.zen_store.retry_run(run_id=run.id)
+            except NotImplementedError:
+                # The store cannot start runs, so the client restarts it.
+                pass
+            else:
+                cli_utils.declare(
+                    f"Retrying pipeline run `{run.name}` from the server."
+                )
+                return
+
         client.zen_store.update_run(
             run_id=run.id,
             run_update=PipelineRunUpdate(

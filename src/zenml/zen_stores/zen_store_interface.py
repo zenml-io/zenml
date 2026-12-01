@@ -1731,6 +1731,17 @@ class ZenStoreInterface(ResourcePoolsStoreInterface, ABC):
         """
 
     @abstractmethod
+    def retry_run(self, run_id: UUID) -> None:
+        """Retry a failed pipeline run from the server.
+
+        Args:
+            run_id: The ID of the pipeline run to retry.
+
+        Raises:
+            NotImplementedError: If the store cannot start runs.
+        """
+
+    @abstractmethod
     def disable_run_heartbeat(self, run_id: UUID) -> None:
         """Disables the run's heartbeat.
 
