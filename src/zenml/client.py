@@ -1217,7 +1217,7 @@ class Client(metaclass=ClientMetaClass):
             return self.get_project(DEFAULT_PROJECT_NAME)
 
         project = (
-            self._config.active_project if self._config else None
+            self._config._active_project if self._config else None
         ) or GlobalConfiguration().get_active_project()
         if not project:
             raise RuntimeError(
