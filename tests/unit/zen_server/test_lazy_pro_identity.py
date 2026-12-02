@@ -392,6 +392,11 @@ def test_a_conflicting_organization_is_refused_and_changes_nothing(
     with pytest.raises(AuthorizationException):
         sign_in()
 
+    # An incomplete response cannot hide a different organization.
+    pro_server.control_plane.claim(uuid4(), "", "ws")
+    with pytest.raises(AuthorizationException):
+        sign_in()
+
     assert stored_columns(pro_server.store) == stored
     assert server_utils.pro_config().organization_id == organization_id
 

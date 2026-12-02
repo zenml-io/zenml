@@ -34,6 +34,7 @@ from pydantic import BaseModel
 from starlette.requests import Request
 
 from zenml.analytics.context import AnalyticsContext
+from zenml.config.server_config import ServerProConfiguration
 from zenml.constants import (
     API,
     DEFAULT_USERNAME,
@@ -806,7 +807,17 @@ def authenticate_external_user(
                     f"Error parsing user information from external "
                     f"authenticator: {e}"
                 )
-                pass
+            if (
+                external_user is not None
+                and external_user.workspace is None
+                and payload.get("workspace") is not None
+                and config.is_pro_server
+                and ServerProConfiguration.get_server_config().organization_id
+                is None
+            ):
+                raise AuthorizationException(
+                    "The ZenML Pro API reported an invalid workspace identity."
+                )
 
     elif auth_response.status_code in [401, 403]:
         raise AuthorizationException("Not authorized to access this server.")
