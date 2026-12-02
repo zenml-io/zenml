@@ -26,4 +26,4 @@ class StepRetryConfig(FrozenBaseModel):
 
     max_retries: PositiveInt = 1
     delay: NonNegativeInt = 0  # in seconds
-    backoff: NonNegativeInt = 0
+    backoff: NonNegativeInt = 1
