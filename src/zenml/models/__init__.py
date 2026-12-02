@@ -451,10 +451,7 @@ from zenml.models.v2.misc.auth_models import (
 )
 from zenml.models.v2.misc.build_item import BuildItem
 from zenml.models.v2.misc.exception_info import ExceptionInfo
-from zenml.models.v2.misc.external_user import (
-    ExternalUserModel,
-    ServerProIdentity,
-)
+from zenml.models.v2.misc.external_user import ExternalUserModel
 from zenml.models.v2.misc.info_models import (
     ComponentInfo,
     ResourcesInfo,
@@ -499,6 +496,7 @@ from zenml.models.v2.misc.server_models import (
     ServerDeploymentType,
     ServerLoadInfo,
     ServerModel,
+    ServerProIdentity,
 )
 from zenml.models.v2.misc.service import ServiceType
 
@@ -975,7 +973,6 @@ __all__ = [
     "ResourceTypeModel",
     "UserAuthModel",
     "ExternalUserModel",
-    "ServerProIdentity",
     "BuildItem",
     "LoadedVisualization",
     "LogEntry",
@@ -983,6 +980,7 @@ __all__ = [
     "LogsEntriesResponse",
     "ServerLoadInfo",
     "ServerModel",
+    "ServerProIdentity",
     "ServerDatabaseType",
     "ServerDeploymentType",
     "ServerStatistics",

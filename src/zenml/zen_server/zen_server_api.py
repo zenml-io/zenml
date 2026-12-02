@@ -110,8 +110,6 @@ from zenml.zen_server.utils import (
     initialize_workload_manager,
     initialize_zen_store,
     maintenance_executor,
-    pro_config,
-    pro_config_with_names,
     register_event_handlers,
     register_webhook_event_handlers,
     server_config,
@@ -120,6 +118,7 @@ from zenml.zen_server.utils import (
     snapshot_executor,
     start_event_loop_lag_monitor,
     stop_event_loop_lag_monitor,
+    zen_store,
 )
 
 
@@ -188,7 +187,10 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         initialize_artifact_store_cache()
         await initialize_streaming()
         initialize_secure_headers()
-        if cfg.is_pro_server and pro_config().organization_id is not None:
+        if (
+            cfg.is_pro_server
+            and zen_store().get_pro_organization_id() is not None
+        ):
             # Send a workspace status update to the Cloud API to indicate that the
             # ZenML server is running or to update the version and server URL.
             # A server without an organization has no owner yet, and the Cloud
@@ -297,8 +299,8 @@ async def _pro_dashboard_redirect() -> RedirectResponse:
     Returns:
         The redirect response.
     """
-    config = await run_in_threadpool(pro_config_with_names)
-    return RedirectResponse(url=config.workspace_dashboard_url)
+    pro_config = await run_in_threadpool(zen_store().get_pro_config)
+    return RedirectResponse(url=pro_config.workspace_dashboard_url)
 
 
 @app.get("/", include_in_schema=False)

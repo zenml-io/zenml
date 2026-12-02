@@ -30,7 +30,7 @@ from fastapi.security import (
     HTTPBasicCredentials,
     OAuth2PasswordBearer,
 )
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from starlette.requests import Request
 
 from zenml.analytics.context import AnalyticsContext
@@ -807,17 +807,7 @@ def authenticate_external_user(
                     f"Error parsing user information from external "
                     f"authenticator: {e}"
                 )
-            if (
-                external_user is not None
-                and external_user.workspace is None
-                and payload.get("workspace") is not None
-                and config.is_pro_server
-                and ServerProConfiguration.get_server_config().organization_id
-                is None
-            ):
-                raise AuthorizationException(
-                    "The ZenML Pro API reported an invalid workspace identity."
-                )
+                pass
 
     elif auth_response.status_code in [401, 403]:
         raise AuthorizationException("Not authorized to access this server.")
@@ -1006,7 +996,7 @@ def authenticate_external_user(
     return AuthContext(user=user)
 
 
-def _require_pro_identity(reported: Optional[ServerProIdentity]) -> None:
+def _require_pro_identity(reported: Optional[Any]) -> None:
     """Make sure a ZenML Pro server knows its organization before serving.
 
     A server deployed without an organization learns its identity from the
@@ -1014,28 +1004,48 @@ def _require_pro_identity(reported: Optional[ServerProIdentity]) -> None:
     every user until it knows one.
 
     Args:
-        reported: The workspace identity the ZenML Pro API reported, if any.
+        reported: The workspace the ZenML Pro API reported, not yet
+            validated, or None if it reported none.
 
     Raises:
         AuthorizationException: If the server does not know its organization,
-            or the reported one conflicts with the stored one.
+            or the reported identity is invalid or conflicts with the stored
+            one.
     """
     if not server_config().is_pro_server:
         return
 
     store = zen_store()
-    if reported is not None:
-        try:
-            store.learn_pro_identity(reported)
-        except IllegalOperationError as e:
-            logger.error(str(e))
+    if reported is None:
+        if store.get_pro_organization_id() is None:
             raise AuthorizationException(
-                "This workspace belongs to another ZenML Pro organization."
+                "The ZenML Pro API did not report the organization of this "
+                "workspace."
             )
-    elif store.get_pro_config().organization_id is None:
+        return
+
+    try:
+        identity = ServerProIdentity.model_validate(reported)
+    except ValidationError as e:
+        # A server deployed with an organization never needs the identity. One
+        # that learns it refuses an invalid one even once it has an owner, so
+        # a broken response cannot hide another organization.
+        if not ServerProConfiguration.get_server_config().identity_from_control_plane:
+            logger.warning(
+                f"Ignoring invalid ZenML Pro workspace identity: {e}"
+            )
+            return
+        logger.error(f"Invalid ZenML Pro workspace identity: {e}")
         raise AuthorizationException(
-            "The ZenML Pro API did not report the organization of this "
-            "workspace."
+            "The ZenML Pro API reported an invalid workspace identity."
+        )
+
+    try:
+        store.learn_pro_identity(identity)
+    except IllegalOperationError as e:
+        logger.error(str(e))
+        raise AuthorizationException(
+            "This workspace belongs to another ZenML Pro organization."
         )
 
 
@@ -1051,7 +1061,7 @@ def _refuse_local_credentials_without_owner() -> None:
     """
     if (
         server_config().is_pro_server
-        and zen_store().get_pro_config().organization_id is None
+        and zen_store().get_pro_organization_id() is None
     ):
         error = (
             "Authentication error: this ZenML Pro workspace accepts local "

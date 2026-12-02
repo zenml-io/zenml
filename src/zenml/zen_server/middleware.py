@@ -35,7 +35,6 @@ from starlette.types import ASGIApp
 
 from zenml.analytics import source_context
 from zenml.constants import (
-    CHECK_CONTROL_PLANE_QUERY,
     DEFAULT_ZENML_SERVER_REPORT_USER_ACTIVITY_TO_DB_SECONDS,
     ENV_ZENML_DEFAULT_ANALYTICS_SOURCE,
     HEALTH,
@@ -58,7 +57,6 @@ from zenml.zen_server.utils import (
     get_request_path,
     get_system_metrics,
     is_user_request,
-    pro_config,
     request_manager,
     server_config,
     zen_store,
@@ -433,17 +431,19 @@ def _can_serve_first_sign_in() -> bool:
     if not server_config().is_pro_server:
         return True
     try:
-        config = pro_config()
+        if zen_store().get_pro_organization_id() is not None:
+            return True
     except Exception as e:
         logger.warning(f"Could not read the ZenML Pro identity: {e}")
         return False
-    return config.organization_id is not None or is_control_plane_reachable(
-        config.api_url
-    )
+    return is_control_plane_reachable()
 
 
-async def skip_health_middleware(request: Request, call_next: Any) -> Any:
-    """Skip health and ready endpoints.
+async def health_middleware(request: Request, call_next: Any) -> Any:
+    """Answer health and readiness probes before any other processing.
+
+    A readiness probe with `check_control_plane=true` also checks that a ZenML
+    Pro server without an owner can serve its first sign-in.
 
     Args:
         request: The incoming request.
@@ -455,7 +455,7 @@ async def skip_health_middleware(request: Request, call_next: Any) -> Any:
     path = get_request_path(request)
     if (
         path == READY
-        and request.query_params.get(CHECK_CONTROL_PLANE_QUERY) == "true"
+        and request.query_params.get("check_control_plane") == "true"
         and not await to_thread.run_sync(_can_serve_first_sign_in)
     ):
         return PlainTextResponse("not ready", status_code=503)
@@ -494,4 +494,4 @@ def add_middlewares(app: FastAPI) -> None:
     app.add_middleware(BaseHTTPMiddleware, dispatch=set_secure_headers)
     app.add_middleware(BaseHTTPMiddleware, dispatch=log_requests)
     app.add_middleware(BaseHTTPMiddleware, dispatch=record_requests)
-    app.add_middleware(BaseHTTPMiddleware, dispatch=skip_health_middleware)
+    app.add_middleware(BaseHTTPMiddleware, dispatch=health_middleware)

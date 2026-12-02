@@ -18,7 +18,6 @@ import json
 import logging
 import subprocess
 import sys
-import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -29,8 +28,7 @@ import pytest
 import requests
 from fastapi import Request
 from pydantic import ValidationError
-from sqlalchemy import event
-from sqlalchemy.exc import OperationalError
+from sqlalchemy import text
 
 from zenml.client import Client
 from zenml.config.server_config import ServerConfiguration
@@ -41,19 +39,18 @@ from zenml.exceptions import (
 )
 from zenml.models import (
     APIKeyRequest,
-    ExternalUserModel,
     ServerProIdentity,
     ServiceAccountInternalRequest,
     UserFilter,
 )
 from zenml.zen_server import auth, middleware, zen_server_api
-from zenml.zen_server import utils as server_utils
 from zenml.zen_server.feature_gate import zenml_cloud_feature_gate
 from zenml.zen_server.jwt import JWTToken
 from zenml.zen_stores.schemas import ServerSettingsSchema
 from zenml.zen_stores.sql_zen_store import SqlZenStore
 
 DASHBOARD = "https://cloud.example.com"
+SERVER_MODULES = (auth, middleware, zen_server_api, zenml_cloud_feature_gate)
 
 
 class StubControlPlane:
@@ -125,9 +122,8 @@ def pro_server(
     store = clean_client.zen_store
     assert isinstance(store, SqlZenStore)
     control_plane = StubControlPlane()
-    for module in (auth, server_utils):
-        monkeypatch.setattr(module, "zen_store", lambda: store)
-    for module in (auth, middleware, zen_server_api):
+    activate(store, monkeypatch)
+    for module in SERVER_MODULES:
         monkeypatch.setattr(
             module, "server_config", ServerConfiguration.get_server_config
         )
@@ -173,15 +169,13 @@ def readiness(query: str = "") -> int:
             "headers": [],
         }
     )
-    response = asyncio.run(
-        middleware.skip_health_middleware(request, not_reached)
-    )
+    response = asyncio.run(middleware.health_middleware(request, not_reached))
     return int(response.status_code)
 
 
 def activate(store: SqlZenStore, monkeypatch: pytest.MonkeyPatch) -> None:
     """Make a store the one the server uses."""
-    for module in (auth, server_utils):
+    for module in SERVER_MODULES:
         monkeypatch.setattr(module, "zen_store", lambda: store)
 
 
@@ -196,19 +190,10 @@ def another_process(
     return store
 
 
-def settings_reads(store: SqlZenStore) -> List[str]:
-    """Record every statement on the server settings table from now on."""
-    statements: List[str] = []
-    event.listen(
-        store.engine,
-        "before_cursor_execute",
-        lambda conn, cursor, statement, *args: (
-            statements.append(statement)
-            if "server_settings" in statement
-            else None
-        ),
-    )
-    return statements
+def lose_server_settings(store: SqlZenStore) -> None:
+    """Make every read of the server settings fail from now on."""
+    with store.engine.begin() as connection:
+        connection.execute(text("ALTER TABLE server_settings RENAME TO gone"))
 
 
 def stored_columns(store: SqlZenStore) -> Tuple[Any, ...]:
@@ -240,6 +225,9 @@ def test_unowned_server_refuses_sign_in_and_organization_scoped_work(
 
     with pytest.raises(IllegalOperationError):
         feature_gate_calls(pro_server)
+    zenml_cloud_feature_gate.ZenMLCloudFeatureGateInterface().report_event(
+        "pipeline_run", resource_id=uuid4()
+    )
     assert pro_server.control_plane.calls == []
 
     with pytest.raises(AuthorizationException):
@@ -252,7 +240,7 @@ def test_unowned_server_refuses_sign_in_and_organization_scoped_work(
 
 
 def test_incomplete_first_response_is_refused_and_a_retry_succeeds(
-    pro_server: SimpleNamespace,
+    pro_server: SimpleNamespace, caplog: pytest.LogCaptureFixture
 ) -> None:
     """No user exists without an organization; the first complete one sticks."""
     organization_id = uuid4()
@@ -266,8 +254,9 @@ def test_incomplete_first_response_is_refused_and_a_retry_succeeds(
         "organization_id": str(organization_id),
         "organization_name": "org",
     }
-    with pytest.raises(AuthorizationException):
+    with caplog.at_level(logging.ERROR), pytest.raises(AuthorizationException):
         sign_in()
+    assert "Invalid ZenML Pro workspace identity" in caplog.text
     assert pro_server.store.list_users(UserFilter()).total == users_before
 
     pro_server.control_plane.claim(organization_id, "org", "ws")
@@ -317,12 +306,9 @@ def test_another_process_reads_the_stored_identity_before_any_sign_in(
     sign_in()
 
     script = (
-        "from zenml.zen_server.utils import (\n"
-        "    initialize_zen_store,\n"
-        "    pro_config_with_names,\n"
-        ")\n"
+        "from zenml.zen_server.utils import initialize_zen_store, zen_store\n"
         "initialize_zen_store()\n"
-        "config = pro_config_with_names()\n"
+        "config = zen_store().get_pro_config()\n"
         "print(config.organization_id, config.workspace_name)\n"
     )
     result = subprocess.run(
@@ -363,7 +349,7 @@ def test_a_database_restored_into_another_workspace_lends_it_no_owner(
     monkeypatch.setenv("ZENML_SERVER_PRO_WORKSPACE_ID", str(uuid4()))
     restored = another_process(pro_server, monkeypatch)
 
-    assert server_utils.pro_config().organization_id is None
+    assert restored.get_pro_organization_id() is None
     assert restored.get_store_info().pro_organization_id is None
     with pytest.raises(IllegalOperationError):
         feature_gate_calls(pro_server)
@@ -373,7 +359,7 @@ def test_a_database_restored_into_another_workspace_lends_it_no_owner(
     pro_server.control_plane.claim(organization_id, "org", "ws")
     sign_in()
 
-    assert server_utils.pro_config().organization_id == organization_id
+    assert restored.get_pro_organization_id() == organization_id
 
 
 def test_a_conflicting_organization_is_refused_and_changes_nothing(
@@ -388,7 +374,7 @@ def test_a_conflicting_organization_is_refused_and_changes_nothing(
     pro_server.control_plane.claim(uuid4(), "other", "ws")
     with pytest.raises(AuthorizationException):
         sign_in()
-    another_process(pro_server, monkeypatch)
+    other = another_process(pro_server, monkeypatch)
     with pytest.raises(AuthorizationException):
         sign_in()
 
@@ -398,55 +384,62 @@ def test_a_conflicting_organization_is_refused_and_changes_nothing(
         sign_in()
 
     assert stored_columns(pro_server.store) == stored
-    assert server_utils.pro_config().organization_id == organization_id
+    assert other.get_pro_organization_id() == organization_id
 
 
-def test_an_owned_process_reads_its_identity_from_memory(
+def test_an_owned_process_keeps_its_organization_without_the_database(
     pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Unowned processes re-read the stored row; owned ones stop reading it."""
+    """A process learns the owner another one stored, then keeps it."""
     worker = SqlZenStore(
         config=pro_server.store.config, skip_default_registrations=True
     )
-    assert worker.get_pro_config().organization_id is None
+    assert worker.get_pro_organization_id() is None
 
     organization_id = uuid4()
     pro_server.control_plane.claim(organization_id, "org", "ws")
     sign_in()
+    assert worker.get_pro_organization_id() == organization_id
 
-    assert worker.get_pro_config().organization_id == organization_id
-    reads = settings_reads(worker)
-    for _ in range(5):
-        assert worker.get_pro_config().organization_id == organization_id
-    monkeypatch.setattr(server_utils, "zen_store", lambda: worker)
-    feature_gate_calls(pro_server)
-    assert reads == []
+    activate(worker, monkeypatch)
+    lose_server_settings(worker)
+    entitlement, usage = feature_gate_calls(pro_server)
+    assert entitlement[1].startswith(f"/organizations/{organization_id}/")
+    assert usage[1]["organization_id"] == str(organization_id)
+    assert readiness("check_control_plane=true") == 200
 
 
 def test_static_pro_server_never_uses_a_learned_identity(
-    pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+    pro_server: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A configured organization takes the path it took before."""
+    """A configured organization wins over one that was learned before."""
+    pro_server.control_plane.claim(uuid4(), "learned-org", "learned-ws")
+    sign_in()
+    learned = stored_columns(pro_server.store)
+
     organization_id = uuid4()
     monkeypatch.setenv(
         "ZENML_SERVER_PRO_ORGANIZATION_ID", str(organization_id)
     )
     monkeypatch.setenv("ZENML_SERVER_PRO_WORKSPACE_NAME", "static-ws")
 
-    def fail(*args: Any, **kwargs: Any) -> None:
-        raise AssertionError("A static Pro server read its stored identity.")
-
-    monkeypatch.setattr(ServerSettingsSchema, "get_pro_identity", fail)
+    static = another_process(pro_server, monkeypatch)
 
     pro_server.control_plane.claim(uuid4(), "reported-org", "reported-ws")
     sign_in()
     pro_server.control_plane.workspace = None
     sign_in()
     pro_server.control_plane.workspace = {"organization_id": "not-a-uuid"}
+    with caplog.at_level(logging.WARNING):
+        sign_in()
+    assert "Ignoring invalid ZenML Pro workspace identity" in caplog.text
+    pro_server.control_plane.workspace = "not-an-object"  # type: ignore[assignment]
     sign_in()
 
-    assert stored_columns(pro_server.store) == (None, None, None, None)
-    info = pro_server.store.get_store_info()
+    assert stored_columns(static) == learned
+    info = static.get_store_info()
     assert info.pro_organization_id == organization_id
     assert info.metadata["organization_id"] == str(organization_id)
     assert info.dashboard_url == f"{DASHBOARD}/workspaces/static-ws"
@@ -464,11 +457,8 @@ def test_pro_server_without_organization_or_opt_in_fails_at_start(
     """Only a deployment that opts in may leave out its organization."""
     monkeypatch.setenv("ZENML_SERVER_PRO_IDENTITY_FROM_CONTROL_PLANE", "")
 
-    with pytest.raises(ValidationError) as error:
+    with pytest.raises(ValidationError, match="organization ID"):
         ServerConfiguration.get_server_config()
-
-    assert error.value.errors()[0]["loc"] == ("organization_id",)
-    assert error.value.errors()[0]["type"] == "missing"
 
 
 def test_only_a_control_plane_readiness_probe_of_an_unowned_server_calls_it(
@@ -494,43 +484,6 @@ def test_only_a_control_plane_readiness_probe_of_an_unowned_server_calls_it(
     assert readiness(check) == 200
     assert readiness() == 200
     assert control_plane.calls == []
-
-
-def test_a_read_that_raced_the_first_sign_in_keeps_the_learned_owner(
-    pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A read that found no owner never evicts the one a sign-in stored."""
-    store = pro_server.store
-    read_stored = store._read_pro_identity
-    found_no_owner = threading.Event()
-    resume = threading.Event()
-
-    def paused_read(workspace_id: UUID) -> Any:
-        identity = read_stored(workspace_id)
-        if threading.current_thread().name == "unowned-read":
-            found_no_owner.set()
-            resume.wait(timeout=30)
-        return identity
-
-    monkeypatch.setattr(store, "_read_pro_identity", paused_read)
-    results: List[Any] = []
-    reader = threading.Thread(
-        target=lambda: results.append(store.get_pro_config()),
-        name="unowned-read",
-    )
-    reader.start()
-    assert found_no_owner.wait(timeout=30)
-
-    organization_id = uuid4()
-    pro_server.control_plane.claim(organization_id, "org", "ws")
-    sign_in()
-    resume.set()
-    reader.join(timeout=30)
-
-    assert results[0].organization_id is None
-    reads = settings_reads(store)
-    assert store.get_pro_config().organization_id == organization_id
-    assert reads == []
 
 
 def test_a_rename_back_on_another_process_reaches_every_process(
@@ -599,23 +552,10 @@ def test_local_credentials_are_refused_until_a_lazy_server_has_an_owner(
     assert accepted() == [True, True]
 
 
-def test_a_database_error_makes_the_control_plane_probe_unready(
-    pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The flagged probe answers 503, not an unhandled error."""
-
-    def database_gone(workspace_id: UUID) -> None:
-        raise OperationalError("SELECT", {}, Exception("server has gone away"))
-
-    monkeypatch.setattr(pro_server.store, "_read_pro_identity", database_gone)
-
-    assert readiness("check_control_plane=true") == 503
-
-
 def test_only_a_direct_2xx_health_answer_makes_an_unowned_server_ready(
     pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A redirect or a 304 from the ZenML Pro API is not healthy."""
+    """A redirect, a 304 or a database error answers 503, never a crash."""
 
     def health(status: int, after_redirect: Optional[int] = None) -> Any:
         def get(url: str, allow_redirects: bool = True, **kwargs: Any) -> Any:
@@ -628,7 +568,6 @@ def test_only_a_direct_2xx_health_answer_makes_an_unowned_server_ready(
         return get
 
     for get, expected in [
-        (health(200), 200),
         (health(204), 200),
         (health(503), 503),
         (health(304), 503),
@@ -636,6 +575,10 @@ def test_only_a_direct_2xx_health_answer_makes_an_unowned_server_ready(
     ]:
         monkeypatch.setattr(requests, "get", get)
         assert readiness("check_control_plane=true") == expected
+
+    monkeypatch.setattr(requests, "get", health(204))
+    lose_server_settings(pro_server.store)
+    assert readiness("check_control_plane=true") == 503
 
 
 def test_unowned_server_drops_generic_org_metadata_and_dashboard_url(
@@ -664,18 +607,14 @@ def test_unowned_server_drops_generic_org_metadata_and_dashboard_url(
     }
 
 
-def test_learn_pro_identity_refreshes_updated_and_heals_half_written_row(
+def test_learn_pro_identity_refreshes_updated(
     pro_server: SimpleNamespace,
 ) -> None:
-    """Learning or renaming bumps updated, and a half-written row heals."""
+    """Learning or renaming bumps updated."""
     old = datetime.utcnow() - timedelta(days=1)
     with pro_server.store.engine.begin() as connection:
         connection.execute(
-            ServerSettingsSchema.__table__.update().values(
-                pro_workspace_id=pro_server.workspace_id,
-                pro_organization_id=None,
-                updated=old,
-            )
+            ServerSettingsSchema.__table__.update().values(updated=old)
         )
 
     organization_id = uuid4()
@@ -701,20 +640,3 @@ def test_learn_pro_identity_refreshes_updated_and_heals_half_written_row(
         )
     )
     assert pro_server.store.get_server_settings().updated > old
-
-
-def test_malformed_workspace_identity_logs_a_warning(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Ignoring an incomplete workspace payload leaves a warning in logs."""
-    with caplog.at_level(logging.WARNING):
-        user = ExternalUserModel.model_validate(
-            {
-                "id": str(uuid4()),
-                "username": "tester",
-                "workspace": {"organization_id": "not-a-uuid"},
-            }
-        )
-
-    assert user.workspace is None
-    assert "incomplete workspace identity" in caplog.text

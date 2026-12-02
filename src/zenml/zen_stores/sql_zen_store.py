@@ -1936,6 +1936,19 @@ class SqlZenStore(BaseZenStore):
         model.active = settings.active
         model.last_user_activity = settings.last_user_activity
         model.analytics_enabled = settings.enable_analytics
+        if model.is_pro_server():
+            pro_config = self.get_pro_config()
+            if pro_config.organization_id != model.pro_organization_id:
+                model.pro_organization_id = pro_config.organization_id
+                model.pro_organization_name = pro_config.organization_name
+                model.pro_workspace_name = pro_config.workspace_name
+                model.dashboard_url = pro_config.workspace_dashboard_url
+                model.metadata.update(
+                    account_id=str(pro_config.organization_id),
+                    organization_id=str(pro_config.organization_id),
+                    organization_name=str(pro_config.organization_name),
+                    workspace_name=str(pro_config.workspace_name),
+                )
         return model
 
     def get_deployment_id(self) -> UUID:
@@ -1979,42 +1992,25 @@ class SqlZenStore(BaseZenStore):
 
         return settings
 
-    def get_pro_config(self) -> ServerProConfiguration:
-        """Get the ZenML Pro configuration of this server, without names.
+    def get_pro_organization_id(self) -> Optional[UUID]:
+        """Get the ZenML Pro organization this server belongs to.
 
-        A server deployed without an organization learns its identity at its
-        first sign-in and reads it from the database, so every process of the
-        workspace sees it. Once a read finds the organization, the process
-        keeps its ID in memory: a workspace never moves to another
-        organization. The names can change at any sign-in, so they are left
-        out; `get_pro_config_with_names` reads them. A server deployed with an
-        organization never reads the stored identity.
+        A workspace never moves to another organization, so the process keeps
+        a learned organization in memory once a read finds it.
 
         Returns:
-            The ZenML Pro configuration, with the learned organization if the
-            environment has none.
+            The organization from the environment or the learned one, or None
+            if this server has not learned it yet.
         """
-        pro_config = self._get_env_pro_config()
-        if pro_config.organization_id is not None:
-            return pro_config
-
-        organization_id = self._pro_organization_id
-        if organization_id is None:
-            identity = self._read_pro_identity(pro_config.workspace_id)
-            if identity is None:
-                return pro_config
-            organization_id = self._pro_organization_id = (
-                identity.organization_id
-            )
-        return pro_config.model_copy(
-            update=dict(organization_id=organization_id)
+        return (
+            self._pro_organization_id or self.get_pro_config().organization_id
         )
 
-    def get_pro_config_with_names(self) -> ServerProConfiguration:
-        """Get the ZenML Pro configuration of this server, with its names.
+    def get_pro_config(self) -> ServerProConfiguration:
+        """Get the ZenML Pro configuration of this server.
 
-        A server deployed without an organization reads its names from the
-        database on every call, because a sign-in on any process of the
+        A server that gets its identity from the control plane reads it from
+        the database on every call, because a sign-in on any process of the
         workspace can rename it.
 
         Returns:
@@ -2022,14 +2018,10 @@ class SqlZenStore(BaseZenStore):
             environment has none.
         """
         pro_config = self._get_env_pro_config()
-        if pro_config.organization_id is not None:
-            return pro_config
-
-        identity = self._read_pro_identity(pro_config.workspace_id)
+        identity = self._get_learned_pro_identity()
         if identity is None:
             return pro_config
-        self._pro_organization_id = identity.organization_id
-        return pro_config.with_learned_identity(identity)
+        return pro_config.model_copy(update=identity.model_dump())
 
     def _get_env_pro_config(self) -> ServerProConfiguration:
         """Get the ZenML Pro configuration from the environment.
@@ -2041,24 +2033,27 @@ class SqlZenStore(BaseZenStore):
             The ZenML Pro configuration from the environment.
         """
         if self._env_pro_config is None:
-            self._env_pro_config = super().get_pro_config()
+            self._env_pro_config = ServerProConfiguration.get_server_config()
         return self._env_pro_config
 
-    def _read_pro_identity(
-        self, workspace_id: UUID
-    ) -> Optional[ServerProIdentity]:
-        """Read the ZenML Pro identity stored for a workspace.
-
-        Args:
-            workspace_id: The ZenML Pro workspace the server serves.
+    def _get_learned_pro_identity(self) -> Optional[ServerProIdentity]:
+        """Get the ZenML Pro identity this server learned.
 
         Returns:
-            The stored identity, or None if none was stored for the workspace.
+            The stored identity, or None if this server does not learn its
+            identity or has not learned it yet.
         """
+        pro_config = self._get_env_pro_config()
+        if not pro_config.identity_from_control_plane:
+            return None
+
         with Session(self.engine) as session:
-            return self._get_server_settings(session=session).get_pro_identity(
-                workspace_id=workspace_id
-            )
+            identity = self._get_server_settings(
+                session=session
+            ).get_pro_identity(workspace_id=pro_config.workspace_id)
+        if identity is not None:
+            self._pro_organization_id = identity.organization_id
+        return identity
 
     def learn_pro_identity(self, identity: ServerProIdentity) -> None:
         """Store the ZenML Pro identity reported for this server's workspace.
@@ -2077,27 +2072,20 @@ class SqlZenStore(BaseZenStore):
                 moves to another organization, so nothing is changed.
         """
         pro_config = self._get_env_pro_config()
-        if pro_config.organization_id is not None:
+        if not pro_config.identity_from_control_plane:
+            return
+        if self._get_learned_pro_identity() == identity:
             return
 
         workspace_id = pro_config.workspace_id
-
-        settings_table = ServerSettingsSchema
         with Session(self.engine) as session:
-            stored = self._get_server_settings(
-                session=session
-            ).get_pro_identity(workspace_id)
-            if stored == identity:
-                self._pro_organization_id = identity.organization_id
-                return
-
             first_learned = session.execute(
-                update(settings_table)
+                update(ServerSettingsSchema)
                 .where(
                     or_(
-                        col(settings_table.pro_workspace_id).is_(None),
-                        col(settings_table.pro_workspace_id) != workspace_id,
-                        col(settings_table.pro_organization_id).is_(None),
+                        col(ServerSettingsSchema.pro_workspace_id).is_(None),
+                        col(ServerSettingsSchema.pro_workspace_id)
+                        != workspace_id,
                     )
                 )
                 .values(
@@ -2107,14 +2095,14 @@ class SqlZenStore(BaseZenStore):
                     pro_workspace_name=identity.workspace_name,
                     updated=utc_now(),
                 )
-                .execution_options(synchronize_session=False)
             )
             if first_learned.rowcount == 0:  # type: ignore[attr-defined]
                 names_refreshed = session.execute(
-                    update(settings_table)
+                    update(ServerSettingsSchema)
                     .where(
-                        col(settings_table.pro_workspace_id) == workspace_id,
-                        col(settings_table.pro_organization_id)
+                        col(ServerSettingsSchema.pro_workspace_id)
+                        == workspace_id,
+                        col(ServerSettingsSchema.pro_organization_id)
                         == identity.organization_id,
                     )
                     .values(
@@ -2122,17 +2110,13 @@ class SqlZenStore(BaseZenStore):
                         pro_workspace_name=identity.workspace_name,
                         updated=utc_now(),
                     )
-                    .execution_options(synchronize_session=False)
                 )
                 if names_refreshed.rowcount == 0:  # type: ignore[attr-defined]
-                    session.rollback()
                     raise IllegalOperationError(
                         f"The ZenML Pro API reports organization "
                         f"{identity.organization_id} for workspace "
                         f"{workspace_id}, but this server belongs to another "
-                        f"organization. A workspace never moves to another "
-                        f"organization, so the sign-in is refused and the "
-                        f"stored identity is kept."
+                        f"organization."
                     )
             session.commit()
 

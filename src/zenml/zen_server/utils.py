@@ -44,10 +44,7 @@ from typing_extensions import ParamSpec
 
 from zenml import __version__ as zenml_version
 from zenml.config.global_config import GlobalConfiguration
-from zenml.config.server_config import (
-    ServerConfiguration,
-    ServerProConfiguration,
-)
+from zenml.config.server_config import ServerConfiguration
 from zenml.constants import (
     API,
     ENV_ZENML_SERVER,
@@ -592,35 +589,6 @@ def server_config() -> ServerConfiguration:
     if _server_config is None:
         _server_config = ServerConfiguration.get_server_config()
     return _server_config
-
-
-def pro_config() -> ServerProConfiguration:
-    """Returns the ZenML Pro configuration with the workspace's organization.
-
-    A server deployed without an organization learns its organization and
-    names at its first sign-in. Until then, and while the identity stored in
-    the database belongs to another workspace, the organization is None and
-    no organization-scoped work may run. Read the identity through this
-    function on every use, never once at import or startup. Such a server
-    leaves out the names here; `pro_config_with_names` reads them.
-
-    Returns:
-        The ZenML Pro configuration.
-    """
-    return zen_store().get_pro_config()
-
-
-def pro_config_with_names() -> ServerProConfiguration:
-    """Returns the ZenML Pro configuration with the workspace's names.
-
-    A server deployed without an organization reads the names from the
-    database on every call, because a sign-in on any of its processes can
-    rename the workspace.
-
-    Returns:
-        The ZenML Pro configuration.
-    """
-    return zen_store().get_pro_config_with_names()
 
 
 def request_manager() -> RequestManager:

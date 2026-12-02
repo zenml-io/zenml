@@ -185,3 +185,23 @@ class ServerLoadInfo(BaseModel):
         title="Number of overflow database connections that the server is "
         "currently actively using to make queries or transactions."
     )
+
+
+class ServerProIdentity(BaseModel):
+    """The ZenML Pro organization and names of the workspace a server serves.
+
+    A server deployed before its owner is known learns these from the ZenML
+    Pro API at its first sign-in. All fields are required, so an identity is
+    either complete or absent.
+    """
+
+    organization_id: UUID = Field(
+        title="The ID of the ZenML Pro organization of the workspace."
+    )
+    organization_name: str = Field(
+        min_length=1,
+        title="The name of the ZenML Pro organization of the workspace.",
+    )
+    workspace_name: str = Field(
+        min_length=1, title="The name of the ZenML Pro workspace."
+    )

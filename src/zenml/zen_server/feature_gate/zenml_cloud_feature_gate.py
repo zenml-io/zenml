@@ -27,7 +27,7 @@ from zenml.zen_server.cloud_utils import cloud_connection
 from zenml.zen_server.feature_gate.feature_gate_interface import (
     FeatureGateInterface,
 )
-from zenml.zen_server.utils import pro_config
+from zenml.zen_server.utils import server_config, zen_store
 
 logger = get_logger(__name__)
 
@@ -74,7 +74,7 @@ class ZenMLCloudFeatureGateInterface(FeatureGateInterface):
             IllegalOperationError: if the workspace's organization is not
                 known.
         """
-        organization_id = pro_config().organization_id
+        organization_id = zen_store().get_pro_organization_id()
         if organization_id is None:
             raise IllegalOperationError(
                 "This workspace's ZenML Pro organization is not known yet. "
@@ -112,8 +112,8 @@ class ZenMLCloudFeatureGateInterface(FeatureGateInterface):
             resource_id: ID of the resource that was created/deleted.
             is_decrement: In case this event reports an actual decrement of usage
         """
-        config = pro_config()
-        if config.organization_id is None:
+        organization_id = zen_store().get_pro_organization_id()
+        if organization_id is None:
             logger.error(
                 f"Usage of `{feature}` by resource {resource_id} not "
                 "reported: this workspace's ZenML Pro organization is not "
@@ -121,11 +121,11 @@ class ZenMLCloudFeatureGateInterface(FeatureGateInterface):
             )
             return
         data = RawUsageEvent(
-            organization_id=str(config.organization_id),
+            organization_id=str(organization_id),
             feature=feature,
             total=1 if not is_decrement else -1,
             metadata={
-                "workspace_id": str(config.workspace_id),
+                "workspace_id": str(server_config().get_external_server_id()),
                 "resource_id": str(resource_id),
             },
         ).model_dump()

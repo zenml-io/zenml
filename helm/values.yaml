@@ -111,10 +111,10 @@ server:
     # The name of the ZenML Pro organization to use.
     organizationName:
 
-    # Leave out `organizationID`, `organizationName` and `workspaceName`. The
-    # server starts without an owner and learns them from the ZenML Pro API at
-    # its first sign-in. SaaS warm workspaces use this, because they have no
-    # owner until one is assigned to them.
+    # Whether the server learns the ZenML Pro organization ID, organization
+    # name and workspace name from the ZenML Pro API at its first sign-in,
+    # instead of using `organizationID`, `organizationName` and
+    # `workspaceName`.
     identityFromControlPlane: false
 
     # The enrollment key to use for the ZenML Pro workspace. If not specified,

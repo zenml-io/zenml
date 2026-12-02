@@ -9,6 +9,7 @@ import requests
 from requests.adapters import HTTPAdapter, Retry
 
 from zenml.config.server_config import ServerProConfiguration
+from zenml.constants import CONTROL_PLANE_HEALTH_TIMEOUT
 from zenml.exceptions import (
     IllegalOperationError,
     SubscriptionUpgradeRequiredError,
@@ -24,9 +25,6 @@ from zenml.zen_server.utils import (
 logger = get_logger(__name__)
 
 _cloud_connection: Optional["ZenMLCloudConnection"] = None
-
-# The ZenML Pro API gives its own readiness probes two seconds.
-CONTROL_PLANE_HEALTH_TIMEOUT = 1.0
 
 
 class ZenMLCloudConnection:
@@ -361,19 +359,17 @@ def send_pro_workspace_status_update() -> None:
     cloud_connection().patch("/workspace_status")
 
 
-def is_control_plane_reachable(api_url: str) -> bool:
+def is_control_plane_reachable() -> bool:
     """Check that the ZenML Pro API answers its health check.
 
     The health check needs no credentials, so a server that has no owner yet
     can make it.
 
-    Args:
-        api_url: The ZenML Pro API URL.
-
     Returns:
         Whether the ZenML Pro API answered that it is healthy, with a 2xx
         status and no redirect.
     """
+    api_url = ServerProConfiguration.get_server_config().api_url
     try:
         response = requests.get(
             f"{api_url}/health",

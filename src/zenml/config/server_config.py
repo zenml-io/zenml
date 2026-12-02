@@ -25,11 +25,9 @@ from pydantic import (
     Field,
     PositiveFloat,
     PositiveInt,
-    ValidationError,
     field_validator,
     model_validator,
 )
-from pydantic_core import InitErrorDetails
 
 from zenml.constants import (
     API,
@@ -72,7 +70,7 @@ from zenml.constants import (
 )
 from zenml.enums import AuthScheme
 from zenml.logger import get_logger
-from zenml.models import ServerDeploymentType, ServerProIdentity
+from zenml.models import ServerDeploymentType
 from zenml.utils.pydantic_utils import before_validator_handler
 
 logger = get_logger(__name__)
@@ -829,51 +827,9 @@ class ServerConfiguration(BaseModel):
         """
         return self.deployment_type == ServerDeploymentType.CLOUD
 
-    def apply_pro_identity(self, pro_config: "ServerProConfiguration") -> None:
-        """Apply a resolved ZenML Pro identity to this server configuration.
-
-        When the deployment does not know its organization yet, any generic
-        dashboard URL or organization metadata from the environment is cleared
-        so an unowned server cannot publish an older owner.
-
-        Args:
-            pro_config: The resolved ZenML Pro configuration.
-        """
-        if pro_config.organization_id is not None:
-            self.dashboard_url = pro_config.workspace_dashboard_url
-            self.metadata.update(
-                dict(
-                    account_id=str(pro_config.organization_id),
-                    organization_id=str(pro_config.organization_id),
-                )
-            )
-            if pro_config.organization_name:
-                self.metadata["organization_name"] = (
-                    pro_config.organization_name
-                )
-            if pro_config.workspace_name:
-                self.metadata["workspace_name"] = pro_config.workspace_name
-        else:
-            self.dashboard_url = None
-            for key in (
-                "account_id",
-                "organization_id",
-                "organization_name",
-                "workspace_name",
-            ):
-                self.metadata.pop(key, None)
-        self.metadata["workspace_id"] = str(pro_config.workspace_id)
-
     @classmethod
-    def get_server_config(
-        cls, pro_config: Optional["ServerProConfiguration"] = None
-    ) -> "ServerConfiguration":
+    def get_server_config(cls) -> "ServerConfiguration":
         """Get the server configuration.
-
-        Args:
-            pro_config: The ZenML Pro configuration to apply to a Pro server,
-                with the identity the server learned. Defaults to the one in
-                the environment.
 
         Returns:
             The server configuration.
@@ -899,9 +855,7 @@ class ServerConfiguration(BaseModel):
             # configuration overrides to the server config automatically.
             # TODO: these should be retrieved dynamically from the ZenML Pro
             # API.
-            server_pro_config = (
-                pro_config or ServerProConfiguration.get_server_config()
-            )
+            server_pro_config = ServerProConfiguration.get_server_config()
             server_config.auth_scheme = AuthScheme.EXTERNAL
             server_config.external_login_url = (
                 f"{server_pro_config.dashboard_url}/api/auth/login"
@@ -915,13 +869,41 @@ class ServerConfiguration(BaseModel):
             )
             server_config.feature_gate_implementation_source = "zenml.zen_server.feature_gate.zenml_cloud_feature_gate.ZenMLCloudFeatureGateInterface"
             server_config.reportable_resources = DEFAULT_REPORTABLE_RESOURCES
-            server_config.apply_pro_identity(server_pro_config)
+            server_config.dashboard_url = (
+                server_pro_config.workspace_dashboard_url
+            )
+            server_config.metadata.update(
+                dict(
+                    account_id=str(server_pro_config.organization_id),
+                    organization_id=str(server_pro_config.organization_id),
+                    workspace_id=str(server_pro_config.workspace_id),
+                )
+            )
+            if server_pro_config.organization_name:
+                server_config.metadata["organization_name"] = (
+                    server_pro_config.organization_name
+                )
             if server_pro_config.workspace_name:
+                server_config.metadata["workspace_name"] = (
+                    server_pro_config.workspace_name
+                )
                 # Set default OTEL_SERVICE_NAME to the workspace name, if not set.
                 if "otel_service_name" not in env_server_config:
                     server_config.otel_service_name = (
                         server_pro_config.workspace_name
                     )
+
+            if server_pro_config.identity_from_control_plane:
+                # The server has no owner in its environment, so it must not
+                # publish one that is left in the generic settings.
+                server_config.dashboard_url = None
+                for key in (
+                    "account_id",
+                    "organization_id",
+                    "organization_name",
+                    "workspace_name",
+                ):
+                    server_config.metadata.pop(key, None)
 
             extra_cors_allow_origins = [
                 server_pro_config.dashboard_url,
@@ -978,10 +960,9 @@ class ServerProConfiguration(BaseModel):
         oauth2_client_secret: The ZenML Pro OAuth2 client secret used to
             authenticate the ZenML server with the ZenML Pro API.
         oauth2_audience: The OAuth2 audience.
-        identity_from_control_plane: Whether the deployment may leave out the
-            organization and names. A server deployed without them learns
-            them at its first sign-in. SaaS warm workspaces use this, because
-            they have no owner until one is assigned to them.
+        identity_from_control_plane: Whether the server learns its organization
+            and names from the control plane at its first sign-in. Ignored if
+            the organization is set.
         organization_id: The ZenML Pro organization ID. Required unless the
             deployment gets the identity from the control plane.
         organization_name: The ZenML Pro organization name.
@@ -1001,29 +982,25 @@ class ServerProConfiguration(BaseModel):
     http_timeout: int = DEFAULT_HTTP_TIMEOUT
 
     @model_validator(mode="after")
-    def _require_organization_unless_learned(self) -> "ServerProConfiguration":
-        """Require an organization unless the deployment opts out of it.
+    def _validate_organization(self) -> "ServerProConfiguration":
+        """Validate where the deployment gets its organization from.
+
+        A deployment with an organization never gets its identity from the
+        control plane, so the flag is reset when the organization is set.
 
         Returns:
             The validated configuration.
 
         Raises:
-            ValidationError: If the organization is missing and the
-                deployment does not get its identity from the control plane.
+            ValueError: If the organization is missing and the deployment does
+                not get its identity from the control plane.
         """
-        if (
-            self.organization_id is None
-            and not self.identity_from_control_plane
-        ):
-            raise ValidationError.from_exception_data(
-                self.__class__.__name__,
-                [
-                    InitErrorDetails(
-                        type="missing",
-                        loc=("organization_id",),
-                        input=self.organization_id,
-                    )
-                ],
+        if self.organization_id is not None:
+            self.identity_from_control_plane = False
+        elif not self.identity_from_control_plane:
+            raise ValueError(
+                "The ZenML Pro organization ID must be specified unless the "
+                "server gets its identity from the control plane."
             )
         return self
 
@@ -1069,30 +1046,6 @@ class ServerProConfiguration(BaseModel):
         if self.organization_id is None:
             return self.dashboard_url
         return f"{self.dashboard_url}/workspaces/{self.workspace_name}"
-
-    def with_learned_identity(
-        self, identity: ServerProIdentity
-    ) -> "ServerProConfiguration":
-        """Apply the identity this server learned at its first sign-in.
-
-        The identity applies only where the environment has no organization,
-        so a server deployed with one keeps it.
-
-        Args:
-            identity: The identity the server learned.
-
-        Returns:
-            The configuration with the identity applied.
-        """
-        if self.organization_id is not None:
-            return self
-        return self.model_copy(
-            update=dict(
-                organization_id=identity.organization_id,
-                organization_name=identity.organization_name,
-                workspace_name=identity.workspace_name,
-            )
-        )
 
     model_config = ConfigDict(
         # Allow extra attributes from configs of previous ZenML versions to
