@@ -13,11 +13,17 @@
 #  permissions and limitations under the License.
 """Implementation of the ZenML local orchestrator."""
 
+import signal
+import threading
 import time
-from typing import TYPE_CHECKING, Dict, List, Optional, Type
+from contextlib import contextmanager
+from types import FrameType
+from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Optional, Type
 from uuid import uuid4
 
-from zenml.enums import ExecutionMode
+from zenml.client import Client
+from zenml.enums import ExecutionMode, ExecutionStatus
+from zenml.exceptions import RunInterruptedException, RunStoppedException
 from zenml.execution.context import setup_execution_context
 from zenml.logger import get_logger
 from zenml.orchestrators import (
@@ -25,10 +31,12 @@ from zenml.orchestrators import (
     BaseOrchestratorConfig,
     BaseOrchestratorFlavor,
     SubmissionResult,
+    publish_utils,
 )
 from zenml.stack import Stack
 from zenml.utils import string_utils
 from zenml.utils.env_utils import temporary_environment
+from zenml.utils.time_utils import utc_now
 
 if TYPE_CHECKING:
     from zenml.models import PipelineRunResponse, PipelineSnapshotResponse
@@ -44,6 +52,78 @@ class LocalOrchestrator(BaseOrchestrator):
     """
 
     _orchestrator_run_id: Optional[str] = None
+
+    @staticmethod
+    @contextmanager
+    def _sigterm_handler() -> Iterator[None]:
+        """Install a SIGTERM handler on the main thread during local execution.
+
+        Yields:
+            None.
+        """
+        if threading.current_thread() is not threading.main_thread():
+            yield
+            return
+
+        def _handle_sigterm(signum: int, frame: Optional[FrameType]) -> None:
+            logger.warning(
+                "Received signal %s during local pipeline execution.",
+                signum,
+            )
+            raise RunInterruptedException(
+                f"Local pipeline execution interrupted by signal {signum}."
+            )
+
+        previous_handler: Any = signal.signal(signal.SIGTERM, _handle_sigterm)
+        try:
+            yield
+        finally:
+            signal.signal(signal.SIGTERM, previous_handler)
+
+    @staticmethod
+    def _mark_run_terminated(
+        placeholder_run: Optional["PipelineRunResponse"],
+    ) -> None:
+        """Best-effort update of unfinished run/step statuses on interruption.
+
+        Args:
+            placeholder_run: The pipeline run to mark as stopped or failed.
+        """
+        if placeholder_run is None:
+            return
+        try:
+            client = Client()
+            pipeline_run = client.get_pipeline_run(
+                placeholder_run.id, hydrate=True
+            )
+            for step_run in pipeline_run.steps.values():
+                if not step_run.status.is_finished:
+                    step_status = (
+                        ExecutionStatus.STOPPED
+                        if step_run.status == ExecutionStatus.STOPPING
+                        or pipeline_run.status == ExecutionStatus.STOPPING
+                        else ExecutionStatus.FAILED
+                    )
+                    publish_utils.publish_step_run_status_update(
+                        step_run_id=step_run.id,
+                        status=step_status,
+                        end_time=utc_now(),
+                    )
+            if not pipeline_run.status.is_finished:
+                if pipeline_run.status == ExecutionStatus.STOPPING:
+                    publish_utils.publish_pipeline_run_status_update(
+                        pipeline_run_id=pipeline_run.id,
+                        status=ExecutionStatus.STOPPED,
+                        status_reason="Pipeline run terminated by signal.",
+                        end_time=utc_now(),
+                    )
+                else:
+                    publish_utils.publish_failed_pipeline_run(pipeline_run.id)
+        except Exception:
+            logger.exception(
+                "Failed to update pipeline run `%s` status after interruption.",
+                placeholder_run.id,
+            )
 
     @property
     def run_init_cleanup_at_step_level(self) -> bool:
@@ -106,71 +186,87 @@ class LocalOrchestrator(BaseOrchestrator):
         step_exception: Optional[Exception] = None
         skipped_steps: List[str] = []
 
-        self.run_init_hook(snapshot=snapshot)
+        try:
+            with self._sigterm_handler():
+                self.run_init_hook(snapshot=snapshot)
 
-        # Run each step
-        with setup_execution_context():
-            for step_name, step in snapshot.step_configurations.items():
-                if (
-                    execution_mode == ExecutionMode.STOP_ON_FAILURE
-                    and failed_steps
-                ):
-                    logger.warning(
-                        "Skipping step %s due to the failed step(s): %s (Execution mode %s)",
+                # Run each step
+                with setup_execution_context():
+                    for (
                         step_name,
-                        ", ".join(failed_steps),
-                        execution_mode,
-                    )
-                    skipped_steps.append(step_name)
-                    continue
+                        step,
+                    ) in snapshot.step_configurations.items():
+                        if (
+                            execution_mode == ExecutionMode.STOP_ON_FAILURE
+                            and failed_steps
+                        ):
+                            logger.warning(
+                                "Skipping step %s due to the failed step(s): %s (Execution mode %s)",
+                                step_name,
+                                ", ".join(failed_steps),
+                                execution_mode,
+                            )
+                            skipped_steps.append(step_name)
+                            continue
 
-                if failed_upstream_steps := [
-                    fs for fs in failed_steps if fs in step.spec.upstream_steps
-                ]:
-                    logger.warning(
-                        "Skipping step %s due to failure in upstream step(s): %s (Execution mode %s)",
-                        step_name,
-                        ", ".join(failed_upstream_steps),
-                        execution_mode,
-                    )
-                    skipped_steps.append(step_name)
-                    continue
+                        if failed_upstream_steps := [
+                            fs
+                            for fs in failed_steps
+                            if fs in step.spec.upstream_steps
+                        ]:
+                            logger.warning(
+                                "Skipping step %s due to failure in upstream step(s): %s (Execution mode %s)",
+                                step_name,
+                                ", ".join(failed_upstream_steps),
+                                execution_mode,
+                            )
+                            skipped_steps.append(step_name)
+                            continue
 
-                if skipped_upstream_steps := [
-                    fs
-                    for fs in skipped_steps
-                    if fs in step.spec.upstream_steps
-                ]:
-                    logger.warning(
-                        "Skipping step %s due to the skipped upstream step(s) %s (Execution mode %s)",
-                        step_name,
-                        ", ".join(skipped_upstream_steps),
-                        execution_mode,
-                    )
-                    skipped_steps.append(step_name)
-                    continue
+                        if skipped_upstream_steps := [
+                            fs
+                            for fs in skipped_steps
+                            if fs in step.spec.upstream_steps
+                        ]:
+                            logger.warning(
+                                "Skipping step %s due to the skipped upstream step(s) %s (Execution mode %s)",
+                                step_name,
+                                ", ".join(skipped_upstream_steps),
+                                execution_mode,
+                            )
+                            skipped_steps.append(step_name)
+                            continue
 
-                if self.requires_resources_in_orchestration_environment(step):
-                    logger.warning(
-                        "Specifying step resources is not supported for the local "
-                        "orchestrator, ignoring resource configuration for "
-                        "step %s.",
-                        step_name,
-                    )
+                        if self.requires_resources_in_orchestration_environment(
+                            step
+                        ):
+                            logger.warning(
+                                "Specifying step resources is not supported for the local "
+                                "orchestrator, ignoring resource configuration for "
+                                "step %s.",
+                                step_name,
+                            )
 
-                step_environment = step_environments[step_name]
-                try:
-                    with temporary_environment(step_environment):
-                        self.run_step(step=step)
-                except Exception as e:
-                    failed_steps.append(step_name)
-                    logger.exception("Step %s failed.", step_name)
+                        step_environment = step_environments[step_name]
+                        try:
+                            with temporary_environment(step_environment):
+                                self.run_step(step=step)
+                        except (RunInterruptedException, RunStoppedException):
+                            raise
+                        except Exception as e:
+                            failed_steps.append(step_name)
+                            logger.exception("Step %s failed.", step_name)
 
-                    if execution_mode == ExecutionMode.FAIL_FAST:
-                        step_exception = e
-                        break
+                            if execution_mode == ExecutionMode.FAIL_FAST:
+                                step_exception = e
+                                break
 
-        self.run_cleanup_hook(snapshot=snapshot)
+                self.run_cleanup_hook(snapshot=snapshot)
+        except (RunInterruptedException, RunStoppedException):
+            self._mark_run_terminated(placeholder_run)
+            raise
+        finally:
+            self._orchestrator_run_id = None
 
         if execution_mode == ExecutionMode.FAIL_FAST and failed_steps:
             assert step_exception is not None
@@ -187,7 +283,6 @@ class LocalOrchestrator(BaseOrchestrator):
             "Pipeline run has finished in `%s`.",
             string_utils.get_human_readable_time(run_duration),
         )
-        self._orchestrator_run_id = None
         return None
 
     def submit_dynamic_pipeline(
@@ -219,15 +314,20 @@ class LocalOrchestrator(BaseOrchestrator):
         runner = DynamicPipelineRunner(
             snapshot=snapshot, run=placeholder_run, orchestrator=self
         )
-        with temporary_environment(environment):
-            runner.run_pipeline()
+        try:
+            with self._sigterm_handler(), temporary_environment(environment):
+                runner.run_pipeline()
+        except (RunInterruptedException, RunStoppedException):
+            self._mark_run_terminated(placeholder_run)
+            raise
+        finally:
+            self._orchestrator_run_id = None
 
         run_duration = time.time() - start_time
         logger.info(
             "Pipeline run has finished in `%s`.",
             string_utils.get_human_readable_time(run_duration),
         )
-        self._orchestrator_run_id = None
         return None
 
     def get_orchestrator_run_id(self) -> str:
