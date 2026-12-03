@@ -492,6 +492,7 @@ from zenml.models.v2.misc.run_statistics import (
     TimeGrouping,
 )
 from zenml.models.v2.misc.server_models import (
+    ProWorkspaceIdentity,
     ServerDatabaseType,
     ServerDeploymentType,
     ServerLoadInfo,
@@ -979,6 +980,7 @@ __all__ = [
     "LogsEntriesResponse",
     "ServerLoadInfo",
     "ServerModel",
+    "ProWorkspaceIdentity",
     "ServerDatabaseType",
     "ServerDeploymentType",
     "ServerStatistics",

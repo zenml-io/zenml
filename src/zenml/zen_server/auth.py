@@ -30,10 +30,11 @@ from fastapi.security import (
     HTTPBasicCredentials,
     OAuth2PasswordBearer,
 )
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from starlette.requests import Request
 
 from zenml.analytics.context import AnalyticsContext
+from zenml.config.server_config import ServerProConfiguration
 from zenml.constants import (
     API,
     DEFAULT_USERNAME,
@@ -55,6 +56,7 @@ from zenml.enums import (
 from zenml.exceptions import (
     AuthorizationException,
     CredentialsNotValid,
+    IllegalOperationError,
     OAuthError,
 )
 from zenml.logger import get_logger
@@ -66,6 +68,7 @@ from zenml.models import (
     OAuthDeviceInternalResponse,
     OAuthDeviceInternalUpdate,
     OAuthTokenResponse,
+    ProWorkspaceIdentity,
     ServiceAccountFilter,
     ServiceAccountInternalRequest,
     ServiceAccountInternalUpdate,
@@ -277,6 +280,7 @@ def authenticate_credentials(
             logger.exception(error)
             raise CredentialsNotValid(error)
     elif access_token is not None:
+        _refuse_local_credentials_without_owner()
         try:
             decoded_token = JWTToken.decode_token(
                 token=access_token,
@@ -824,6 +828,10 @@ def authenticate_external_user(
     if not external_user:
         raise AuthorizationException("Unknown external authenticator error")
 
+    # Before the user is created, so that no account, request or usage event
+    # exists without an organization.
+    _ensure_pro_identity(external_user.workspace)
+
     # With an external user object, we can now authenticate the user against
     # the ZenML server
 
@@ -988,6 +996,81 @@ def authenticate_external_user(
     return AuthContext(user=user)
 
 
+def _ensure_pro_identity(reported: Optional[Any]) -> None:
+    """Make sure a ZenML Pro server knows its organization before serving.
+
+    A server deployed without an organization learns its identity from the
+    workspace in the ZenML Pro API's authorization response, and refuses
+    every user until it knows one.
+
+    Args:
+        reported: The workspace the ZenML Pro API reported, not yet
+            validated, or None if it reported none.
+
+    Raises:
+        AuthorizationException: If the server does not know its organization,
+            or the reported identity is invalid or conflicts with the stored
+            one.
+    """
+    if not server_config().is_pro_server:
+        return
+
+    store = zen_store()
+    if reported is None:
+        if store.get_pro_organization_id() is None:
+            raise AuthorizationException(
+                "The ZenML Pro API did not report the organization of this "
+                "workspace."
+            )
+        return
+
+    try:
+        identity = ProWorkspaceIdentity.model_validate(reported)
+    except ValidationError as e:
+        # A server deployed with an organization never needs the identity. One
+        # that learns it refuses an invalid one even once it has an owner, so
+        # a broken response cannot hide another organization.
+        if not ServerProConfiguration.get_server_config().deferred_identity:
+            logger.warning(
+                f"Ignoring invalid ZenML Pro workspace identity: {e}"
+            )
+            return
+        logger.error(f"Invalid ZenML Pro workspace identity: {e}")
+        raise AuthorizationException(
+            "The ZenML Pro API reported an invalid workspace identity."
+        )
+
+    try:
+        store.learn_pro_identity(identity)
+    except IllegalOperationError as e:
+        logger.error(str(e))
+        raise AuthorizationException(
+            "This workspace belongs to another ZenML Pro organization."
+        )
+
+
+def _refuse_local_credentials_without_owner() -> None:
+    """Refuse local API keys and tokens on a Pro server without an owner.
+
+    A server deployed without an organization has no owner until its first
+    sign-in through ZenML Pro, so no local credential may act on it yet, not
+    even one restored with its database.
+
+    Raises:
+        CredentialsNotValid: If the server does not know its organization.
+    """
+    if (
+        server_config().is_pro_server
+        and zen_store().get_pro_organization_id() is None
+    ):
+        error = (
+            "Authentication error: this ZenML Pro workspace accepts local "
+            "credentials only after its first sign-in through ZenML Pro"
+        )
+        logger.error(error)
+        raise CredentialsNotValid(error)
+
+
 def authenticate_api_key(
     api_key: str,
 ) -> AuthContext:
@@ -1013,6 +1096,8 @@ def authenticate_api_key(
             error = f"Authentication error: {e}."
             logger.exception(error)
             raise CredentialsNotValid(error)
+
+    _refuse_local_credentials_without_owner()
 
     if server_config().auth_scheme == AuthScheme.EXTERNAL:
         warning = (

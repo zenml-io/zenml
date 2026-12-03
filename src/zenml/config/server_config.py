@@ -869,22 +869,11 @@ class ServerConfiguration(BaseModel):
             )
             server_config.feature_gate_implementation_source = "zenml.zen_server.feature_gate.zenml_cloud_feature_gate.ZenMLCloudFeatureGateInterface"
             server_config.reportable_resources = DEFAULT_REPORTABLE_RESOURCES
-            server_config.dashboard_url = f"{server_pro_config.dashboard_url}/workspaces/{server_pro_config.workspace_name}"
-            server_config.metadata.update(
-                dict(
-                    account_id=str(server_pro_config.organization_id),
-                    organization_id=str(server_pro_config.organization_id),
-                    workspace_id=str(server_pro_config.workspace_id),
-                )
+            server_config.dashboard_url = (
+                server_pro_config.workspace_dashboard_url
             )
-            if server_pro_config.organization_name:
-                server_config.metadata["organization_name"] = (
-                    server_pro_config.organization_name
-                )
+            server_pro_config.publish_identity(server_config.metadata)
             if server_pro_config.workspace_name:
-                server_config.metadata["workspace_name"] = (
-                    server_pro_config.workspace_name
-                )
                 # Set default OTEL_SERVICE_NAME to the workspace name, if not set.
                 if "otel_service_name" not in env_server_config:
                     server_config.otel_service_name = (
@@ -946,7 +935,11 @@ class ServerProConfiguration(BaseModel):
         oauth2_client_secret: The ZenML Pro OAuth2 client secret used to
             authenticate the ZenML server with the ZenML Pro API.
         oauth2_audience: The OAuth2 audience.
-        organization_id: The ZenML Pro organization ID.
+        deferred_identity: Whether the server is deployed without its
+            organization and names, and learns them from the ZenML Pro API at
+            its first sign-in. Ignored if the organization is set.
+        organization_id: The ZenML Pro organization ID. Required unless the
+            identity is deferred.
         organization_name: The ZenML Pro organization name.
         workspace_id: The ZenML Pro workspace ID.
         workspace_name: The ZenML Pro workspace name.
@@ -956,11 +949,37 @@ class ServerProConfiguration(BaseModel):
     dashboard_url: str
     oauth2_client_secret: str
     oauth2_audience: str
-    organization_id: UUID
+    deferred_identity: bool = False
+    organization_id: Optional[UUID] = None
     organization_name: Optional[str] = None
     workspace_id: UUID
     workspace_name: Optional[str] = None
     http_timeout: int = DEFAULT_HTTP_TIMEOUT
+
+    @model_validator(mode="after")
+    def _validate_organization(self) -> "ServerProConfiguration":
+        """Validate where the deployment gets its organization from.
+
+        A deployment with an organization never defers its identity, so the
+        flag is reset when the organization is set.
+
+        Returns:
+            The validated configuration.
+
+        Raises:
+            ValueError: If the organization is missing and the identity is not
+                deferred.
+        """
+        if self.organization_id is not None:
+            self.deferred_identity = False
+        elif not self.deferred_identity:
+            raise ValueError(
+                "The ZenML Pro organization ID must be specified unless the "
+                "server's identity is deferred, so that it learns its "
+                "organization and names from the ZenML Pro API at its first "
+                "sign-in."
+            )
+        return self
 
     @field_validator("api_url", "dashboard_url")
     @classmethod
@@ -992,6 +1011,42 @@ class ServerProConfiguration(BaseModel):
                 ] = v
 
         return ServerProConfiguration(**env_server_config)
+
+    @property
+    def workspace_dashboard_url(self) -> Optional[str]:
+        """Get the URL of the workspace in the ZenML Pro dashboard.
+
+        Returns:
+            The URL of the workspace, or None while the server does not know
+            its organization.
+        """
+        if self.organization_id is None:
+            return None
+        return f"{self.dashboard_url}/workspaces/{self.workspace_name}"
+
+    def publish_identity(self, metadata: Dict[str, str]) -> None:
+        """Publish the organization and workspace in the server metadata.
+
+        Until the server knows its organization, it publishes none and drops
+        any left in the generic metadata settings.
+
+        Args:
+            metadata: The server metadata to update.
+        """
+        known = self.organization_id is not None
+        organization_id = str(self.organization_id) if known else None
+        identity = {
+            "account_id": organization_id,
+            "organization_id": organization_id,
+            "workspace_id": str(self.workspace_id),
+            "organization_name": self.organization_name if known else None,
+            "workspace_name": self.workspace_name if known else None,
+        }
+        for key, value in identity.items():
+            if value:
+                metadata[key] = value
+            elif not known:
+                metadata.pop(key, None)
 
     model_config = ConfigDict(
         # Allow extra attributes from configs of previous ZenML versions to

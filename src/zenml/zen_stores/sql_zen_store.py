@@ -136,7 +136,10 @@ from zenml.config.pipeline_run_configuration import (
     ReplayRunConfiguration,
 )
 from zenml.config.secrets_store_config import SecretsStoreConfiguration
-from zenml.config.server_config import ServerConfiguration
+from zenml.config.server_config import (
+    ServerConfiguration,
+    ServerProConfiguration,
+)
 from zenml.config.source import Source
 from zenml.config.step_configurations import StepConfiguration, StepSpec
 from zenml.config.store_config import StoreConfiguration
@@ -301,6 +304,7 @@ from zenml.models import (
     ProjectScopedFilter,
     ProjectScopedRequest,
     ProjectUpdate,
+    ProWorkspaceIdentity,
     ResourceRequestFilter,
     ResourceRequestRequest,
     ResourceRequestResponse,
@@ -1217,6 +1221,8 @@ class SqlZenStore(BaseZenStore):
     _cached_onboarding_state: Optional[Set[str]] = None
     _default_user: Optional[UserResponse] = None
     _resource_pools: Optional[ResourcePoolsSQLStoreInterface] = None
+    _env_pro_config: Optional[ServerProConfiguration] = None
+    _pro_organization_id: Optional[UUID] = None
 
     @property
     def secrets_store(self) -> "BaseSecretsStore":
@@ -1972,6 +1978,136 @@ class SqlZenStore(BaseZenStore):
             raise RuntimeError("The server settings have not been initialized")
 
         return settings
+
+    def get_pro_organization_id(self) -> Optional[UUID]:
+        """Get the ZenML Pro organization this server belongs to.
+
+        A workspace never moves to another organization, so the process keeps
+        a learned organization in memory once a read finds it.
+
+        Returns:
+            The organization from the environment or the learned one, or None
+            if this server has not learned it yet.
+        """
+        return (
+            self._pro_organization_id or self.get_pro_config().organization_id
+        )
+
+    def get_pro_config(self) -> ServerProConfiguration:
+        """Get the ZenML Pro configuration of this server.
+
+        A server with a deferred identity reads the learned identity from
+        the database on every call, because a sign-in on any process of the
+        workspace can rename it.
+
+        Returns:
+            The ZenML Pro configuration, with the learned identity if the
+            environment has none.
+        """
+        pro_config = self._get_env_pro_config()
+        identity = self._get_learned_pro_identity()
+        if identity is None:
+            return pro_config
+        return pro_config.model_copy(update=identity.model_dump())
+
+    def _get_env_pro_config(self) -> ServerProConfiguration:
+        """Get the ZenML Pro configuration from the environment.
+
+        The environment does not change while the process runs, so it is
+        parsed once.
+
+        Returns:
+            The ZenML Pro configuration from the environment.
+        """
+        if self._env_pro_config is None:
+            self._env_pro_config = ServerProConfiguration.get_server_config()
+        return self._env_pro_config
+
+    def _get_learned_pro_identity(self) -> Optional[ProWorkspaceIdentity]:
+        """Get the ZenML Pro identity this server learned.
+
+        Returns:
+            The stored identity, or None if this server does not learn its
+            identity or has not learned it yet.
+        """
+        pro_config = self._get_env_pro_config()
+        if not pro_config.deferred_identity:
+            return None
+
+        with Session(self.engine) as session:
+            identity = self._get_server_settings(
+                session=session
+            ).get_pro_identity(workspace_id=pro_config.workspace_id)
+        if identity is not None:
+            self._pro_organization_id = identity.organization_id
+        return identity
+
+    def learn_pro_identity(self, identity: ProWorkspaceIdentity) -> None:
+        """Store the ZenML Pro identity reported for this server's workspace.
+
+        Only a server deployed without an organization stores one. The first
+        identity reported for the workspace sets its organization, later ones
+        refresh the names. Each write is conditional on what is stored, so
+        concurrent first sign-ins converge on one organization.
+
+        Args:
+            identity: The identity the ZenML Pro API reported.
+
+        Raises:
+            IllegalOperationError: If the identity names another organization
+                than the one stored for this workspace. A workspace never
+                moves to another organization, so nothing is changed.
+        """
+        pro_config = self._get_env_pro_config()
+        if not pro_config.deferred_identity:
+            return
+        if self._get_learned_pro_identity() == identity:
+            return
+
+        workspace_id = pro_config.workspace_id
+        with Session(self.engine) as session:
+            first_learned = session.execute(
+                update(ServerSettingsSchema)
+                .where(
+                    or_(
+                        col(ServerSettingsSchema.pro_workspace_id).is_(None),
+                        col(ServerSettingsSchema.pro_workspace_id)
+                        != workspace_id,
+                    )
+                )
+                .values(
+                    pro_workspace_id=workspace_id,
+                    pro_organization_id=identity.organization_id,
+                    pro_organization_name=identity.organization_name,
+                    pro_workspace_name=identity.workspace_name,
+                    updated=utc_now(),
+                )
+            )
+            if first_learned.rowcount == 0:  # type: ignore[attr-defined]
+                names_refreshed = session.execute(
+                    update(ServerSettingsSchema)
+                    .where(
+                        col(ServerSettingsSchema.pro_workspace_id)
+                        == workspace_id,
+                        col(ServerSettingsSchema.pro_organization_id)
+                        == identity.organization_id,
+                    )
+                    .values(
+                        pro_organization_name=identity.organization_name,
+                        pro_workspace_name=identity.workspace_name,
+                        updated=utc_now(),
+                    )
+                )
+                if names_refreshed.rowcount == 0:  # type: ignore[attr-defined]
+                    raise IllegalOperationError(
+                        f"The ZenML Pro API reports organization "
+                        f"{identity.organization_id} for workspace "
+                        f"{workspace_id}, but this server belongs to another "
+                        f"organization."
+                    )
+            session.commit()
+
+        self._pro_organization_id = identity.organization_id
 
     def get_server_settings(
         self, hydrate: bool = True

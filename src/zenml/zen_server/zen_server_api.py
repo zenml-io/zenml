@@ -33,6 +33,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.concurrency import run_in_threadpool
 from starlette.responses import (
     FileResponse,
     RedirectResponse,
@@ -117,6 +118,7 @@ from zenml.zen_server.utils import (
     snapshot_executor,
     start_event_loop_lag_monitor,
     stop_event_loop_lag_monitor,
+    zen_store,
 )
 
 
@@ -185,9 +187,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         initialize_artifact_store_cache()
         await initialize_streaming()
         initialize_secure_headers()
-        if cfg.is_pro_server:
+        if (
+            cfg.is_pro_server
+            and zen_store().get_pro_organization_id() is not None
+        ):
             # Send a workspace status update to the Cloud API to indicate that the
             # ZenML server is running or to update the version and server URL.
+            # A server without an organization has no owner yet, and the Cloud
+            # API refuses its credentials until a workspace is assigned to it.
             send_pro_workspace_status_update()
 
         if logger.isEnabledFor(logging.DEBUG):
@@ -245,11 +252,8 @@ def validation_exception_handler(request: Any, exc: Exception) -> JSONResponse:
     return JSONResponse(error_detail(exc, ValueError), status_code=422)
 
 
-DASHBOARD_REDIRECT_URL = None
-if server_config().dashboard_url and server_config().is_pro_server:
-    DASHBOARD_REDIRECT_URL = server_config().dashboard_url
-
-if not DASHBOARD_REDIRECT_URL:
+# A Pro server redirects to the ZenML Pro dashboard instead of serving its own.
+if not server_config().is_pro_server:
     app.mount(
         "/assets",
         StaticFiles(
@@ -286,6 +290,21 @@ async def ready() -> str:
 templates = Jinja2Templates(directory=dashboard_directory())
 
 
+async def _pro_dashboard_redirect() -> RedirectResponse:
+    """Redirect to the workspace in the ZenML Pro dashboard.
+
+    The workspace name can be learned after the server started, so the URL is
+    resolved on every request.
+
+    Returns:
+        The redirect response.
+    """
+    pro_config = await run_in_threadpool(zen_store().get_pro_config)
+    return RedirectResponse(
+        url=pro_config.workspace_dashboard_url or pro_config.dashboard_url
+    )
+
+
 @app.get("/", include_in_schema=False)
 async def dashboard(request: Request) -> Any:
     """Dashboard endpoint.
@@ -299,8 +318,8 @@ async def dashboard(request: Request) -> Any:
     Raises:
         HTTPException: If the dashboard files are not included.
     """
-    if DASHBOARD_REDIRECT_URL:
-        return RedirectResponse(url=DASHBOARD_REDIRECT_URL)
+    if server_config().is_pro_server:
+        return await _pro_dashboard_redirect()
 
     if not os.path.isfile(os.path.join(dashboard_directory(), "index.html")):
         raise HTTPException(status_code=404)
@@ -415,8 +434,8 @@ async def catch_all(request: Request, file_path: str) -> Any:
     Returns:
         The ZenML dashboard.
     """
-    if DASHBOARD_REDIRECT_URL:
-        return RedirectResponse(url=DASHBOARD_REDIRECT_URL)
+    if server_config().is_pro_server:
+        return await _pro_dashboard_redirect()
     # some static files need to be served directly from the root dashboard
     # directory
     if file_path and file_path in root_static_files:

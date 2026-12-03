@@ -48,6 +48,7 @@ from zenml.logger import (
     logging_context,
 )
 from zenml.utils.time_utils import utc_now
+from zenml.zen_server.cloud_utils import is_pro_api_reachable
 from zenml.zen_server.request_management import RequestContext
 from zenml.zen_server.secure_headers import (
     secure_headers,
@@ -417,8 +418,32 @@ async def record_requests(request: Request, call_next: Any) -> Any:
     return response
 
 
-async def skip_health_middleware(request: Request, call_next: Any) -> Any:
-    """Skip health and ready endpoints.
+def _can_serve_first_sign_in() -> bool:
+    """Check that a Pro server without an owner can reach the ZenML Pro API.
+
+    Its first sign-in needs the ZenML Pro API. Every other server, and a Pro
+    server that knows its owner, is ready without the check.
+
+    Returns:
+        False if the server has no owner and cannot reach the ZenML Pro API,
+        or cannot read whether it has an owner.
+    """
+    if not server_config().is_pro_server:
+        return True
+    try:
+        if zen_store().get_pro_organization_id() is not None:
+            return True
+    except Exception as e:
+        logger.warning(f"Could not read the ZenML Pro identity: {e}")
+        return False
+    return is_pro_api_reachable()
+
+
+async def health_middleware(request: Request, call_next: Any) -> Any:
+    """Answer health and readiness probes before any other processing.
+
+    A readiness probe with `check_pro_api=true` also checks that a ZenML
+    Pro server without an owner can serve its first sign-in.
 
     Args:
         request: The incoming request.
@@ -427,7 +452,14 @@ async def skip_health_middleware(request: Request, call_next: Any) -> Any:
     Returns:
         The response to the request.
     """
-    if get_request_path(request) in [HEALTH, READY]:
+    path = get_request_path(request)
+    if (
+        path == READY
+        and request.query_params.get("check_pro_api") == "true"
+        and not await to_thread.run_sync(_can_serve_first_sign_in)
+    ):
+        return PlainTextResponse("not ready", status_code=503)
+    if path in [HEALTH, READY]:
         # Skip expensive processing
         return PlainTextResponse("ok")
 
@@ -462,4 +494,4 @@ def add_middlewares(app: FastAPI) -> None:
     app.add_middleware(BaseHTTPMiddleware, dispatch=set_secure_headers)
     app.add_middleware(BaseHTTPMiddleware, dispatch=log_requests)
     app.add_middleware(BaseHTTPMiddleware, dispatch=record_requests)
-    app.add_middleware(BaseHTTPMiddleware, dispatch=skip_health_middleware)
+    app.add_middleware(BaseHTTPMiddleware, dispatch=health_middleware)
