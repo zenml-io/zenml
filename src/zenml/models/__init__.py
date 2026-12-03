@@ -492,11 +492,11 @@ from zenml.models.v2.misc.run_statistics import (
     TimeGrouping,
 )
 from zenml.models.v2.misc.server_models import (
+    ProWorkspaceIdentity,
     ServerDatabaseType,
     ServerDeploymentType,
     ServerLoadInfo,
     ServerModel,
-    ServerProIdentity,
 )
 from zenml.models.v2.misc.service import ServiceType
 
@@ -980,7 +980,7 @@ __all__ = [
     "LogsEntriesResponse",
     "ServerLoadInfo",
     "ServerModel",
-    "ServerProIdentity",
+    "ProWorkspaceIdentity",
     "ServerDatabaseType",
     "ServerDeploymentType",
     "ServerStatistics",

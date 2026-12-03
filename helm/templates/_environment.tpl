@@ -190,8 +190,8 @@ pro_api_url: "{{ .ZenML.pro.apiURL }}"
 pro_dashboard_url: "{{ .ZenML.pro.dashboardURL }}"
 pro_oauth2_audience: "{{ .ZenML.pro.apiURL }}"
 pro_workspace_id: "{{ .ZenML.pro.workspaceID }}"
-{{- if .ZenML.pro.identityFromControlPlane }}
-pro_identity_from_control_plane: "true"
+{{- if .ZenML.pro.deferredIdentity }}
+pro_deferred_identity: "true"
 {{- else }}
 pro_organization_id: "{{ .ZenML.pro.organizationID }}"
 {{- if .ZenML.pro.workspaceName }}

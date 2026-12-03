@@ -68,7 +68,7 @@ from zenml.models import (
     OAuthDeviceInternalResponse,
     OAuthDeviceInternalUpdate,
     OAuthTokenResponse,
-    ServerProIdentity,
+    ProWorkspaceIdentity,
     ServiceAccountFilter,
     ServiceAccountInternalRequest,
     ServiceAccountInternalUpdate,
@@ -830,7 +830,7 @@ def authenticate_external_user(
 
     # Before the user is created, so that no account, request or usage event
     # exists without an organization.
-    _require_pro_identity(external_user.workspace)
+    _ensure_pro_identity(external_user.workspace)
 
     # With an external user object, we can now authenticate the user against
     # the ZenML server
@@ -996,7 +996,7 @@ def authenticate_external_user(
     return AuthContext(user=user)
 
 
-def _require_pro_identity(reported: Optional[Any]) -> None:
+def _ensure_pro_identity(reported: Optional[Any]) -> None:
     """Make sure a ZenML Pro server knows its organization before serving.
 
     A server deployed without an organization learns its identity from the
@@ -1025,12 +1025,12 @@ def _require_pro_identity(reported: Optional[Any]) -> None:
         return
 
     try:
-        identity = ServerProIdentity.model_validate(reported)
+        identity = ProWorkspaceIdentity.model_validate(reported)
     except ValidationError as e:
         # A server deployed with an organization never needs the identity. One
         # that learns it refuses an invalid one even once it has an owner, so
         # a broken response cannot hide another organization.
-        if not ServerProConfiguration.get_server_config().identity_from_control_plane:
+        if not ServerProConfiguration.get_server_config().deferred_identity:
             logger.warning(
                 f"Ignoring invalid ZenML Pro workspace identity: {e}"
             )

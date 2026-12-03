@@ -304,6 +304,7 @@ from zenml.models import (
     ProjectScopedFilter,
     ProjectScopedRequest,
     ProjectUpdate,
+    ProWorkspaceIdentity,
     ResourceRequestFilter,
     ResourceRequestRequest,
     ResourceRequestResponse,
@@ -331,7 +332,6 @@ from zenml.models import (
     ServerActivationRequest,
     ServerDatabaseType,
     ServerModel,
-    ServerProIdentity,
     ServerSettingsResponse,
     ServerSettingsUpdate,
     ServiceAccountFilter,
@@ -2009,7 +2009,7 @@ class SqlZenStore(BaseZenStore):
     def get_pro_config(self) -> ServerProConfiguration:
         """Get the ZenML Pro configuration of this server.
 
-        A server that gets its identity from the control plane reads it from
+        A server with a deferred identity reads the learned identity from
         the database on every call, because a sign-in on any process of the
         workspace can rename it.
 
@@ -2036,7 +2036,7 @@ class SqlZenStore(BaseZenStore):
             self._env_pro_config = ServerProConfiguration.get_server_config()
         return self._env_pro_config
 
-    def _get_learned_pro_identity(self) -> Optional[ServerProIdentity]:
+    def _get_learned_pro_identity(self) -> Optional[ProWorkspaceIdentity]:
         """Get the ZenML Pro identity this server learned.
 
         Returns:
@@ -2044,7 +2044,7 @@ class SqlZenStore(BaseZenStore):
             identity or has not learned it yet.
         """
         pro_config = self._get_env_pro_config()
-        if not pro_config.identity_from_control_plane:
+        if not pro_config.deferred_identity:
             return None
 
         with Session(self.engine) as session:
@@ -2055,7 +2055,7 @@ class SqlZenStore(BaseZenStore):
             self._pro_organization_id = identity.organization_id
         return identity
 
-    def learn_pro_identity(self, identity: ServerProIdentity) -> None:
+    def learn_pro_identity(self, identity: ProWorkspaceIdentity) -> None:
         """Store the ZenML Pro identity reported for this server's workspace.
 
         Only a server deployed without an organization stores one. The first
@@ -2072,7 +2072,7 @@ class SqlZenStore(BaseZenStore):
                 moves to another organization, so nothing is changed.
         """
         pro_config = self._get_env_pro_config()
-        if not pro_config.identity_from_control_plane:
+        if not pro_config.deferred_identity:
             return
         if self._get_learned_pro_identity() == identity:
             return

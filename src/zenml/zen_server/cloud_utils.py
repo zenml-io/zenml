@@ -9,7 +9,7 @@ import requests
 from requests.adapters import HTTPAdapter, Retry
 
 from zenml.config.server_config import ServerProConfiguration
-from zenml.constants import CONTROL_PLANE_HEALTH_TIMEOUT
+from zenml.constants import PRO_API_HEALTH_TIMEOUT
 from zenml.exceptions import (
     IllegalOperationError,
     SubscriptionUpgradeRequiredError,
@@ -359,7 +359,7 @@ def send_pro_workspace_status_update() -> None:
     cloud_connection().patch("/workspace_status")
 
 
-def is_control_plane_reachable() -> bool:
+def is_pro_api_reachable() -> bool:
     """Check that the ZenML Pro API answers its health check.
 
     The health check needs no credentials, so a server that has no owner yet
@@ -373,7 +373,7 @@ def is_control_plane_reachable() -> bool:
     try:
         response = requests.get(
             f"{api_url}/health",
-            timeout=CONTROL_PLANE_HEALTH_TIMEOUT,
+            timeout=PRO_API_HEALTH_TIMEOUT,
             allow_redirects=False,
         )
     except requests.RequestException as e:

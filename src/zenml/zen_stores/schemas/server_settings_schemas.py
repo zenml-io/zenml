@@ -22,7 +22,7 @@ from sqlalchemy import TEXT, Column
 from sqlmodel import Field, SQLModel
 
 from zenml.models import (
-    ServerProIdentity,
+    ProWorkspaceIdentity,
     ServerSettingsResponse,
     ServerSettingsResponseBody,
     ServerSettingsResponseMetadata,
@@ -59,7 +59,7 @@ class ServerSettingsSchema(SQLModel, table=True):
 
     def get_pro_identity(
         self, workspace_id: UUID
-    ) -> Optional[ServerProIdentity]:
+    ) -> Optional[ProWorkspaceIdentity]:
         """Get the ZenML Pro identity this server learned for a workspace.
 
         Args:
@@ -75,7 +75,7 @@ class ServerSettingsSchema(SQLModel, table=True):
             or not self.pro_workspace_name
         ):
             return None
-        return ServerProIdentity(
+        return ProWorkspaceIdentity(
             organization_id=self.pro_organization_id,
             organization_name=self.pro_organization_name,
             workspace_name=self.pro_workspace_name,

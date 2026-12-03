@@ -187,7 +187,7 @@ class ServerLoadInfo(BaseModel):
     )
 
 
-class ServerProIdentity(BaseModel):
+class ProWorkspaceIdentity(BaseModel):
     """The ZenML Pro organization and names of the workspace a server serves.
 
     A server deployed before its owner is known learns these from the ZenML

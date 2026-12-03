@@ -893,7 +893,7 @@ class ServerConfiguration(BaseModel):
                         server_pro_config.workspace_name
                     )
 
-            if server_pro_config.identity_from_control_plane:
+            if server_pro_config.deferred_identity:
                 # The server has no owner in its environment, so it must not
                 # publish one that is left in the generic settings.
                 server_config.dashboard_url = None
@@ -960,11 +960,11 @@ class ServerProConfiguration(BaseModel):
         oauth2_client_secret: The ZenML Pro OAuth2 client secret used to
             authenticate the ZenML server with the ZenML Pro API.
         oauth2_audience: The OAuth2 audience.
-        identity_from_control_plane: Whether the server learns its organization
-            and names from the control plane at its first sign-in. Ignored if
-            the organization is set.
+        deferred_identity: Whether the server is deployed without its
+            organization and names, and learns them from the ZenML Pro API at
+            its first sign-in. Ignored if the organization is set.
         organization_id: The ZenML Pro organization ID. Required unless the
-            deployment gets the identity from the control plane.
+            identity is deferred.
         organization_name: The ZenML Pro organization name.
         workspace_id: The ZenML Pro workspace ID.
         workspace_name: The ZenML Pro workspace name.
@@ -974,7 +974,7 @@ class ServerProConfiguration(BaseModel):
     dashboard_url: str
     oauth2_client_secret: str
     oauth2_audience: str
-    identity_from_control_plane: bool = False
+    deferred_identity: bool = False
     organization_id: Optional[UUID] = None
     organization_name: Optional[str] = None
     workspace_id: UUID
@@ -985,22 +985,24 @@ class ServerProConfiguration(BaseModel):
     def _validate_organization(self) -> "ServerProConfiguration":
         """Validate where the deployment gets its organization from.
 
-        A deployment with an organization never gets its identity from the
-        control plane, so the flag is reset when the organization is set.
+        A deployment with an organization never defers its identity, so the
+        flag is reset when the organization is set.
 
         Returns:
             The validated configuration.
 
         Raises:
-            ValueError: If the organization is missing and the deployment does
-                not get its identity from the control plane.
+            ValueError: If the organization is missing and the identity is not
+                deferred.
         """
         if self.organization_id is not None:
-            self.identity_from_control_plane = False
-        elif not self.identity_from_control_plane:
+            self.deferred_identity = False
+        elif not self.deferred_identity:
             raise ValueError(
                 "The ZenML Pro organization ID must be specified unless the "
-                "server gets its identity from the control plane."
+                "server's identity is deferred, so that it learns its "
+                "organization and names from the ZenML Pro API at its first "
+                "sign-in."
             )
         return self
 

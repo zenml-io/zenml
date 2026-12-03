@@ -39,7 +39,7 @@ from zenml.exceptions import (
 )
 from zenml.models import (
     APIKeyRequest,
-    ServerProIdentity,
+    ProWorkspaceIdentity,
     ServiceAccountInternalRequest,
     UserFilter,
 )
@@ -53,7 +53,7 @@ DASHBOARD = "https://cloud.example.com"
 SERVER_MODULES = (auth, middleware, zen_server_api, zenml_cloud_feature_gate)
 
 
-class StubControlPlane:
+class StubProApi:
     """Stands in for the ZenML Pro API: health, sign-in, entitlement, usage."""
 
     def __init__(self) -> None:
@@ -112,7 +112,7 @@ def pro_server(
         "ZENML_SERVER_PRO_OAUTH2_CLIENT_SECRET": "secret",
         "ZENML_SERVER_PRO_OAUTH2_AUDIENCE": "audience",
         "ZENML_SERVER_PRO_WORKSPACE_ID": str(workspace_id),
-        "ZENML_SERVER_PRO_IDENTITY_FROM_CONTROL_PLANE": "true",
+        "ZENML_SERVER_PRO_DEFERRED_IDENTITY": "true",
         "ZENML_SERVER_PRO_ORGANIZATION_ID": "",
         "ZENML_SERVER_PRO_ORGANIZATION_NAME": "",
         "ZENML_SERVER_PRO_WORKSPACE_NAME": "",
@@ -121,18 +121,18 @@ def pro_server(
 
     store = clean_client.zen_store
     assert isinstance(store, SqlZenStore)
-    control_plane = StubControlPlane()
+    pro_api = StubProApi()
     activate(store, monkeypatch)
     for module in SERVER_MODULES:
         monkeypatch.setattr(
             module, "server_config", ServerConfiguration.get_server_config
         )
-    monkeypatch.setattr(requests, "get", control_plane.requests_get)
+    monkeypatch.setattr(requests, "get", pro_api.requests_get)
     monkeypatch.setattr(
-        zenml_cloud_feature_gate, "cloud_connection", lambda: control_plane
+        zenml_cloud_feature_gate, "cloud_connection", lambda: pro_api
     )
     return SimpleNamespace(
-        store=store, control_plane=control_plane, workspace_id=workspace_id
+        store=store, pro_api=pro_api, workspace_id=workspace_id
     )
 
 
@@ -142,11 +142,11 @@ def sign_in() -> UUID:
 
 def feature_gate_calls(pro_server: SimpleNamespace) -> List[Tuple[str, Any]]:
     """Check an entitlement and report a usage, return the calls they made."""
-    pro_server.control_plane.calls.clear()
+    pro_server.pro_api.calls.clear()
     gate = zenml_cloud_feature_gate.ZenMLCloudFeatureGateInterface()
     gate.check_entitlement("pipeline_run")
     gate.report_event("pipeline_run", resource_id=uuid4())
-    return pro_server.control_plane.calls
+    return pro_server.pro_api.calls
 
 
 def dashboard_redirect() -> str:
@@ -228,11 +228,11 @@ def test_unowned_server_refuses_sign_in_and_organization_scoped_work(
     zenml_cloud_feature_gate.ZenMLCloudFeatureGateInterface().report_event(
         "pipeline_run", resource_id=uuid4()
     )
-    assert pro_server.control_plane.calls == []
+    assert pro_server.pro_api.calls == []
 
     with pytest.raises(AuthorizationException):
         sign_in()
-    assert pro_server.control_plane.calls == [
+    assert pro_server.pro_api.calls == [
         ("authorize_server", f"server_id={pro_server.workspace_id}")
     ]
     assert pro_server.store.list_users(UserFilter()).total == users_before
@@ -244,13 +244,13 @@ def test_incomplete_first_response_is_refused_and_a_retry_succeeds(
 ) -> None:
     """No user exists without an organization; the first complete one sticks."""
     organization_id = uuid4()
-    pro_server.control_plane.claim(organization_id, "org", "ws")
+    pro_server.pro_api.claim(organization_id, "org", "ws")
     users_before = pro_server.store.list_users(UserFilter()).total
 
-    pro_server.control_plane.workspace = None
+    pro_server.pro_api.workspace = None
     with pytest.raises(AuthorizationException):
         sign_in()
-    pro_server.control_plane.workspace = {
+    pro_server.pro_api.workspace = {
         "organization_id": str(organization_id),
         "organization_name": "org",
     }
@@ -259,7 +259,7 @@ def test_incomplete_first_response_is_refused_and_a_retry_succeeds(
     assert "Invalid ZenML Pro workspace identity" in caplog.text
     assert pro_server.store.list_users(UserFilter()).total == users_before
 
-    pro_server.control_plane.claim(organization_id, "org", "ws")
+    pro_server.pro_api.claim(organization_id, "org", "ws")
     sign_in()
 
     info = pro_server.store.get_store_info()
@@ -283,7 +283,7 @@ def test_concurrent_first_sign_ins_converge_on_one_owner(
 ) -> None:
     """Every concurrent first sign-in succeeds and one identity is stored."""
     organization_id = uuid4()
-    pro_server.control_plane.claim(organization_id, "org", "ws")
+    pro_server.pro_api.claim(organization_id, "org", "ws")
 
     with ThreadPoolExecutor(max_workers=8) as executor:
         users = list(executor.map(lambda _: sign_in(), range(8)))
@@ -302,7 +302,7 @@ def test_another_process_reads_the_stored_identity_before_any_sign_in(
 ) -> None:
     """A restarted server or a worker knows the owner without a sign-in."""
     organization_id = uuid4()
-    pro_server.control_plane.claim(organization_id, "org", "ws")
+    pro_server.pro_api.claim(organization_id, "org", "ws")
     sign_in()
 
     script = (
@@ -327,10 +327,10 @@ def test_another_process_reads_the_stored_identity_before_any_sign_in(
 def test_a_rename_refreshes_the_names(pro_server: SimpleNamespace) -> None:
     """Later authorized responses refresh the names of the same owner."""
     organization_id = uuid4()
-    pro_server.control_plane.claim(organization_id, "org", "ws")
+    pro_server.pro_api.claim(organization_id, "org", "ws")
     sign_in()
 
-    pro_server.control_plane.claim(organization_id, "new-org", "new-ws")
+    pro_server.pro_api.claim(organization_id, "new-org", "new-ws")
     sign_in()
 
     info = pro_server.store.get_store_info()
@@ -343,7 +343,7 @@ def test_a_database_restored_into_another_workspace_lends_it_no_owner(
     pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The old workspace's owner is never used; a sign-in learns the new one."""
-    pro_server.control_plane.claim(uuid4(), "old-org", "old-ws")
+    pro_server.pro_api.claim(uuid4(), "old-org", "old-ws")
     sign_in()
 
     monkeypatch.setenv("ZENML_SERVER_PRO_WORKSPACE_ID", str(uuid4()))
@@ -353,10 +353,10 @@ def test_a_database_restored_into_another_workspace_lends_it_no_owner(
     assert restored.get_store_info().pro_organization_id is None
     with pytest.raises(IllegalOperationError):
         feature_gate_calls(pro_server)
-    assert pro_server.control_plane.calls == []
+    assert pro_server.pro_api.calls == []
 
     organization_id = uuid4()
-    pro_server.control_plane.claim(organization_id, "org", "ws")
+    pro_server.pro_api.claim(organization_id, "org", "ws")
     sign_in()
 
     assert restored.get_pro_organization_id() == organization_id
@@ -367,11 +367,11 @@ def test_a_conflicting_organization_is_refused_and_changes_nothing(
 ) -> None:
     """A workspace never moves to another organization: the owner stays."""
     organization_id = uuid4()
-    pro_server.control_plane.claim(organization_id, "org", "ws")
+    pro_server.pro_api.claim(organization_id, "org", "ws")
     sign_in()
     stored = stored_columns(pro_server.store)
 
-    pro_server.control_plane.claim(uuid4(), "other", "ws")
+    pro_server.pro_api.claim(uuid4(), "other", "ws")
     with pytest.raises(AuthorizationException):
         sign_in()
     other = another_process(pro_server, monkeypatch)
@@ -379,7 +379,7 @@ def test_a_conflicting_organization_is_refused_and_changes_nothing(
         sign_in()
 
     # An incomplete response cannot hide a different organization.
-    pro_server.control_plane.claim(uuid4(), "", "ws")
+    pro_server.pro_api.claim(uuid4(), "", "ws")
     with pytest.raises(AuthorizationException):
         sign_in()
 
@@ -397,7 +397,7 @@ def test_an_owned_process_keeps_its_organization_without_the_database(
     assert worker.get_pro_organization_id() is None
 
     organization_id = uuid4()
-    pro_server.control_plane.claim(organization_id, "org", "ws")
+    pro_server.pro_api.claim(organization_id, "org", "ws")
     sign_in()
     assert worker.get_pro_organization_id() == organization_id
 
@@ -406,7 +406,7 @@ def test_an_owned_process_keeps_its_organization_without_the_database(
     entitlement, usage = feature_gate_calls(pro_server)
     assert entitlement[1].startswith(f"/organizations/{organization_id}/")
     assert usage[1]["organization_id"] == str(organization_id)
-    assert readiness("check_control_plane=true") == 200
+    assert readiness("check_pro_api=true") == 200
 
 
 def test_static_pro_server_never_uses_a_learned_identity(
@@ -415,7 +415,7 @@ def test_static_pro_server_never_uses_a_learned_identity(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A configured organization wins over one that was learned before."""
-    pro_server.control_plane.claim(uuid4(), "learned-org", "learned-ws")
+    pro_server.pro_api.claim(uuid4(), "learned-org", "learned-ws")
     sign_in()
     learned = stored_columns(pro_server.store)
 
@@ -427,15 +427,15 @@ def test_static_pro_server_never_uses_a_learned_identity(
 
     static = another_process(pro_server, monkeypatch)
 
-    pro_server.control_plane.claim(uuid4(), "reported-org", "reported-ws")
+    pro_server.pro_api.claim(uuid4(), "reported-org", "reported-ws")
     sign_in()
-    pro_server.control_plane.workspace = None
+    pro_server.pro_api.workspace = None
     sign_in()
-    pro_server.control_plane.workspace = {"organization_id": "not-a-uuid"}
+    pro_server.pro_api.workspace = {"organization_id": "not-a-uuid"}
     with caplog.at_level(logging.WARNING):
         sign_in()
     assert "Ignoring invalid ZenML Pro workspace identity" in caplog.text
-    pro_server.control_plane.workspace = "not-an-object"  # type: ignore[assignment]
+    pro_server.pro_api.workspace = "not-an-object"  # type: ignore[assignment]
     sign_in()
 
     assert stored_columns(static) == learned
@@ -444,8 +444,8 @@ def test_static_pro_server_never_uses_a_learned_identity(
     assert info.metadata["organization_id"] == str(organization_id)
     assert info.dashboard_url == f"{DASHBOARD}/workspaces/static-ws"
     assert dashboard_redirect() == f"{DASHBOARD}/workspaces/static-ws"
-    pro_server.control_plane.reachable = False
-    assert readiness("check_control_plane=true") == 200
+    pro_server.pro_api.reachable = False
+    assert readiness("check_pro_api=true") == 200
     entitlement, usage = feature_gate_calls(pro_server)
     assert entitlement[1].startswith(f"/organizations/{organization_id}/")
     assert usage[1]["organization_id"] == str(organization_id)
@@ -455,35 +455,35 @@ def test_pro_server_without_organization_or_opt_in_fails_at_start(
     pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Only a deployment that opts in may leave out its organization."""
-    monkeypatch.setenv("ZENML_SERVER_PRO_IDENTITY_FROM_CONTROL_PLANE", "")
+    monkeypatch.setenv("ZENML_SERVER_PRO_DEFERRED_IDENTITY", "")
 
     with pytest.raises(ValidationError, match="organization ID"):
         ServerConfiguration.get_server_config()
 
 
-def test_only_a_control_plane_readiness_probe_of_an_unowned_server_calls_it(
+def test_only_a_pro_api_readiness_probe_of_an_unowned_server_calls_it(
     pro_server: SimpleNamespace,
 ) -> None:
     """Bare `/ready` stays local; the flagged probe checks until a claim."""
-    control_plane = pro_server.control_plane
-    check = "check_control_plane=true"
-    control_plane.reachable = False
+    pro_api = pro_server.pro_api
+    check = "check_pro_api=true"
+    pro_api.reachable = False
 
     assert readiness() == 200
-    assert control_plane.calls == []
+    assert pro_api.calls == []
 
     assert readiness(check) == 503
-    control_plane.reachable = True
+    pro_api.reachable = True
     assert readiness(check) == 200
-    assert [call for call, _ in control_plane.calls] == ["health", "health"]
+    assert [call for call, _ in pro_api.calls] == ["health", "health"]
 
-    control_plane.claim(uuid4(), "org", "ws")
+    pro_api.claim(uuid4(), "org", "ws")
     sign_in()
-    control_plane.calls.clear()
-    control_plane.reachable = False
+    pro_api.calls.clear()
+    pro_api.reachable = False
     assert readiness(check) == 200
     assert readiness() == 200
-    assert control_plane.calls == []
+    assert pro_api.calls == []
 
 
 def test_a_rename_back_on_another_process_reaches_every_process(
@@ -492,15 +492,15 @@ def test_a_rename_back_on_another_process_reaches_every_process(
     """Names come from the stored row, so no process shows an old one."""
     first = pro_server.store
     organization_id = uuid4()
-    pro_server.control_plane.claim(organization_id, "org", "ws")
+    pro_server.pro_api.claim(organization_id, "org", "ws")
     sign_in()
     second = another_process(pro_server, monkeypatch)
     assert second.get_store_info().pro_workspace_name == "ws"
 
-    pro_server.control_plane.claim(organization_id, "new-org", "new-ws")
+    pro_server.pro_api.claim(organization_id, "new-org", "new-ws")
     sign_in()
     activate(first, monkeypatch)
-    pro_server.control_plane.claim(organization_id, "org", "ws")
+    pro_server.pro_api.claim(organization_id, "org", "ws")
     sign_in()
 
     fresh = SqlZenStore(config=first.config, skip_default_registrations=True)
@@ -514,7 +514,7 @@ def test_a_rename_back_on_another_process_reaches_every_process(
         assert dashboard_redirect() == f"{DASHBOARD}/workspaces/ws"
 
 
-def test_local_credentials_are_refused_until_a_lazy_server_has_an_owner(
+def test_local_credentials_are_refused_until_a_deferred_identity_server_has_an_owner(
     pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A restored local API key or token needs an owner; static servers too."""
@@ -547,7 +547,7 @@ def test_local_credentials_are_refused_until_a_lazy_server_has_an_owner(
     another_process(pro_server, monkeypatch)
     assert accepted() == [False, False]
 
-    pro_server.control_plane.claim(uuid4(), "org", "ws")
+    pro_server.pro_api.claim(uuid4(), "org", "ws")
     sign_in()
     assert accepted() == [True, True]
 
@@ -574,11 +574,11 @@ def test_only_a_direct_2xx_health_answer_makes_an_unowned_server_ready(
         (health(302, after_redirect=200), 503),
     ]:
         monkeypatch.setattr(requests, "get", get)
-        assert readiness("check_control_plane=true") == expected
+        assert readiness("check_pro_api=true") == expected
 
     monkeypatch.setattr(requests, "get", health(204))
     lose_server_settings(pro_server.store)
-    assert readiness("check_control_plane=true") == 503
+    assert readiness("check_pro_api=true") == 503
 
 
 def test_unowned_server_drops_generic_org_metadata_and_dashboard_url(
@@ -619,7 +619,7 @@ def test_learn_pro_identity_refreshes_updated(
 
     organization_id = uuid4()
     pro_server.store.learn_pro_identity(
-        ServerProIdentity(
+        ProWorkspaceIdentity(
             organization_id=organization_id,
             organization_name="org-a",
             workspace_name="ws-a",
@@ -633,7 +633,7 @@ def test_learn_pro_identity_refreshes_updated(
             ServerSettingsSchema.__table__.update().values(updated=old)
         )
     pro_server.store.learn_pro_identity(
-        ServerProIdentity(
+        ProWorkspaceIdentity(
             organization_id=organization_id,
             organization_name="org-b",
             workspace_name="ws-b",
