@@ -872,38 +872,13 @@ class ServerConfiguration(BaseModel):
             server_config.dashboard_url = (
                 server_pro_config.workspace_dashboard_url
             )
-            server_config.metadata.update(
-                dict(
-                    account_id=str(server_pro_config.organization_id),
-                    organization_id=str(server_pro_config.organization_id),
-                    workspace_id=str(server_pro_config.workspace_id),
-                )
-            )
-            if server_pro_config.organization_name:
-                server_config.metadata["organization_name"] = (
-                    server_pro_config.organization_name
-                )
+            server_pro_config.publish_identity(server_config.metadata)
             if server_pro_config.workspace_name:
-                server_config.metadata["workspace_name"] = (
-                    server_pro_config.workspace_name
-                )
                 # Set default OTEL_SERVICE_NAME to the workspace name, if not set.
                 if "otel_service_name" not in env_server_config:
                     server_config.otel_service_name = (
                         server_pro_config.workspace_name
                     )
-
-            if server_pro_config.deferred_identity:
-                # The server has no owner in its environment, so it must not
-                # publish one that is left in the generic settings.
-                server_config.dashboard_url = None
-                for key in (
-                    "account_id",
-                    "organization_id",
-                    "organization_name",
-                    "workspace_name",
-                ):
-                    server_config.metadata.pop(key, None)
 
             extra_cors_allow_origins = [
                 server_pro_config.dashboard_url,
@@ -1038,16 +1013,40 @@ class ServerProConfiguration(BaseModel):
         return ServerProConfiguration(**env_server_config)
 
     @property
-    def workspace_dashboard_url(self) -> str:
+    def workspace_dashboard_url(self) -> Optional[str]:
         """Get the URL of the workspace in the ZenML Pro dashboard.
 
         Returns:
-            The URL of the workspace, or of the dashboard itself while the
-            server does not know its organization.
+            The URL of the workspace, or None while the server does not know
+            its organization.
         """
         if self.organization_id is None:
-            return self.dashboard_url
+            return None
         return f"{self.dashboard_url}/workspaces/{self.workspace_name}"
+
+    def publish_identity(self, metadata: Dict[str, str]) -> None:
+        """Publish the organization and workspace in the server metadata.
+
+        Until the server knows its organization, it publishes none and drops
+        any left in the generic metadata settings.
+
+        Args:
+            metadata: The server metadata to update.
+        """
+        known = self.organization_id is not None
+        organization_id = str(self.organization_id) if known else None
+        identity = {
+            "account_id": organization_id,
+            "organization_id": organization_id,
+            "workspace_id": str(self.workspace_id),
+            "organization_name": self.organization_name if known else None,
+            "workspace_name": self.workspace_name if known else None,
+        }
+        for key, value in identity.items():
+            if value:
+                metadata[key] = value
+            elif not known:
+                metadata.pop(key, None)
 
     model_config = ConfigDict(
         # Allow extra attributes from configs of previous ZenML versions to

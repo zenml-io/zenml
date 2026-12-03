@@ -29,7 +29,10 @@ from pydantic import BaseModel, ConfigDict, model_validator
 
 import zenml
 from zenml.config.global_config import GlobalConfiguration
-from zenml.config.server_config import ServerConfiguration
+from zenml.config.server_config import (
+    ServerConfiguration,
+    ServerProConfiguration,
+)
 from zenml.config.store_config import StoreConfiguration
 from zenml.constants import (
     DEFAULT_PROJECT_NAME,
@@ -417,9 +420,7 @@ class BaseZenStore(
 
         # Add ZenML Pro specific store information to the server model, if available.
         if server_config.is_pro_server:
-            from zenml.config.server_config import ServerProConfiguration
-
-            pro_config = ServerProConfiguration.get_server_config()
+            pro_config = self.get_pro_config()
 
             store_info.pro_api_url = pro_config.api_url
             store_info.pro_dashboard_url = pro_config.dashboard_url
@@ -429,8 +430,18 @@ class BaseZenStore(
                 store_info.pro_workspace_name = pro_config.workspace_name
             if pro_config.organization_name:
                 store_info.pro_organization_name = pro_config.organization_name
+            store_info.dashboard_url = pro_config.workspace_dashboard_url or ""
+            pro_config.publish_identity(store_info.metadata)
 
         return store_info
+
+    def get_pro_config(self) -> ServerProConfiguration:
+        """Get the ZenML Pro configuration of this server.
+
+        Returns:
+            The ZenML Pro configuration from the environment.
+        """
+        return ServerProConfiguration.get_server_config()
 
     def is_local_store(self) -> bool:
         """Check if the store is local or connected to a local ZenML server.

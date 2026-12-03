@@ -300,7 +300,9 @@ async def _pro_dashboard_redirect() -> RedirectResponse:
         The redirect response.
     """
     pro_config = await run_in_threadpool(zen_store().get_pro_config)
-    return RedirectResponse(url=pro_config.workspace_dashboard_url)
+    return RedirectResponse(
+        url=pro_config.workspace_dashboard_url or pro_config.dashboard_url
+    )
 
 
 @app.get("/", include_in_schema=False)

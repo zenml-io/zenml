@@ -1936,19 +1936,6 @@ class SqlZenStore(BaseZenStore):
         model.active = settings.active
         model.last_user_activity = settings.last_user_activity
         model.analytics_enabled = settings.enable_analytics
-        if model.is_pro_server():
-            pro_config = self.get_pro_config()
-            if pro_config.organization_id != model.pro_organization_id:
-                model.pro_organization_id = pro_config.organization_id
-                model.pro_organization_name = pro_config.organization_name
-                model.pro_workspace_name = pro_config.workspace_name
-                model.dashboard_url = pro_config.workspace_dashboard_url
-                model.metadata.update(
-                    account_id=str(pro_config.organization_id),
-                    organization_id=str(pro_config.organization_id),
-                    organization_name=str(pro_config.organization_name),
-                    workspace_name=str(pro_config.workspace_name),
-                )
         return model
 
     def get_deployment_id(self) -> UUID:
