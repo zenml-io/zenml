@@ -554,8 +554,7 @@ def main() -> None:
                 env=step_env,
                 privileged=settings.privileged,
                 pod_settings=pod_settings,
-                service_account_name=settings.step_pod_service_account_name
-                or settings.service_account_name,
+                service_account_name=settings.resolved_step_pod_service_account_name,
                 mount_local_stores=mount_local_stores,
                 termination_grace_period_seconds=settings.pod_stop_grace_period,
                 labels=step_labels,

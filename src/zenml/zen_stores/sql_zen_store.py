@@ -13146,7 +13146,14 @@ class SqlZenStore(BaseZenStore):
                 ExecutionStatus.FAILED,
                 ExecutionStatus.CANCELLED,
             }:
-                can_retry = existing_step_run.is_retriable
+                # A step that is already `RETRYING` only fails again when the
+                # orchestrator decided not to retry it after all, so that
+                # failure is final.
+                can_retry = (
+                    existing_step_run.is_retriable
+                    and existing_step_run.status
+                    != ExecutionStatus.RETRYING.value
+                )
 
                 if can_retry:
                     run_status = ExecutionStatus(
@@ -13214,10 +13221,13 @@ class SqlZenStore(BaseZenStore):
                     session, existing_step_run.id
                 )
 
-            self._update_pipeline_run_status(
-                pipeline_run_id=existing_step_run.pipeline_run_id,
-                session=session,
-            )
+            if PipelineRunSchema.step_run_update_affects_status(
+                step_run_update
+            ):
+                self._update_pipeline_run_status(
+                    pipeline_run_id=existing_step_run.pipeline_run_id,
+                    session=session,
+                )
 
             # Add logs if specified
             if step_run_update.add_logs:
@@ -13469,7 +13479,7 @@ class SqlZenStore(BaseZenStore):
         session: Session,
         requested_status: Optional[ExecutionStatus] = None,
         status_reason: Optional[str] = None,
-    ) -> Tuple[bool, PipelineRunSchema, ExecutionStatus]:
+    ) -> Tuple[bool, PipelineRunSchema, ExecutionStatus, bool]:
         """Update a pipeline run status without committing the transaction.
 
         Args:
@@ -13480,7 +13490,8 @@ class SqlZenStore(BaseZenStore):
 
         Returns:
             A tuple containing whether the schema was updated, the updated
-            pipeline run schema and the previous status.
+            pipeline run schema, the previous status and whether the run was
+            in progress before the update.
         """
         pipeline_run = session.exec(
             select(PipelineRunSchema).where(
@@ -13488,11 +13499,12 @@ class SqlZenStore(BaseZenStore):
             )
         ).one()
         previous_status = ExecutionStatus(pipeline_run.status)
+        previous_in_progress = pipeline_run.in_progress
         did_update = pipeline_run.update_status(
             requested_status=requested_status, status_reason=status_reason
         )
         session.add(pipeline_run)
-        return did_update, pipeline_run, previous_status
+        return did_update, pipeline_run, previous_status, previous_in_progress
 
     def _update_pipeline_run_status(
         self,
@@ -13512,7 +13524,7 @@ class SqlZenStore(BaseZenStore):
         # Make sure we start with a fresh transaction before locking the
         # pipeline run
         session.commit()
-        did_update, pipeline_run, previous_status = (
+        did_update, pipeline_run, previous_status, previous_in_progress = (
             self._update_pipeline_run_status_no_commit(
                 pipeline_run_id=pipeline_run_id,
                 session=session,
@@ -13559,24 +13571,28 @@ class SqlZenStore(BaseZenStore):
                 str(component.type): component.flavor
                 for component in stack.components
             }
-            with track_handler(
-                AnalyticsEvent.RUN_PIPELINE_ENDED
-            ) as analytics_handler:
-                analytics_handler.metadata = {
-                    "project_id": pipeline_run.project_id,
-                    "pipeline_run_id": pipeline_run_id,
-                    "source_snapshot_id": pipeline_run.snapshot.source_snapshot_id,
-                    "status": new_status,
-                    "num_steps": pipeline_run.snapshot.step_count,
-                    "start_time": start_time_str,
-                    "end_time": pipeline_run.end_time.strftime(
-                        "%Y-%m-%dT%H:%M:%S.%fZ"
-                    ),
-                    "duration_seconds": duration_seconds,
-                    "dynamic": pipeline_run.snapshot.is_dynamic,
-                    "trigger_execution": pipeline_run.trigger is not None,
-                    **stack_metadata,
-                }
+            # Finished runs can keep receiving status updates, for example
+            # from steps that report after the run failed, so only the update
+            # that took the run out of progress sends the event.
+            if previous_in_progress and not pipeline_run.in_progress:
+                with track_handler(
+                    AnalyticsEvent.RUN_PIPELINE_ENDED
+                ) as analytics_handler:
+                    analytics_handler.metadata = {
+                        "project_id": pipeline_run.project_id,
+                        "pipeline_run_id": pipeline_run_id,
+                        "source_snapshot_id": pipeline_run.snapshot.source_snapshot_id,
+                        "status": new_status,
+                        "num_steps": pipeline_run.snapshot.step_count,
+                        "start_time": start_time_str,
+                        "end_time": pipeline_run.end_time.strftime(
+                            "%Y-%m-%dT%H:%M:%S.%fZ"
+                        ),
+                        "duration_seconds": duration_seconds,
+                        "dynamic": pipeline_run.snapshot.is_dynamic,
+                        "trigger_execution": pipeline_run.trigger is not None,
+                        **stack_metadata,
+                    }
 
             completed_onboarding_steps: Set[str] = {
                 OnboardingStep.PIPELINE_RUN,
@@ -14002,8 +14018,8 @@ class SqlZenStore(BaseZenStore):
             The updated user.
 
         Raises:
-            IllegalOperationError: If the request tries to update the username
-                for the default user account.
+            IllegalOperationError: If the request would demote the only admin
+                in a store without external authentication.
             EntityExistsError: If the request tries to update the username to
                 a name that is already taken by another user or service account.
         """
@@ -14012,11 +14028,17 @@ class SqlZenStore(BaseZenStore):
                 user_id, session=session, service_account=False
             )
 
+            # External authentication supplies the admin role, so the workspace
+            # can have zero local admins when no external admins have logged in.
             if (
                 existing_user.is_admin is True
                 and user_update.is_admin is False
+                and not (
+                    handle_bool_env_var(ENV_ZENML_SERVER)
+                    and ServerConfiguration.get_server_config().auth_scheme
+                    == AuthScheme.EXTERNAL
+                )
             ):
-                # There must be at least one admin account configured
                 admin_accounts_count = session.scalar(
                     select(func.count(UserSchema.id)).where(  # type: ignore[arg-type]
                         UserSchema.is_admin == True  # noqa: E712
@@ -15027,6 +15049,17 @@ class SqlZenStore(BaseZenStore):
 
         Returns:
             The newly created model.
+        """
+        return self._create_model(model)
+
+    def _create_model(self, model: ModelRequest) -> ModelResponse:
+        """Creates a new model without tracking an analytics event.
+
+        Args:
+            model: the Model to be created.
+
+        Returns:
+            The newly created model.
 
         Raises:
             EntityExistsError: If a model with the given name already exists.
@@ -15237,7 +15270,12 @@ class SqlZenStore(BaseZenStore):
             A boolean whether the model was created or not, and the model.
         """
         try:
-            return True, self.create_model(model_request)
+            model = self._create_model(model_request)
+            track(
+                event=AnalyticsEvent.CREATED_MODEL,
+                metadata=model.get_analytics_metadata(),
+            )
+            return True, model
         except EntityExistsError:
             return False, self.get_model_by_name_or_id(
                 model_name_or_id=model_request.name,
@@ -16446,7 +16484,6 @@ class SqlZenStore(BaseZenStore):
             )
         return tag_schema
 
-    @track_decorator(AnalyticsEvent.CREATED_TAG)
     def create_tag(self, tag: TagRequest) -> TagResponse:
         """Creates a new tag.
 

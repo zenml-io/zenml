@@ -60,7 +60,8 @@ class KubernetesOrchestratorSettings(BaseSettings):
     step_pod_service_account_name: Optional[str] = Field(
         default=None,
         description="Kubernetes service account for step execution pods. "
-        "Uses the default service account if not specified.",
+        "Falls back to `service_account_name`, then to the namespace's "
+        "default service account.",
     )
     privileged: bool = Field(
         default=False,
@@ -303,6 +304,21 @@ class KubernetesOrchestratorSettings(BaseSettings):
             )
             return int(value)
         return value
+
+    @property
+    def resolved_step_pod_service_account_name(self) -> Optional[str]:
+        """The service account to use for pods that run steps.
+
+        Unlike the orchestrator pod, step pods don't need Kubernetes API
+        access. If neither name is set, they therefore run with the
+        namespace's default service account instead of one with `edit`
+        permissions.
+
+        Returns:
+            The service account name, or `None` to use the namespace's default
+            service account.
+        """
+        return self.step_pod_service_account_name or self.service_account_name
 
 
 class KubernetesOrchestratorConfig(
