@@ -164,11 +164,13 @@ This is the quickest and easiest way to authenticate to GCP services. However, t
 * when used with the default local ZenML deployment or a local ZenML server, the credentials are those set up on your machine (i.e. by running `gcloud auth application-default login` or setting the `GOOGLE_APPLICATION_CREDENTIALS` environment variable to point to a service account key JSON file).
 * when connected to a ZenML server, this method only works if the ZenML server is deployed in GCP and will use the service account attached to the GCP resource where the ZenML server is running (e.g. a GKE cluster). The service account permissions may need to be adjusted to allow listing and accessing/describing the GCP resources that the connector is configured to access.
 
-By default, the connector gives clients the permissions of the identity it discovers. Set the optional `target_principal` to a Google service account email to give each connector its own identity using short-lived credentials. If the ZenML server uses Workload Identity, this setup requires no service account keys.
+Set the optional `target_principal` to a Google service account email to give each connector its own identity using short-lived credentials. If the ZenML server uses Workload Identity, this setup requires no service account keys.
+
+Without a target principal, the discovered credentials inherit the full set of permissions of the local GCP CLI credentials or service account attached to the ZenML server GCP workload. Depending on the extent of those permissions, this authentication method might not be suitable for production use, as it can lead to accidental privilege escalation. Instead, it is recommended to use [the Service Account Key](gcp-service-connector.md#gcp-service-account) or [Service Account Impersonation](gcp-service-connector.md#gcp-service-account-impersonation) authentication methods to restrict the permissions that are granted to the connector clients.
 
 To find out more about Application Default Credentials, [see the GCP ADC documentation](https://cloud.google.com/docs/authentication/provide-credentials-adc).
 
-A GCP project is required and identifies the project containing the resources the connector can access.
+A GCP project is required and the connector may only be used to access GCP resources in the specified project. When used remotely in a GCP workload without a target principal, the configured project has to be the same as the project of the attached service account.
 
 <details>
 
