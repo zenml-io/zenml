@@ -1320,6 +1320,16 @@ server:
     # Additional hostnames/domains/IPs/CIDRs to exclude from proxying
     additionalNoProxy: []
 
+  # Startup probe on the server's /health endpoint. While it runs, the liveness
+  # and readiness probes are held back, so a slow first start (a cold node, low
+  # CPU) is not restarted by the liveness probe. The server gets up to
+  # periodSeconds * failureThreshold seconds (5 minutes by default) to start.
+  startupProbe:
+    enabled: false
+    periodSeconds: 10
+    timeoutSeconds: 10
+    failureThreshold: 30
+
 serviceAccount:
   # Specifies whether a service account should be created
   create: true
@@ -1364,18 +1374,6 @@ resources: {}
   # requests:
   #   cpu: 100m
   #   memory: 128Mi
-
-# Startup probe for the server container. The liveness and readiness probes
-# only start once it passes, so a slow first start (a cold node, low CPU) is
-# not restarted by the liveness probe. The default waits up to 5 minutes.
-# Set to null to disable it.
-startupProbe:
-  httpGet:
-    path: /health
-    port: http
-  periodSeconds: 10
-  timeoutSeconds: 10
-  failureThreshold: 30
 
 resourcesMigrationPod: {}
   # Resource requests and limits for the database migration pod.
