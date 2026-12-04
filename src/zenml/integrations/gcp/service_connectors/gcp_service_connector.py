@@ -1201,9 +1201,10 @@ class GCPServiceConnector(ServiceConnector):
         if auth_method == GCPAuthenticationMethods.IMPLICIT:
             self._check_implicit_auth_method_allowed()
 
+            assert isinstance(cfg, GCPImplicitConfig)
+
             credentials, _ = google.auth.default(scopes=scopes)
-            if isinstance(cfg, GCPImplicitConfig):
-                target_principal = cfg.target_principal
+            target_principal = cfg.target_principal
 
         elif auth_method == GCPAuthenticationMethods.OAUTH2_TOKEN:
             assert isinstance(cfg, GCPOAuth2TokenConfig)
@@ -1285,8 +1286,8 @@ class GCPServiceConnector(ServiceConnector):
                     )
                     target_principal = cfg.target_principal
 
-        try:
-            if target_principal is not None:
+        if target_principal is not None:
+            try:
                 credentials = gcp_impersonated_credentials.Credentials(
                     source_credentials=credentials,
                     target_principal=target_principal,
@@ -1294,19 +1295,23 @@ class GCPServiceConnector(ServiceConnector):
                     lifetime=self.expiration_seconds
                     or DEFAULT_IMPERSONATE_TOKEN_EXPIRATION,
                 )
-            if not credentials.valid:
                 with requests.Session() as session:
                     req = Request(session)
                     credentials.refresh(req)
-        except google.auth.exceptions.GoogleAuthError as e:
-            if target_principal is not None:
+            except google.auth.exceptions.GoogleAuthError as e:
                 raise AuthorizationException(
                     f"Failed to impersonate service account "
                     f"'{target_principal}': {e}"
                 ) from e
-            raise AuthorizationException(
-                f"Could not fetch GCP OAuth2 token: {e}"
-            ) from e
+        elif not credentials.valid:
+            try:
+                with requests.Session() as session:
+                    req = Request(session)
+                    credentials.refresh(req)
+            except google.auth.exceptions.GoogleAuthError as e:
+                raise AuthorizationException(
+                    f"Could not fetch GCP OAuth2 token: {e}"
+                ) from e
 
         if credentials.expiry:
             expires_at = credentials.expiry
