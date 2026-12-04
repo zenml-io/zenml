@@ -1320,6 +1320,16 @@ server:
     # Additional hostnames/domains/IPs/CIDRs to exclude from proxying
     additionalNoProxy: []
 
+  # Startup probe on the server's /health endpoint. While it runs, the liveness
+  # and readiness probes are held back, so a slow first start (a cold node, low
+  # CPU) is not restarted by the liveness probe. The server gets up to
+  # periodSeconds * failureThreshold seconds (5 minutes by default) to start.
+  startupProbe:
+    enabled: false
+    periodSeconds: 10
+    timeoutSeconds: 10
+    failureThreshold: 30
+
 serviceAccount:
   # Specifies whether a service account should be created
   create: true
