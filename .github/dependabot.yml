@@ -30,8 +30,8 @@ updates:
       timezone: Europe/Amsterdam
     reviewers: [strickvl]
     labels: [dependencies, internal, no-release-notes]
-    # Must exceed the 3-day `exclude-newer` window in pyproject.toml: uvx reads
-    # that config from the repo root, so a pin newer than 3 days is unresolvable.
+    # Match the 7-day supply-chain cooldown used for GitHub Actions (`uvx` skips
+    # repo-root `[tool.uv] exclude-newer`, so Dependabot's cooldown guards this pin).
     cooldown:
       default-days: 7
     target-branch: develop
