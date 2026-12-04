@@ -75,7 +75,7 @@ def test_implicit_connector_client(
     if iam_status == 403:
         with pytest.raises(
             AuthorizationException,
-            match="Failed to impersonate service account",
+            match="Could not fetch GCP OAuth2 token",
         ):
             connector.get_connector_client()
     else:

@@ -1295,15 +1295,13 @@ class GCPServiceConnector(ServiceConnector):
                     lifetime=self.expiration_seconds
                     or DEFAULT_IMPERSONATE_TOKEN_EXPIRATION,
                 )
-                with requests.Session() as session:
-                    req = Request(session)
-                    credentials.refresh(req)
             except google.auth.exceptions.GoogleAuthError as e:
                 raise AuthorizationException(
                     f"Failed to impersonate service account "
                     f"'{target_principal}': {e}"
                 ) from e
-        elif not credentials.valid:
+
+        if not credentials.valid:
             try:
                 with requests.Session() as session:
                     req = Request(session)
