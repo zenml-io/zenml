@@ -433,6 +433,16 @@ class GCPBaseProjectIDConfig(GCPBaseConfig):
         return self.project_id
 
 
+class GCPImplicitConfig(GCPBaseProjectIDConfig):
+    """GCP implicit authentication configuration."""
+
+    target_principal: Optional[str] = Field(
+        default=None,
+        min_length=1,
+        title="Optional GCP Service Account Email to impersonate",
+    )
+
+
 class GCPUserAccountConfig(GCPBaseProjectIDConfig, GCPUserAccountCredentials):
     """GCP user account configuration."""
 
@@ -735,23 +745,20 @@ where the ZenML server is running (e.g. an GKE cluster). The service account
 permissions may need to be adjusted to allow listing and accessing/describing
 the GCP resources that the connector is configured to access.
 
-Note that the discovered credentials inherit the full set of permissions of the
-local GCP CLI credentials or service account attached to the ZenML server GCP
-workload. Depending on the extent of those permissions, this authentication
-method might not be suitable for production use, as it can lead to accidental
-privilege escalation. Instead, it is recommended to use the Service Account Key
-or Service Account Impersonation authentication methods to restrict the
-permissions that are granted to the connector clients.
+Set the optional `target_principal` to a GCP service account email to use the
+discovered credentials to impersonate that account without storing a service
+account key. The source identity needs the Service Account Token Creator role on
+the target account. The connector issues short-lived credentials for the target
+account. Without a target principal, clients inherit the permissions of the
+discovered credentials.
 
 To find out more about Application Default Credentials,
 [see the GCP ADC documentation](https://cloud.google.com/docs/authentication/provide-credentials-adc).
 
-A GCP project is required and the connector may only be used to access GCP
-resources in the specified project. When used remotely in a GCP workload, the
-configured project has to be the same as the project of the attached service
-account.
+A GCP project is required and identifies the project containing the resources
+the connector can access.
 """,
-            config_class=GCPBaseProjectIDConfig,
+            config_class=GCPImplicitConfig,
         ),
         AuthenticationMethodModel(
             name="GCP User Account",
@@ -1190,14 +1197,13 @@ class GCPServiceConnector(ServiceConnector):
         cfg = self.config
         scopes = self._get_scopes(resource_type, resource_id)
         expires_at: Optional[datetime.datetime] = None
+        target_principal: Optional[str] = None
         if auth_method == GCPAuthenticationMethods.IMPLICIT:
             self._check_implicit_auth_method_allowed()
 
-            # Determine the credentials from the environment
-            # Override the project ID if specified in the config
-            credentials, project_id = google.auth.default(
-                scopes=scopes,
-            )
+            credentials, _ = google.auth.default(scopes=scopes)
+            if isinstance(cfg, GCPImplicitConfig):
+                target_principal = cfg.target_principal
 
         elif auth_method == GCPAuthenticationMethods.OAUTH2_TOKEN:
             assert isinstance(cfg, GCPOAuth2TokenConfig)
@@ -1277,29 +1283,30 @@ class GCPServiceConnector(ServiceConnector):
                     assert isinstance(
                         cfg, GCPServiceAccountImpersonationConfig
                     )
+                    target_principal = cfg.target_principal
 
-                    try:
-                        credentials = gcp_impersonated_credentials.Credentials(
-                            source_credentials=credentials,
-                            target_principal=cfg.target_principal,
-                            target_scopes=scopes,
-                            lifetime=self.expiration_seconds,
-                        )
-                    except google.auth.exceptions.GoogleAuthError as e:
-                        raise AuthorizationException(
-                            f"Failed to impersonate service account "
-                            f"'{cfg.target_principal}': {e}"
-                        )
-
-        if not credentials.valid:
-            try:
+        try:
+            if target_principal is not None:
+                credentials = gcp_impersonated_credentials.Credentials(
+                    source_credentials=credentials,
+                    target_principal=target_principal,
+                    target_scopes=scopes,
+                    lifetime=self.expiration_seconds
+                    or DEFAULT_IMPERSONATE_TOKEN_EXPIRATION,
+                )
+            if not credentials.valid:
                 with requests.Session() as session:
                     req = Request(session)
                     credentials.refresh(req)
-            except google.auth.exceptions.GoogleAuthError as e:
+        except google.auth.exceptions.GoogleAuthError as e:
+            if target_principal is not None:
                 raise AuthorizationException(
-                    f"Could not fetch GCP OAuth2 token: {e}"
-                )
+                    f"Failed to impersonate service account "
+                    f"'{target_principal}': {e}"
+                ) from e
+            raise AuthorizationException(
+                f"Could not fetch GCP OAuth2 token: {e}"
+            ) from e
 
         if credentials.expiry:
             expires_at = credentials.expiry
@@ -1855,7 +1862,7 @@ class GCPServiceConnector(ServiceConnector):
             )
 
         if auth_method == GCPAuthenticationMethods.IMPLICIT:
-            auth_config = GCPBaseProjectIDConfig(
+            auth_config = GCPImplicitConfig(
                 project_id=project_id,
             )
         elif auth_method == GCPAuthenticationMethods.OAUTH2_TOKEN:
