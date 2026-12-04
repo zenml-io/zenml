@@ -265,9 +265,13 @@ Service connector 'gcp-implicit' of type 'gcp' with id '0c49a7fe-5e87-41b9-adbe-
 
 #### Use a separate service account for each GKE connector
 
+{% hint style="warning" %}
+For team isolation on a shared ZenML server, use [ZenML Pro RBAC](https://docs.zenml.io/pro/access-management/roles) and restrict connector creation, ownership, and updates to trusted administrators. Anyone who can create or update an implicit connector can select any service account the server is allowed to impersonate.
+{% endhint %}
+
 1. Enable the IAM Service Account Credentials API and grant the identity providing the ZenML server's ADC the [Service Account Token Creator role](https://docs.cloud.google.com/iam/docs/service-account-permissions#impersonating-a-service-account) on each target service account.
 2. Grant each target account the IAM permissions to discover and connect to the GKE cluster, for example `roles/container.clusterViewer`. In each team's namespace, use a Kubernetes `RoleBinding` with the target service account email as a `User` subject to grant the permissions needed to run pipelines. [GKE role-based access control](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/role-based-access-control)
-3. Register a separate connector for each team. Link the connector to the team's Kubernetes orchestrator, set the orchestrator's `kubernetes_namespace`, and limit who can use or reconfigure the connector.
+3. Register a separate connector for each team. Link it to the team's Kubernetes orchestrator and set the orchestrator's `kubernetes_namespace`. Give each team permission to use its own connector and orchestrator.
 
 ```sh
 zenml service-connector register team-a-gke \
