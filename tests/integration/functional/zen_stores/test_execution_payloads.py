@@ -13,8 +13,11 @@
 #  permissions and limitations under the License.
 """Execution records with inline, mixed and referenced texts."""
 
+import hashlib
+import os
+import threading
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Tuple, Type
+from typing import Any, Dict, Iterator, List, Optional, Tuple, Type
 from unittest.mock import patch
 from uuid import UUID
 
@@ -23,6 +26,22 @@ import sqlalchemy as sa
 from sqlalchemy.exc import OperationalError
 from sqlmodel import Session
 
+from tests.harness import harness
+from tests.harness.deployment.base import (
+    MARIADB_ROOT_PASSWORD,
+    MYSQL_DEFAULT_PASSWORD,
+    MYSQL_DEFAULT_PORT,
+)
+from tests.harness.deployment.client_mariadb import (
+    ClientMariaDBTestDeployment,
+)
+from tests.harness.deployment.client_mysql import ClientMySQLTestDeployment
+from tests.harness.deployment.server_docker_mariadb import (
+    ServerDockerComposeMariaDBTestDeployment,
+)
+from tests.harness.deployment.server_docker_mysql import (
+    ServerDockerComposeMySQLTestDeployment,
+)
 from zenml.config.pipeline_configurations import PipelineConfiguration
 from zenml.config.pipeline_spec import PipelineSpec
 from zenml.config.source import Source, SourceType
@@ -46,6 +65,7 @@ from zenml.models import (
     StepRunUpdate,
 )
 from zenml.utils.time_utils import utc_now
+from zenml.zen_stores.execution_payloads import save_execution_payloads
 from zenml.zen_stores.schemas import (
     BaseSchema,
     ExecutionPayloadSchema,
@@ -73,13 +93,57 @@ SOURCE = "def s():\n    return 'é'\n" * 64
 SECRET = "do-not-log-this-text"
 
 
+def _deployment_database_url() -> Optional[str]:
+    """The MySQL or MariaDB server of the test deployment, if it has one."""
+    deployment = harness.TestHarness().active_deployment
+    if isinstance(deployment, ClientMySQLTestDeployment):
+        container, password = deployment.container, MYSQL_DEFAULT_PASSWORD
+    elif isinstance(deployment, ServerDockerComposeMySQLTestDeployment):
+        container, password = (
+            deployment.mysql_container,
+            MYSQL_DEFAULT_PASSWORD,
+        )
+    elif isinstance(deployment, ClientMariaDBTestDeployment):
+        container, password = deployment.container, MARIADB_ROOT_PASSWORD
+    elif isinstance(deployment, ServerDockerComposeMariaDBTestDeployment):
+        container, password = (
+            deployment.mariadb_container,
+            MARIADB_ROOT_PASSWORD,
+        )
+    else:
+        return None
+    assert container is not None
+    port = container.ports[f"{MYSQL_DEFAULT_PORT}/tcp"][0]["HostPort"]
+    return f"mysql://root:{password}@127.0.0.1:{port}"
+
+
 @pytest.fixture
 def store(tmp_path: Path) -> Iterator[SqlZenStore]:
-    """SQL store on a fresh database, with the setting off."""
-    store = SqlZenStore(
-        config=SqlZenStoreConfiguration(url=f"sqlite:///{tmp_path / 'db.db'}")
+    """SQL store on a fresh database, with the setting off.
+
+    If the test deployment runs a MySQL or MariaDB server, each test gets a
+    new database there instead of a SQLite file, so that the database
+    environments of CI cover these tests. Setting
+    `ZENML_TEST_PAYLOAD_MYSQL_URL` (`mysql://user:password@host:port`) picks
+    another server. The database is dropped after the test, because a local
+    server outlives the test run.
+    """
+    server = (
+        os.environ.get("ZENML_TEST_PAYLOAD_MYSQL_URL")
+        or _deployment_database_url()
     )
+    url = (
+        f"{server.rstrip('/')}/payloads_{os.urandom(6).hex()}"
+        if server
+        else f"sqlite:///{tmp_path / 'db.db'}"
+    )
+    store = SqlZenStore(config=SqlZenStoreConfiguration(url=url))
     yield store
+    if server:
+        with store.engine.connect() as connection:
+            connection.execute(
+                sa.text(f"DROP DATABASE `{store.config.database}`")
+            )
     store.engine.dispose()
 
 
@@ -502,6 +566,57 @@ def test_rejected_run_request_saves_nothing(store: SqlZenStore) -> None:
     assert _payload_rows(store) == payloads
     assert store.list_runs(PipelineRunFilter()).total == 1
     assert store.get_run(placeholder.id).status == ExecutionStatus.INITIALIZING
+
+
+def test_writers_waiting_on_a_rolled_back_insert_store_the_text_once(
+    store: SqlZenStore,
+) -> None:
+    """Writers waiting on another insert of their text all get one payload.
+
+    Concurrent first writers of a text find no payload and then wait on the
+    insert of the first. When it rolls back, the waiters can deadlock.
+    """
+    if store.engine.dialect.name == "sqlite":
+        pytest.skip("A held SQLite write transaction locks the database.")
+    text = f"{SOURCE} first write"
+    payload_id = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    results: List[Any] = []
+
+    def write() -> None:
+        with Session(store.engine) as session:
+            try:
+                results.append(save_execution_payloads(session, [text]))
+            except Exception as error:
+                results.append(error)
+
+    writers = [threading.Thread(target=write, daemon=True) for _ in range(4)]
+    waiting = sa.text(
+        "SELECT COUNT(*) FROM information_schema.processlist "
+        "WHERE db = DATABASE() AND info LIKE 'INSERT INTO execution_payload%'"
+    )
+    with store.engine.connect() as holder, store.engine.connect() as monitor:
+        holder.execute(
+            sa.insert(ExecutionPayloadSchema).values(
+                sha256=payload_id, payload=b"held"
+            )
+        )
+        for writer in writers:
+            writer.start()
+        while all(writer.is_alive() for writer in writers) and (
+            monitor.scalar(waiting) < len(writers)
+        ):
+            pass
+        holder.rollback()
+    for writer in writers:
+        writer.join(timeout=120)
+
+    assert not any(writer.is_alive() for writer in writers)
+    assert results == [{text: payload_id}] * len(writers)
+    with Session(store.engine) as session:
+        stored = session.exec(sa.select(ExecutionPayloadSchema)).all()
+    assert [(row[0].sha256, row[0].to_text()) for row in stored] == [
+        (payload_id, text)
+    ]
 
 
 def test_missing_payload_raises(store: SqlZenStore) -> None:
