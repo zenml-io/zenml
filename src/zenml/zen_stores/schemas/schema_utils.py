@@ -15,8 +15,17 @@
 
 from typing import Any, List, Optional
 
-from sqlalchemy import Column, ForeignKey, Index
-from sqlmodel import Field
+from sqlalchemy import Column, ForeignKey, Index, String
+from sqlalchemy.dialects.mysql import VARCHAR
+from sqlmodel import Field, Relationship
+
+from zenml.constants import IS_DEBUG_ENV
+
+# A hex SHA-256 compared byte for byte, as MySQL collations can treat
+# different digests as equal.
+PAYLOAD_DIGEST_TYPE = String(64).with_variant(
+    VARCHAR(64, charset="ascii", collation="ascii_bin"), "mysql", "mariadb"
+)
 
 
 def foreign_key_constraint_name(
@@ -91,6 +100,42 @@ def build_foreign_key_field(
             nullable=nullable,
             **sa_column_kwargs,
         ),
+    )
+
+
+def build_payload_id_field() -> Any:
+    """Build a SQLModel field that references an execution payload.
+
+    The field has no foreign key: a key would need an index on each of the
+    largest tables and make adding the column slow on populated databases.
+
+    Returns:
+        SQLModel field.
+    """
+    return Field(
+        default=None, sa_column=Column(PAYLOAD_DIGEST_TYPE, nullable=True)
+    )
+
+
+def build_payload_relationship(payload_id: str) -> Any:
+    """Build a SQLModel relationship to a referenced execution payload.
+
+    Debug and test builds raise if a query did not load a payload that is
+    read, as loading it lazily runs one more query per record.
+
+    Args:
+        payload_id: The referencing field, as `ClassName.field`.
+
+    Returns:
+        SQLModel relationship.
+    """
+    return Relationship(
+        sa_relationship_kwargs={
+            "primaryjoin": f"foreign({payload_id}) == ExecutionPayloadSchema.sha256",
+            "uselist": False,
+            "viewonly": True,
+            "lazy": "raise_on_sql" if IS_DEBUG_ENV else "select",
+        }
     )
 
 

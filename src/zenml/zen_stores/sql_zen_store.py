@@ -91,14 +91,22 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.engine import URL, Engine, make_url
-from sqlalchemy.exc import ArgumentError, IntegrityError
+from sqlalchemy.exc import (
+    ArgumentError,
+    IntegrityError,
+    InvalidRequestError,
+    OperationalError,
+)
 from sqlalchemy.orm import (
     Mapped,
     aliased,
+    defaultload,
+    joinedload,
     load_only,
     noload,
     selectinload,
 )
+from sqlalchemy.orm.attributes import instance_state
 from sqlalchemy.sql.base import ExecutableOption
 from sqlalchemy.util import immutabledict
 from sqlmodel import Session as SqlModelSession
@@ -421,6 +429,7 @@ from zenml.zen_stores.dag.utils import (
     load_step_run_metadata,
     sort_dag_steps,
 )
+from zenml.zen_stores.execution_payloads import save_execution_payloads
 from zenml.zen_stores.migrations.alembic import (
     Alembic,
 )
@@ -686,6 +695,12 @@ class SqlZenStoreConfiguration(StoreConfiguration):
         pool_pre_ping: Enable emitting a test statement on the SQL connection
             at the start of each connection pool checkout, to test that the
             database connection is still viable.
+        execution_payloads_enabled: Whether new snapshots, runs and steps
+            store each distinct configuration, environment and source code
+            once in the execution payload table. Servers older than the
+            release that reads payloads cannot read these records, so this
+            stays off until every server and client connected to the database
+            is upgraded.
     """
 
     type: StoreType = StoreType.SQL
@@ -713,6 +728,7 @@ class SqlZenStoreConfiguration(StoreConfiguration):
     pool_pre_ping: bool = True
 
     backup_strategy: DatabaseBackupStrategy = DatabaseBackupStrategy.IN_MEMORY
+    execution_payloads_enabled: bool = False
     custom_backup_engine: Optional[str] = None
     custom_backup_engine_config: Optional[Dict[str, Any]] = None
     # database backup directory
@@ -5476,41 +5492,58 @@ class SqlZenStore(BaseZenStore):
             if isinstance(snapshot.name, str):
                 validate_name(snapshot)
 
-                if snapshot.replace:
-                    self._release_snapshot_name(
-                        session=session,
-                        pipeline_id=snapshot.pipeline,
-                        name=snapshot.name,
-                    )
-
-            code_reference_id = self._create_or_reuse_code_reference(
-                session=session,
-                project_id=snapshot.project,
-                code_reference=snapshot.code_reference,
-            )
-
             new_snapshot = PipelineSnapshotSchema.from_request(
-                snapshot, code_reference_id=code_reference_id
+                snapshot, code_reference_id=None
+            )
+            step_configurations = [
+                StepConfigurationSchema(
+                    index=index,
+                    name=step_name,
+                    # Don't include the merged config in the step
+                    # configurations, we reconstruct it in the `to_model`
+                    # method using the pipeline configuration.
+                    config=serialized_configuration,
+                    upstream_steps=upstream_steps,
+                    snapshot_id=new_snapshot.id,
+                )
+                for index, (
+                    step_name,
+                    serialized_configuration,
+                    upstream_steps,
+                ) in enumerate(serialized_step_configurations)
+            ]
+            if self.config.execution_payloads_enabled:
+                payload_ids = save_execution_payloads(
+                    session,
+                    [
+                        new_snapshot.pipeline_configuration,
+                        new_snapshot.client_environment,
+                        new_snapshot.pipeline_spec,
+                        new_snapshot.source_code,
+                    ]
+                    + [config.config for config in step_configurations],
+                )
+                new_snapshot.reference_payloads(payload_ids)
+                for config in step_configurations:
+                    config.reference_payloads(payload_ids)
+
+            if isinstance(snapshot.name, str) and snapshot.replace:
+                self._release_snapshot_name(
+                    session=session,
+                    pipeline_id=snapshot.pipeline,
+                    name=snapshot.name,
+                )
+
+            new_snapshot.code_reference_id = (
+                self._create_or_reuse_code_reference(
+                    session=session,
+                    project_id=snapshot.project,
+                    code_reference=snapshot.code_reference,
+                )
             )
 
             session.add(new_snapshot)
-            for index, (
-                step_name,
-                serialized_configuration,
-                upstream_steps,
-            ) in enumerate(serialized_step_configurations):
-                session.add(
-                    StepConfigurationSchema(
-                        index=index,
-                        name=step_name,
-                        # Don't include the merged config in the step
-                        # configurations, we reconstruct it in the `to_model`
-                        # method using the pipeline configuration.
-                        config=serialized_configuration,
-                        upstream_steps=upstream_steps,
-                        snapshot_id=new_snapshot.id,
-                    )
-                )
+            session.add_all(step_configurations)
 
             try:
                 session.commit()
@@ -5537,7 +5570,13 @@ class SqlZenStore(BaseZenStore):
                 resources=new_snapshot,
                 session=session,
             )
-            session.refresh(new_snapshot)
+            self._refresh_with_options(
+                new_snapshot,
+                session=session,
+                options=PipelineSnapshotSchema.get_query_options(
+                    include_metadata=True, include_resources=True
+                ),
+            )
 
             return new_snapshot.to_model(
                 include_metadata=True, include_resources=True
@@ -5688,7 +5727,11 @@ class SqlZenStore(BaseZenStore):
                 )
                 session.commit()
 
-            session.refresh(snapshot)
+            self._refresh_with_options(
+                snapshot,
+                session=session,
+                options=PipelineSnapshotSchema.get_payload_options(),
+            )
             return snapshot.to_model(
                 include_metadata=True, include_resources=True
             )
@@ -6293,7 +6336,17 @@ class SqlZenStore(BaseZenStore):
                 session=session,
             )
 
-            session.refresh(template_schema)
+            # The source snapshot is already in the session: it is joined
+            # again, as payload options only apply to a snapshot that loads.
+            self._refresh_with_options(
+                template_schema,
+                session=session,
+                options=[
+                    joinedload(
+                        jl_arg(RunTemplateSchema.source_snapshot)
+                    ).options(*PipelineSnapshotSchema.get_payload_options())
+                ],
+            )
 
             return template_schema.to_model(
                 include_metadata=True, include_resources=True
@@ -6317,6 +6370,7 @@ class SqlZenStore(BaseZenStore):
                 resource_id=template_id,
                 schema_class=RunTemplateSchema,
                 session=session,
+                query_options=RunTemplateSchema.get_payload_options(),
             )
             return template.to_model(
                 include_metadata=hydrate, include_resources=True
@@ -6343,7 +6397,11 @@ class SqlZenStore(BaseZenStore):
                 filter_model=template_filter_model,
                 session=session,
             )
-            query = select(RunTemplateSchema)
+            # Each source snapshot is loaded with its own query, which joins
+            # its payloads.
+            query = select(RunTemplateSchema).options(
+                *RunTemplateSchema.get_payload_options()
+            )
             return self.filter_and_paginate(
                 session=session,
                 query=query,
@@ -6389,7 +6447,17 @@ class SqlZenStore(BaseZenStore):
                 session=session,
             )
 
-            session.refresh(template)
+            # The source snapshot is already in the session: it is joined
+            # again, as payload options only apply to a snapshot that loads.
+            self._refresh_with_options(
+                template,
+                session=session,
+                options=[
+                    joinedload(
+                        jl_arg(RunTemplateSchema.source_snapshot)
+                    ).options(*PipelineSnapshotSchema.get_payload_options())
+                ],
+            )
 
             return template.to_model(
                 include_metadata=True, include_resources=True
@@ -6469,14 +6537,28 @@ class SqlZenStore(BaseZenStore):
                         jl_arg(PipelineRunSchema.created),
                         jl_arg(PipelineRunSchema.start_time),
                     ),
-                    selectinload(jl_arg(PipelineRunSchema.snapshot)).load_only(
-                        jl_arg(PipelineSnapshotSchema.pipeline_configuration),
-                        jl_arg(PipelineSnapshotSchema.is_dynamic),
+                    selectinload(jl_arg(PipelineRunSchema.snapshot)).options(
+                        load_only(
+                            jl_arg(
+                                PipelineSnapshotSchema.pipeline_configuration
+                            ),
+                            jl_arg(
+                                PipelineSnapshotSchema.pipeline_configuration_payload_id
+                            ),
+                            jl_arg(PipelineSnapshotSchema.is_dynamic),
+                        ),
+                        joinedload(
+                            jl_arg(
+                                PipelineSnapshotSchema.pipeline_configuration_payload
+                            )
+                        ),
                     ),
-                    selectinload(
-                        jl_arg(PipelineRunSchema.snapshot)
-                    ).selectinload(
+                    selectinload(jl_arg(PipelineRunSchema.snapshot))
+                    .selectinload(
                         jl_arg(PipelineSnapshotSchema.step_configurations)
+                    )
+                    .joinedload(
+                        jl_arg(StepConfigurationSchema.config_payload)
                     ),
                     selectinload(
                         jl_arg(PipelineRunSchema.step_runs)
@@ -6486,9 +6568,11 @@ class SqlZenStore(BaseZenStore):
                         jl_arg(StepRunSchema.start_time),
                         jl_arg(StepRunSchema.end_time),
                     ),
-                    selectinload(
-                        jl_arg(PipelineRunSchema.step_runs)
-                    ).selectinload(jl_arg(StepRunSchema.dynamic_config)),
+                    selectinload(jl_arg(PipelineRunSchema.step_runs))
+                    .selectinload(jl_arg(StepRunSchema.dynamic_config))
+                    .joinedload(
+                        jl_arg(StepConfigurationSchema.config_payload)
+                    ),
                     selectinload(jl_arg(PipelineRunSchema.wait_conditions)),
                     selectinload(jl_arg(PipelineRunSchema.step_runs))
                     .selectinload(jl_arg(StepRunSchema.triggered_runs))
@@ -6542,7 +6626,7 @@ class SqlZenStore(BaseZenStore):
             }
 
             pipeline_configuration = PipelineConfiguration.model_validate_json(
-                snapshot.pipeline_configuration
+                snapshot.get_pipeline_configuration()
             )
             pipeline_configuration.finalize_substitutions(
                 start_time=run.substitution_time, inplace=True
@@ -6552,7 +6636,7 @@ class SqlZenStore(BaseZenStore):
                 # Ignore static config templates for dynamic pipeline DAGs
                 steps = {
                     name: DAGStepView.from_dict(
-                        json.loads(step_run.dynamic_config.config),  # type: ignore[union-attr]
+                        json.loads(step_run.dynamic_config.get_config()),  # type: ignore[union-attr]
                         substitutions=pipeline_configuration.substitutions,
                     )
                     for name, step_run in step_runs.items()
@@ -6560,7 +6644,7 @@ class SqlZenStore(BaseZenStore):
             else:
                 steps = {
                     config_table.name: DAGStepView.from_dict(
-                        json.loads(config_table.config),
+                        json.loads(config_table.get_config()),
                         substitutions=pipeline_configuration.substitutions,
                     )
                     for config_table in snapshot.step_configurations
@@ -7016,13 +7100,17 @@ class SqlZenStore(BaseZenStore):
         return index
 
     def _create_run(
-        self, pipeline_run: PipelineRunRequest, session: Session
+        self,
+        pipeline_run: PipelineRunRequest,
+        session: Session,
+        payload_ids: Dict[str, str],
     ) -> PipelineRunResponse:
         """Creates a pipeline run.
 
         Args:
             pipeline_run: The pipeline run to create.
             session: SQLAlchemy session.
+            payload_ids: The payload ID of each saved text of the run.
 
         Returns:
             The created pipeline run.
@@ -7041,6 +7129,13 @@ class SqlZenStore(BaseZenStore):
             reference_schema=PipelineSnapshotSchema,
             reference_id=pipeline_run.snapshot,
             session=session,
+            query_options=[
+                joinedload(
+                    jl_arg(
+                        PipelineSnapshotSchema.pipeline_configuration_payload
+                    )
+                )
+            ],
         )
 
         if pipeline_run.original_run_id:
@@ -7074,6 +7169,7 @@ class SqlZenStore(BaseZenStore):
             enable_heartbeat=snapshot.get_enable_heartbeat(),
             root_run_id=root_run_id,
         )
+        new_run.reference_payloads(payload_ids)
 
         session.add(new_run)
 
@@ -7162,7 +7258,13 @@ class SqlZenStore(BaseZenStore):
             session=session,
         )
 
-        session.refresh(new_run)
+        self._refresh_with_options(
+            new_run,
+            session=session,
+            options=PipelineRunSchema.get_query_options(
+                include_metadata=True, include_resources=True
+            ),
+        )
 
         return new_run.to_model(include_metadata=True, include_resources=True)
 
@@ -7246,15 +7348,14 @@ class SqlZenStore(BaseZenStore):
         self,
         pipeline_run: PipelineRunRequest,
         session: Session,
-        pre_replacement_hook: Optional[Callable[[], None]] = None,
+        payload_ids: Dict[str, str],
     ) -> PipelineRunResponse:
         """Replace a placeholder run with the requested pipeline run.
 
         Args:
             pipeline_run: Pipeline run request.
             session: SQLAlchemy session.
-            pre_replacement_hook: Optional function to run before replacing the
-                pipeline run.
+            payload_ids: The payload ID of each saved text of the run.
 
         Raises:
             KeyError: If no placeholder run exists.
@@ -7306,9 +7407,8 @@ class SqlZenStore(BaseZenStore):
         if not run_schema:
             raise KeyError("No placeholder run found.")
 
-        if pre_replacement_hook:
-            pre_replacement_hook()
         run_schema.update_placeholder(pipeline_run)
+        run_schema.reference_payloads(payload_ids)
 
         session.add(run_schema)
         session.commit()
@@ -7319,7 +7419,13 @@ class SqlZenStore(BaseZenStore):
             session=session,
         )
 
-        session.refresh(run_schema)
+        self._refresh_with_options(
+            run_schema,
+            session=session,
+            options=PipelineRunSchema.get_query_options(
+                include_metadata=True, include_resources=True
+            ),
+        )
 
         return run_schema.to_model(
             include_metadata=True, include_resources=True
@@ -7344,6 +7450,7 @@ class SqlZenStore(BaseZenStore):
         """
         run_schema = session.exec(
             select(PipelineRunSchema)
+            .options(*PipelineRunSchema.get_payload_options())
             .where(PipelineRunSchema.snapshot_id == snapshot_id)
             .where(
                 PipelineRunSchema.orchestrator_run_id == orchestrator_run_id
@@ -7367,6 +7474,42 @@ class SqlZenStore(BaseZenStore):
         return run_schema.to_model(
             include_metadata=True, include_resources=True
         )
+
+    def _save_run_environment(
+        self, pipeline_run: PipelineRunRequest, session: Session
+    ) -> Dict[str, str]:
+        """Save the orchestrator environment of a run request as a payload.
+
+        A run is still created if this fails, with its environment inline.
+
+        Args:
+            pipeline_run: The run request.
+            session: SQLAlchemy session.
+
+        Returns:
+            The payload ID of the environment, or nothing if it stays inline.
+        """
+        if not self.config.execution_payloads_enabled:
+            return {}
+        environment = json.dumps(pipeline_run.orchestrator_environment)
+        if len(environment) > TEXT_FIELD_MAX_LENGTH:
+            # Kept inline as before: a new run stores `{}` instead and MySQL
+            # rejects it in a placeholder replacement.
+            return {}
+        try:
+            return save_execution_payloads(session, [environment])
+        except OperationalError as error:
+            session.rollback()
+            # Only the error type and number: the error message holds the
+            # statement parameters, which contain the environment.
+            logger.warning(
+                "Storing the orchestrator environment of run `%s` inline "
+                "after a database error: %s %s",
+                pipeline_run.name,
+                type(error.orig).__name__,
+                error.orig.args[0] if error.orig and error.orig.args else "",
+            )
+            return {}
 
     def get_or_create_run(
         self,
@@ -7406,6 +7549,14 @@ class SqlZenStore(BaseZenStore):
                 except KeyError:
                     pass
 
+            # Runs before the environment is saved, so that a rejected
+            # request commits nothing.
+            if pre_creation_hook:
+                pre_creation_hook()
+
+            # Saving commits, so it happens before the snapshot lock below.
+            payload_ids = self._save_run_environment(pipeline_run, session)
+
             # Acquire exclusive lock on the snapshot to prevent deadlocks
             # during insertion
             session.exec(
@@ -7422,7 +7573,7 @@ class SqlZenStore(BaseZenStore):
                     return (
                         self._replace_placeholder_run(
                             pipeline_run=pipeline_run,
-                            pre_replacement_hook=pre_creation_hook,
+                            payload_ids=payload_ids,
                             session=session,
                         ),
                         True,
@@ -7456,9 +7607,12 @@ class SqlZenStore(BaseZenStore):
                 #     create.
                 #     -> The `self._create_run(...)` call will fail due to the
                 #     unique constraint on those columns.
-                if pre_creation_hook:
-                    pre_creation_hook()
-                return self._create_run(pipeline_run, session=session), True
+                return (
+                    self._create_run(
+                        pipeline_run, session=session, payload_ids=payload_ids
+                    ),
+                    True,
+                )
             except EntityExistsError as create_error:
                 if not pipeline_run.orchestrator_run_id:
                     # No orchestrator_run_id means this is likely a name conflict.
@@ -7662,7 +7816,11 @@ class SqlZenStore(BaseZenStore):
                 session=session,
             )
 
-            session.refresh(existing_run)
+            self._refresh_with_options(
+                existing_run,
+                session=session,
+                options=PipelineRunSchema.get_payload_options(),
+            )
 
             return existing_run.to_model(
                 include_metadata=True, include_resources=True
@@ -12251,6 +12409,13 @@ class SqlZenStore(BaseZenStore):
                 reference_schema=PipelineRunSchema,
                 reference_id=step_run.pipeline_run_id,
                 session=session,
+                query_options=[
+                    defaultload(jl_arg(PipelineRunSchema.snapshot)).joinedload(
+                        jl_arg(
+                            PipelineSnapshotSchema.pipeline_configuration_payload
+                        )
+                    )
+                ],
             )
 
             # Validate pipeline status before creating step
@@ -12312,6 +12477,18 @@ class SqlZenStore(BaseZenStore):
                     runtime=resource_runtime,
                     heartbeat_enabled=resource_request_heartbeat_enabled,
                     step_name=step_run.name,
+                )
+
+            dynamic_config = (
+                step_run.dynamic_config.model_dump_json(exclude={"config"})
+                if step_run.dynamic_config
+                else None
+            )
+            payload_ids: Dict[str, str] = {}
+            if self.config.execution_payloads_enabled:
+                payload_ids = save_execution_payloads(
+                    session,
+                    [step_run.source_code, step_run.docstring, dynamic_config],
                 )
 
             # Release the read locks of the previous two queries before we
@@ -12405,6 +12582,7 @@ class SqlZenStore(BaseZenStore):
                 # the step run is created.
                 is_retriable=is_retriable,
             )
+            step_schema.reference_payloads(payload_ids)
 
             # cached top-level heartbeat config property (for fast validation).
             step_schema.heartbeat_threshold = (
@@ -12429,9 +12607,7 @@ class SqlZenStore(BaseZenStore):
                     # Don't include the merged config in the step
                     # configurations, we reconstruct it in the `to_model` method
                     # using the pipeline configuration.
-                    config=step_run.dynamic_config.model_dump_json(
-                        exclude={"config"}
-                    ),
+                    config=dynamic_config,
                     step_run_id=step_schema.id,
                 )
                 session.add(step_configuration_schema)
@@ -12441,6 +12617,7 @@ class SqlZenStore(BaseZenStore):
                     pipeline_configuration,
                     exclude_hook_sources=run.snapshot.is_dynamic,
                 )
+                step_configuration_schema.reference_payloads(payload_ids)
 
             step_type = resolved_step_config.config.step_type
             step_schema.step_type = step_type.value if step_type else None
@@ -12742,6 +12919,13 @@ class SqlZenStore(BaseZenStore):
 
                 session.refresh(step_schema)
 
+            self._refresh_with_options(
+                step_schema,
+                session=session,
+                options=StepRunSchema.get_query_options(
+                    include_metadata=True, include_resources=True
+                ),
+            )
             step_run_response = step_schema.to_model(
                 include_metadata=True,
                 include_resources=True,
@@ -13251,6 +13435,11 @@ class SqlZenStore(BaseZenStore):
                         verify=False,
                     )
 
+            self._refresh_with_options(
+                existing_step_run,
+                session=session,
+                options=StepRunSchema.get_payload_options(),
+            )
             return existing_step_run.to_model(
                 include_metadata=True, include_resources=True
             )
@@ -14667,6 +14856,42 @@ class SqlZenStore(BaseZenStore):
             raise KeyError(error_msg)
         return schema
 
+    @staticmethod
+    def _refresh_with_options(
+        schema: BaseSchema,
+        session: Session,
+        options: Sequence[ExecutableOption],
+    ) -> None:
+        """Refresh a written schema with loader options.
+
+        A plain refresh takes no loader options, so the payloads its response
+        reads would each be loaded with one more query.
+
+        Args:
+            schema: The schema to refresh.
+            session: The session of the schema.
+            options: The loader options of the refresh query.
+
+        Raises:
+            InvalidRequestError: If the row no longer exists.
+        """
+        # The ID of an expired schema would be read with another query.
+        identity = instance_state(schema).identity
+        # Raises like develop's plain refresh if the row is gone.
+        if (
+            identity is None
+            or session.exec(
+                select(type(schema))
+                .where(col(type(schema).id) == identity[0])
+                .options(*options)
+                .execution_options(populate_existing=True)
+            ).one_or_none()
+            is None
+        ):
+            raise InvalidRequestError(
+                f"Could not refresh instance '{type(schema).__name__}'."
+            )
+
     @overload
     def _get_reference_schema_by_id(
         self,
@@ -14675,6 +14900,7 @@ class SqlZenStore(BaseZenStore):
         reference_schema: Type[AnySchema],
         reference_id: UUID,
         reference_type: Optional[str] = None,
+        query_options: Optional[Sequence[ExecutableOption]] = None,
     ) -> AnySchema: ...
 
     @overload
@@ -14685,6 +14911,7 @@ class SqlZenStore(BaseZenStore):
         reference_schema: Type[AnySchema],
         reference_id: None,
         reference_type: Optional[str] = None,
+        query_options: Optional[Sequence[ExecutableOption]] = None,
     ) -> None: ...
 
     def _get_reference_schema_by_id(
@@ -14694,6 +14921,7 @@ class SqlZenStore(BaseZenStore):
         reference_schema: Type[AnySchema],
         reference_id: Optional[UUID] = None,
         reference_type: Optional[str] = None,
+        query_options: Optional[Sequence[ExecutableOption]] = None,
     ) -> Optional[AnySchema]:
         """Fetch a referenced resource and verify scope relationship rules.
 
@@ -14722,6 +14950,7 @@ class SqlZenStore(BaseZenStore):
             reference_type: The type name of the referenced resource to use in
                 error messages. If not provided, the type name will be inferred
                 from the schema class.
+            query_options: Query options for loading the referenced resource.
 
         Returns:
             The referenced resource.
@@ -14791,6 +15020,7 @@ class SqlZenStore(BaseZenStore):
                 session=session,
                 project_id=reference_project_filter,
                 resource_type=reference_type,
+                query_options=query_options,
             )
         except KeyError:
             if reference_project_filter:

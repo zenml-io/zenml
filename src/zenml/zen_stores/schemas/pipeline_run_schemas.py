@@ -15,7 +15,15 @@
 
 import json
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Dict,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+)
 from uuid import UUID
 
 from pydantic import ConfigDict
@@ -29,6 +37,7 @@ from sqlalchemy.orm import (
     object_session,
     selectinload,
 )
+from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy.sql.base import ExecutableOption
 from sqlmodel import TEXT, Column, Field, Relationship, col, select
 
@@ -65,6 +74,9 @@ from zenml.utils.run_utils import (
 from zenml.utils.time_utils import utc_now
 from zenml.zen_stores.schemas.base_schemas import BaseSchema, NamedSchema
 from zenml.zen_stores.schemas.constants import MODEL_VERSION_TABLENAME
+from zenml.zen_stores.schemas.execution_payload_schemas import (
+    ExecutionPayloadSchema,
+)
 from zenml.zen_stores.schemas.pipeline_build_schemas import PipelineBuildSchema
 from zenml.zen_stores.schemas.pipeline_schemas import PipelineSchema
 from zenml.zen_stores.schemas.pipeline_snapshot_schemas import (
@@ -75,6 +87,8 @@ from zenml.zen_stores.schemas.schedule_schema import ScheduleSchema
 from zenml.zen_stores.schemas.schema_utils import (
     build_foreign_key_field,
     build_index,
+    build_payload_id_field,
+    build_payload_relationship,
 )
 from zenml.zen_stores.schemas.stack_schemas import StackSchema
 from zenml.zen_stores.schemas.user_schemas import UserSchema
@@ -158,6 +172,9 @@ class PipelineRunSchema(NamedSchema, RunMetadataInterface, table=True):
     status_reason: Optional[str] = Field(nullable=True)
     orchestrator_environment: Optional[str] = Field(
         sa_column=Column(TEXT, nullable=True)
+    )
+    orchestrator_environment_payload_id: Optional[str] = (
+        build_payload_id_field()
     )
     index: int = Field(nullable=False)
     enable_heartbeat: bool = Field(nullable=False)
@@ -386,6 +403,11 @@ class PipelineRunSchema(NamedSchema, RunMetadataInterface, table=True):
         back_populates="pipeline_run",
         sa_relationship_kwargs={"cascade": "delete"},
     )
+    orchestrator_environment_payload: Optional[ExecutionPayloadSchema] = (
+        build_payload_relationship(
+            "PipelineRunSchema.orchestrator_environment_payload_id"
+        )
+    )
 
     model_config = ConfigDict(protected_namespaces=())  # type: ignore[assignment]
 
@@ -407,6 +429,37 @@ class PipelineRunSchema(NamedSchema, RunMetadataInterface, table=True):
                 cls.pipeline_configuration,
                 cls.client_environment,
             ]
+        ]
+
+    @classmethod
+    def get_payload_options(cls, many: bool = False) -> List[ExecutableOption]:
+        """Load the payloads that hydrated run responses read.
+
+        Args:
+            many: Whether the options are applied to a query that returns many
+                rows. Those load the run payload with one separate query,
+                because joined rows make paged lists `DISTINCT` over the
+                payloads. The snapshot payloads are joined in whichever query
+                loads the snapshot.
+
+        Returns:
+            The query options.
+        """
+        loader = selectinload if many else joinedload
+        return [
+            loader(jl_arg(PipelineRunSchema.orchestrator_environment_payload)),
+            # Loaded by this query, not lazily: a lazy load returns a snapshot
+            # that is already in the session without loading its payloads.
+            loader(jl_arg(PipelineRunSchema.snapshot)).options(
+                joinedload(
+                    jl_arg(
+                        PipelineSnapshotSchema.pipeline_configuration_payload
+                    )
+                ),
+                joinedload(
+                    jl_arg(PipelineSnapshotSchema.client_environment_payload)
+                ),
+            ),
         ]
 
     @classmethod
@@ -447,6 +500,7 @@ class PipelineRunSchema(NamedSchema, RunMetadataInterface, table=True):
                 [
                     single_loader(jl_arg(PipelineRunSchema.trigger_execution)),
                     selectinload(jl_arg(PipelineRunSchema.run_metadata)),
+                    *cls.get_payload_options(many=many),
                 ]
             )
             if include_full_metadata:
@@ -577,6 +631,21 @@ class PipelineRunSchema(NamedSchema, RunMetadataInterface, table=True):
             root_run_id=root_run_id,
         )
 
+    def reference_payloads(self, payload_ids: Mapping[str, str]) -> None:
+        """Replace the inline orchestrator environment with its saved payload.
+
+        Args:
+            payload_ids: The payload ID of each saved text.
+        """
+        if (
+            self.orchestrator_environment is not None
+            and self.orchestrator_environment in payload_ids
+        ):
+            self.orchestrator_environment_payload_id = payload_ids[
+                self.orchestrator_environment
+            ]
+            self.orchestrator_environment = None
+
     def get_pipeline_configuration(self) -> PipelineConfiguration:
         """Get the pipeline configuration for the pipeline run.
 
@@ -589,7 +658,7 @@ class PipelineRunSchema(NamedSchema, RunMetadataInterface, table=True):
         """
         if self.snapshot:
             pipeline_config = PipelineConfiguration.model_validate_json(
-                self.snapshot.pipeline_configuration
+                self.snapshot.get_pipeline_configuration()
             )
         elif self.pipeline_configuration:
             pipeline_config = PipelineConfiguration.model_validate_json(
@@ -748,7 +817,7 @@ class PipelineRunSchema(NamedSchema, RunMetadataInterface, table=True):
         if include_metadata:
             config = self.get_pipeline_configuration()
             raw_client_environment = (
-                self.snapshot.client_environment
+                self.snapshot.get_client_environment()
                 if self.snapshot
                 else self.client_environment
             )
@@ -767,9 +836,14 @@ class PipelineRunSchema(NamedSchema, RunMetadataInterface, table=True):
             ):
                 is_templatable = True
 
+            raw_orchestrator_environment = ExecutionPayloadSchema.resolve(
+                self.orchestrator_environment,
+                self.orchestrator_environment_payload_id,
+                self.orchestrator_environment_payload,
+            )
             orchestrator_environment = (
-                json.loads(self.orchestrator_environment)
-                if self.orchestrator_environment
+                json.loads(raw_orchestrator_environment)
+                if raw_orchestrator_environment
                 else {}
             )
 
@@ -1164,6 +1238,12 @@ class PipelineRunSchema(NamedSchema, RunMetadataInterface, table=True):
 
         self.orchestrator_run_id = request.orchestrator_run_id
         self.orchestrator_environment = orchestrator_environment
+        self.orchestrator_environment_payload_id = None
+        # The placeholder may have been written in the other form. Both
+        # columns are written even if they look unchanged, so that no stale
+        # reference or inline text survives the replacement.
+        flag_modified(self, "orchestrator_environment")
+        flag_modified(self, "orchestrator_environment_payload_id")
         self.status = request.status.value
         self.in_progress = not request.status.is_finished
 
