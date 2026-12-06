@@ -15,11 +15,12 @@
 
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Tuple, Type
-from unittest.mock import patch
+from unittest.mock import PropertyMock, patch
 from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
+from click.testing import CliRunner
 from sqlalchemy.exc import OperationalError
 from sqlmodel import Session
 
@@ -27,7 +28,7 @@ from zenml.config.pipeline_configurations import PipelineConfiguration
 from zenml.config.pipeline_spec import PipelineSpec
 from zenml.config.source import Source, SourceType
 from zenml.config.step_configurations import Step, StepConfiguration, StepSpec
-from zenml.enums import ExecutionStatus
+from zenml.enums import ExecutionStatus, StoreType
 from zenml.exceptions import EntityExistsError
 from zenml.models import (
     PipelineRequest,
@@ -46,6 +47,14 @@ from zenml.models import (
     StepRunUpdate,
 )
 from zenml.utils.time_utils import utc_now
+from zenml.zen_stores import execution_payloads
+from zenml.zen_stores.execution_payloads import (
+    ExecutionPayloadError,
+    convert_execution_payloads,
+    get_execution_payload_status,
+    prune_execution_payloads,
+    save_execution_payloads,
+)
 from zenml.zen_stores.schemas import (
     BaseSchema,
     ExecutionPayloadSchema,
@@ -514,3 +523,198 @@ def test_missing_payload_raises(store: SqlZenStore) -> None:
 
     with pytest.raises(RuntimeError, match="Missing execution payload"):
         store.get_snapshot(snapshot.id)
+
+
+def _placeholder(store: SqlZenStore, name: str) -> UUID:
+    """Create a placeholder run on a snapshot of its own."""
+    return store.get_or_create_run(
+        PipelineRunRequest(
+            name=name,
+            project=store.get_project("default").id,
+            snapshot=store.create_snapshot(_snapshot_request(store, name)).id,
+            status=ExecutionStatus.INITIALIZING,
+            orchestrator_environment={"before": name},
+        )
+    )[0].id
+
+
+def _replace_placeholder(store: SqlZenStore, run_id: UUID) -> None:
+    """Write a new run environment, like a running orchestrator does."""
+    name = store.get_run(run_id).name
+    store.get_or_create_run(
+        PipelineRunRequest(
+            name=name,
+            project=store.get_project("default").id,
+            snapshot=store.get_run(run_id).snapshot.id,
+            orchestrator_run_id=name,
+            status=ExecutionStatus.RUNNING,
+            orchestrator_environment={"after": name},
+        )
+    )
+
+
+def _pending(store: SqlZenStore) -> int:
+    return sum(get_execution_payload_status(store.engine).pending.values())
+
+
+def test_convert_keeps_reads_and_leaves_nothing_pending(
+    store: SqlZenStore,
+) -> None:
+    """Convert keeps every response and compresses each new text once."""
+    ids = {name: r.id for name, r in _create_records(store).items()}
+    _reference(store, FIELDS[::2])
+    _create_records(store, prefix="copy-")
+    expected = _read(store, ids)
+    payloads = _payload_rows(store)
+
+    with patch.object(
+        ExecutionPayloadSchema,
+        "from_text",
+        side_effect=ExecutionPayloadSchema.from_text,
+    ) as from_text:
+        converted = convert_execution_payloads(store.engine)
+
+    assert sum(converted.values()) > from_text.call_count
+    assert _payload_rows(store) == payloads + from_text.call_count
+    assert _read(store, ids) == expected
+    assert _pending(store) == 0
+    assert _references(store)[1:] == (0, 0)
+
+
+def test_interrupted_convert_continues(
+    store: SqlZenStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A convert stopped after a batch finishes when it runs again."""
+    ids = {name: r.id for name, r in _create_records(store).items()}
+    expected = _read(store, ids)
+    pending = _pending(store)
+    monkeypatch.setattr(execution_payloads, "_BATCH_ROWS", 1)
+    save = execution_payloads.save_execution_payloads
+    calls: List[int] = []
+
+    def save_then_stop(session: Session, texts: Any) -> Dict[str, str]:
+        calls.append(1)
+        if len(calls) > 1:
+            raise KeyboardInterrupt
+        return save(session, texts)
+
+    with (
+        patch.object(
+            execution_payloads,
+            "save_execution_payloads",
+            side_effect=save_then_stop,
+        ),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        convert_execution_payloads(store.engine)
+
+    assert _pending(store) == pending - 1
+    assert _read(store, ids) == expected
+    convert_execution_payloads(store.engine)
+    assert _pending(store) == 0
+    assert _read(store, ids) == expected
+
+
+def test_live_writer_keeps_its_value(store: SqlZenStore) -> None:
+    """A text written during or after a convert batch is never lost."""
+    during = _placeholder(store, "during")
+    after = _placeholder(store, "after")
+    save = execution_payloads.save_execution_payloads
+
+    def save_while_writing(session: Session, texts: Any) -> Dict[str, str]:
+        if '{"before": "during"}' in texts:
+            _replace_placeholder(store, during)
+        return save(session, texts)
+
+    with (
+        patch.object(
+            execution_payloads,
+            "save_execution_payloads",
+            side_effect=save_while_writing,
+        ),
+        pytest.raises(ExecutionPayloadError),
+    ):
+        convert_execution_payloads(store.engine)
+    assert store.get_run(during).orchestrator_environment == {
+        "after": "during"
+    }
+
+    convert_execution_payloads(store.engine)
+    _replace_placeholder(store, after)
+    assert store.get_run(after).orchestrator_environment == {"after": "after"}
+    assert store.get_run(during).orchestrator_environment == {
+        "after": "during"
+    }
+    assert _pending(store) == 1
+
+
+def test_prune_deletes_only_unused_payloads(store: SqlZenStore) -> None:
+    """A dry run deletes nothing, and prune keeps every used payload."""
+    store.config.execution_payloads_enabled = True
+    ids = {name: r.id for name, r in _create_records(store).items()}
+    expected = _read(store, ids)
+    with Session(store.engine) as session:
+        save_execution_payloads(session, ["unused 1", "unused 2"])
+    payloads = _payload_rows(store)
+
+    assert prune_execution_payloads(store.engine, dry_run=True) == 2
+    assert _payload_rows(store) == payloads
+    assert prune_execution_payloads(store.engine, dry_run=False) == 2
+    assert _payload_rows(store) == payloads - 2
+    assert _references(store)[1] == 0
+    assert _read(store, ids) == expected
+
+
+def test_cli_prints_counts_and_no_text(store: SqlZenStore) -> None:
+    """The commands print counts, and an unexpected error by type only."""
+    from zenml.cli.cli import cli
+
+    _create_records(store)
+    runner = CliRunner()
+    with patch.object(
+        execution_payloads,
+        "open_execution_payload_database",
+        return_value=store.engine,
+    ):
+        outputs = [
+            runner.invoke(cli, ["execution-payloads", *command])
+            for command in (["status"], ["convert"], ["prune", "--dry-run"])
+        ]
+        with patch.object(
+            execution_payloads,
+            "convert_execution_payloads",
+            side_effect=OperationalError(SECRET, {}, Exception(SECRET)),
+        ):
+            failed = runner.invoke(cli, ["execution-payloads", "convert"])
+
+    assert [result.exit_code for result in outputs] == [0, 0, 0]
+    assert "step_run.source_code: 2 pending" in outputs[0].output
+    assert "step_run.source_code: 2 converted" in outputs[1].output
+    assert "0 unused payloads would be deleted." in outputs[2].output
+    assert failed.exit_code == 1
+    assert "OperationalError" in failed.output
+    texts = ("def s():", SECRET, "a docstring", '"client"')
+    for result in (*outputs, failed):
+        assert not any(text in result.output for text in texts)
+
+
+def test_commands_create_no_database(tmp_path: Path) -> None:
+    """The commands refuse a missing SQLite database instead of creating it."""
+    from zenml.cli.cli import cli
+    from zenml.config.global_config import GlobalConfiguration
+    from zenml.config.store_config import StoreConfiguration
+
+    for path in (tmp_path / "zenml.db", tmp_path / "missing" / "zenml.db"):
+        with patch.object(
+            GlobalConfiguration,
+            "store_configuration",
+            new_callable=PropertyMock,
+            return_value=StoreConfiguration(
+                type=StoreType.SQL, url=f"sqlite:///{path}"
+            ),
+        ):
+            result = CliRunner().invoke(cli, ["execution-payloads", "status"])
+
+        assert result.exit_code == 1
+        assert "does not exist" in result.output
+    assert list(tmp_path.iterdir()) == []

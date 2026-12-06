@@ -511,11 +511,11 @@ Every snapshot, run and step keeps its own copy of texts such as the pipeline co
 
 The setting is off by default. Keep it off until every ZenML server and every client that connects to the database directly (for example with a `mysql://` URL instead of through the server) runs this release or a later one. Older versions cannot read the records written with the setting on.
 
-Turning the setting on only changes how new records are stored. Existing records are read as before, and every response is the same whichever way a record is stored. You can turn the setting off again at any time: new records are then stored as before, and the records written while it was on remain readable.
+Turning the setting on only changes how new records are stored. Existing records are read as before, and every response is the same whichever way a record is stored. You can turn the setting off again at any time: new records are then stored as before, and the records written while it was on remain readable. To convert the existing records as well, follow [Convert existing execution data](../../how-to/manage-zenml-server/convert-execution-data.md).
 
 With the setting on, source code within the existing limit of 65,535 characters is accepted even when its UTF-8 size is larger than the 64 KB limit of a MySQL text column, which can happen with non-ASCII characters.
 
-Deleting a snapshot, run or step does not delete the texts that were stored once: they stay in the database, also after the setting is turned off.
+Deleting a snapshot, run or step does not delete the texts that were stored once: they stay in the database, also after the setting is turned off, and `zenml execution-payloads prune` removes the ones that no record uses, as described in [Convert existing execution data](../../how-to/manage-zenml-server/convert-execution-data.md).
 
 ## Troubleshooting
 
