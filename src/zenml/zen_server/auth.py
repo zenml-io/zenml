@@ -34,7 +34,6 @@ from pydantic import BaseModel, ValidationError
 from starlette.requests import Request
 
 from zenml.analytics.context import AnalyticsContext
-from zenml.config.server_config import ServerProConfiguration
 from zenml.constants import (
     API,
     DEFAULT_USERNAME,
@@ -1001,7 +1000,8 @@ def _ensure_pro_identity(reported: Optional[Any]) -> None:
 
     A server deployed without an organization learns its identity from the
     workspace in the ZenML Pro API's authorization response, and refuses
-    every user until it knows one.
+    every user until it knows one. A server deployed with an organization
+    does not read the reported workspace.
 
     Args:
         reported: The workspace the ZenML Pro API reported, not yet
@@ -1016,6 +1016,8 @@ def _ensure_pro_identity(reported: Optional[Any]) -> None:
         return
 
     store = zen_store()
+    if not store.defers_pro_identity():
+        return
     if reported is None:
         if store.get_pro_organization_id() is None:
             raise AuthorizationException(
@@ -1027,18 +1029,16 @@ def _ensure_pro_identity(reported: Optional[Any]) -> None:
     try:
         identity = ProWorkspaceIdentity.model_validate(reported)
     except ValidationError as e:
-        # A server deployed with an organization never needs the identity. One
-        # that learns it refuses an invalid one even once it has an owner, so
-        # a broken response cannot hide another organization.
-        if not ServerProConfiguration.get_server_config().deferred_identity:
-            logger.warning(
-                f"Ignoring invalid ZenML Pro workspace identity: {e}"
-            )
-            return
-        logger.error(f"Invalid ZenML Pro workspace identity: {e}")
+        # Refused even once the server has an owner, so a broken response
+        # cannot hide another organization. Only where and how it failed is
+        # logged, never the values it carried.
+        logger.error(
+            "Invalid ZenML Pro workspace identity: "
+            f"{[(error['loc'], error['type']) for error in e.errors()]}"
+        )
         raise AuthorizationException(
             "The ZenML Pro API reported an invalid workspace identity."
-        )
+        ) from None
 
     try:
         store.learn_pro_identity(identity)

@@ -1993,6 +1993,14 @@ class SqlZenStore(BaseZenStore):
             self._pro_organization_id or self.get_pro_config().organization_id
         )
 
+    def defers_pro_identity(self) -> bool:
+        """Check whether this server learns its ZenML Pro identity at sign-in.
+
+        Returns:
+            Whether the server is deployed without its organization.
+        """
+        return self._get_env_pro_config().deferred_identity
+
     def get_pro_config(self) -> ServerProConfiguration:
         """Get the ZenML Pro configuration of this server.
 
