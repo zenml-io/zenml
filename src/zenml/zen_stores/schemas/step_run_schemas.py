@@ -15,13 +15,27 @@
 
 import json
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Dict,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+)
 from uuid import UUID
 
 from pydantic import ConfigDict
 from sqlalchemy import TEXT, Column, String, UniqueConstraint
 from sqlalchemy.dialects.mysql import MEDIUMTEXT
-from sqlalchemy.orm import defer, joinedload, selectinload
+from sqlalchemy.orm import (
+    defaultload,
+    defer,
+    joinedload,
+    load_only,
+    selectinload,
+)
 from sqlalchemy.sql.base import ExecutableOption
 from sqlmodel import Field, Relationship, SQLModel
 
@@ -51,6 +65,9 @@ from zenml.models.v2.core.step_run import (
 from zenml.utils.time_utils import utc_now
 from zenml.zen_stores.schemas.base_schemas import NamedSchema
 from zenml.zen_stores.schemas.constants import MODEL_VERSION_TABLENAME
+from zenml.zen_stores.schemas.execution_payload_schemas import (
+    ExecutionPayloadSchema,
+)
 from zenml.zen_stores.schemas.pipeline_run_schemas import PipelineRunSchema
 from zenml.zen_stores.schemas.pipeline_snapshot_schemas import (
     PipelineSnapshotSchema,
@@ -60,6 +77,8 @@ from zenml.zen_stores.schemas.project_schemas import ProjectSchema
 from zenml.zen_stores.schemas.schema_utils import (
     build_foreign_key_field,
     build_index,
+    build_payload_id_field,
+    build_payload_relationship,
 )
 from zenml.zen_stores.schemas.user_schemas import UserSchema
 from zenml.zen_stores.schemas.utils import (
@@ -118,6 +137,8 @@ class StepRunSchema(NamedSchema, RunMetadataInterface, table=True):
     cache_key: Optional[str] = Field(nullable=True)
     cache_expires_at: Optional[datetime] = Field(nullable=True)
     source_code: Optional[str] = Field(sa_column=Column(TEXT, nullable=True))
+    source_code_payload_id: Optional[str] = build_payload_id_field()
+    docstring_payload_id: Optional[str] = build_payload_id_field()
     code_hash: Optional[str] = Field(nullable=True)
     version: int = Field(nullable=False)
     is_retriable: bool = Field(nullable=False)
@@ -263,7 +284,44 @@ class StepRunSchema(NamedSchema, RunMetadataInterface, table=True):
             nullable=True,
         )
     )
+    source_code_payload: Optional[ExecutionPayloadSchema] = (
+        build_payload_relationship("StepRunSchema.source_code_payload_id")
+    )
+    docstring_payload: Optional[ExecutionPayloadSchema] = (
+        build_payload_relationship("StepRunSchema.docstring_payload_id")
+    )
     model_config = ConfigDict(protected_namespaces=())  # type: ignore[assignment]
+
+    @classmethod
+    def get_payload_options(cls, many: bool = False) -> List[ExecutableOption]:
+        """Load the payloads that hydrated step run responses read.
+
+        Args:
+            many: Whether the options are applied to a query that returns many
+                rows. Those load the step run payloads with one separate
+                query, because joined rows make paged lists `DISTINCT` over the
+                payloads. The configuration payloads are joined in whichever
+                query loads the snapshot and the step configurations.
+
+        Returns:
+            The query options.
+        """
+        loader = selectinload if many else joinedload
+        return [
+            loader(jl_arg(StepRunSchema.source_code_payload)),
+            loader(jl_arg(StepRunSchema.docstring_payload)),
+            # Loaded by this query, not lazily: a lazy load returns a snapshot
+            # that is already in the session without loading its payload.
+            loader(jl_arg(StepRunSchema.snapshot)).joinedload(
+                jl_arg(PipelineSnapshotSchema.pipeline_configuration_payload)
+            ),
+            defaultload(jl_arg(StepRunSchema.static_config)).joinedload(
+                jl_arg(StepConfigurationSchema.config_payload)
+            ),
+            defaultload(jl_arg(StepRunSchema.dynamic_config)).joinedload(
+                jl_arg(StepConfigurationSchema.config_payload)
+            ),
+        ]
 
     @classmethod
     def get_query_options(
@@ -294,16 +352,32 @@ class StepRunSchema(NamedSchema, RunMetadataInterface, table=True):
 
         single_loader = selectinload if many else joinedload
 
-        options = [
-            single_loader(jl_arg(StepRunSchema.snapshot)).load_only(
-                jl_arg(PipelineSnapshotSchema.pipeline_configuration),
-                jl_arg(PipelineSnapshotSchema.is_dynamic),
+        # Step runs without stored substitutions read their configuration
+        # even without metadata, so it is always loaded.
+        options: List[ExecutableOption] = [
+            single_loader(jl_arg(StepRunSchema.snapshot)).options(
+                load_only(
+                    jl_arg(PipelineSnapshotSchema.pipeline_configuration),
+                    jl_arg(
+                        PipelineSnapshotSchema.pipeline_configuration_payload_id
+                    ),
+                    jl_arg(PipelineSnapshotSchema.is_dynamic),
+                ),
+                joinedload(
+                    jl_arg(
+                        PipelineSnapshotSchema.pipeline_configuration_payload
+                    )
+                ),
             ),
             single_loader(jl_arg(StepRunSchema.pipeline_run)).options(
                 *PipelineRunSchema.defer_detail_columns()
             ),
-            single_loader(jl_arg(StepRunSchema.static_config)),
-            single_loader(jl_arg(StepRunSchema.dynamic_config)),
+            single_loader(jl_arg(StepRunSchema.static_config)).joinedload(
+                jl_arg(StepConfigurationSchema.config_payload)
+            ),
+            single_loader(jl_arg(StepRunSchema.dynamic_config)).joinedload(
+                jl_arg(StepConfigurationSchema.config_payload)
+            ),
         ]
 
         if include_metadata:
@@ -311,6 +385,7 @@ class StepRunSchema(NamedSchema, RunMetadataInterface, table=True):
                 [
                     selectinload(jl_arg(StepRunSchema.parents)),
                     selectinload(jl_arg(StepRunSchema.run_metadata)),
+                    *cls.get_payload_options(many=many),
                 ]
             )
         else:
@@ -395,6 +470,19 @@ class StepRunSchema(NamedSchema, RunMetadataInterface, table=True):
             else None,
         )
 
+    def reference_payloads(self, payload_ids: Mapping[str, str]) -> None:
+        """Replace the inline texts with their saved payloads.
+
+        Args:
+            payload_ids: The payload ID of each saved text.
+        """
+        if self.source_code is not None and self.source_code in payload_ids:
+            self.source_code_payload_id = payload_ids[self.source_code]
+            self.source_code = None
+        if self.docstring is not None and self.docstring in payload_ids:
+            self.docstring_payload_id = payload_ids[self.docstring]
+            self.docstring = None
+
     def get_step_configuration(
         self, pipeline_configuration: Optional[PipelineConfiguration] = None
     ) -> Step:
@@ -418,7 +506,7 @@ class StepRunSchema(NamedSchema, RunMetadataInterface, table=True):
                 if pipeline_configuration is None:
                     pipeline_configuration = (
                         PipelineConfiguration.model_validate_json(
-                            self.snapshot.pipeline_configuration
+                            self.snapshot.get_pipeline_configuration()
                         )
                     )
                     pipeline_configuration.finalize_substitutions(
@@ -524,8 +612,16 @@ class StepRunSchema(NamedSchema, RunMetadataInterface, table=True):
                 cache_key=self.cache_key,
                 cache_expires_at=self.cache_expires_at,
                 code_hash=self.code_hash,
-                docstring=self.docstring,
-                source_code=self.source_code,
+                docstring=ExecutionPayloadSchema.resolve(
+                    self.docstring,
+                    self.docstring_payload_id,
+                    self.docstring_payload,
+                ),
+                source_code=ExecutionPayloadSchema.resolve(
+                    self.source_code,
+                    self.source_code_payload_id,
+                    self.source_code_payload,
+                ),
                 exception_info=ExceptionInfo.model_validate_json(
                     self.exception_info
                 )

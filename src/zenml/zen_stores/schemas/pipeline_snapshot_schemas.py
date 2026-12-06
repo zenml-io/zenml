@@ -14,12 +14,12 @@
 """Pipeline snapshot schemas."""
 
 import json
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Sequence
 from uuid import UUID
 
 from sqlalchemy import TEXT, CheckConstraint, Column, String, UniqueConstraint
 from sqlalchemy.dialects.mysql import MEDIUMTEXT
-from sqlalchemy.orm import defer, object_session, selectinload
+from sqlalchemy.orm import defer, joinedload, object_session, selectinload
 from sqlalchemy.sql.base import ExecutableOption
 from sqlmodel import Field, Relationship, asc, col, desc, select
 
@@ -46,6 +46,9 @@ from zenml.zen_stores.schemas.base_schemas import BaseSchema
 from zenml.zen_stores.schemas.code_repository_schemas import (
     CodeReferenceSchema,
 )
+from zenml.zen_stores.schemas.execution_payload_schemas import (
+    ExecutionPayloadSchema,
+)
 from zenml.zen_stores.schemas.pipeline_build_schemas import PipelineBuildSchema
 from zenml.zen_stores.schemas.pipeline_schemas import PipelineSchema
 from zenml.zen_stores.schemas.project_schemas import ProjectSchema
@@ -53,6 +56,8 @@ from zenml.zen_stores.schemas.schedule_schema import ScheduleSchema
 from zenml.zen_stores.schemas.schema_utils import (
     build_foreign_key_field,
     build_index,
+    build_payload_id_field,
+    build_payload_relationship,
 )
 from zenml.zen_stores.schemas.stack_schemas import StackSchema
 from zenml.zen_stores.schemas.tag_schemas import TagSchema
@@ -133,6 +138,10 @@ class PipelineSnapshotSchema(BaseSchema, table=True):
     code_path: Optional[str] = Field(nullable=True)
     execution_mode: Optional[str] = Field(nullable=True, default=None)
     enable_heartbeat: Optional[bool] = Field(nullable=True, default=None)
+    pipeline_configuration_payload_id: Optional[str] = build_payload_id_field()
+    client_environment_payload_id: Optional[str] = build_payload_id_field()
+    pipeline_spec_payload_id: Optional[str] = build_payload_id_field()
+    source_code_payload_id: Optional[str] = build_payload_id_field()
 
     # Foreign keys
     user_id: Optional[UUID] = build_foreign_key_field(
@@ -256,6 +265,26 @@ class PipelineSnapshotSchema(BaseSchema, table=True):
             order_by="CuratedVisualizationSchema.display_order",
         ),
     )
+    pipeline_configuration_payload: Optional[ExecutionPayloadSchema] = (
+        build_payload_relationship(
+            "PipelineSnapshotSchema.pipeline_configuration_payload_id"
+        )
+    )
+    client_environment_payload: Optional[ExecutionPayloadSchema] = (
+        build_payload_relationship(
+            "PipelineSnapshotSchema.client_environment_payload_id"
+        )
+    )
+    pipeline_spec_payload: Optional[ExecutionPayloadSchema] = (
+        build_payload_relationship(
+            "PipelineSnapshotSchema.pipeline_spec_payload_id"
+        )
+    )
+    source_code_payload: Optional[ExecutionPayloadSchema] = (
+        build_payload_relationship(
+            "PipelineSnapshotSchema.source_code_payload_id"
+        )
+    )
 
     @property
     def latest_run(self) -> Optional["PipelineRunSchema"]:
@@ -324,6 +353,9 @@ class PipelineSnapshotSchema(BaseSchema, table=True):
                 select(StepConfigurationSchema)
                 .where(StepConfigurationSchema.snapshot_id == self.id)
                 .order_by(asc(StepConfigurationSchema.index))
+                .options(
+                    joinedload(jl_arg(StepConfigurationSchema.config_payload))
+                )
             )
 
             if include:
@@ -371,11 +403,14 @@ class PipelineSnapshotSchema(BaseSchema, table=True):
         # Snapshots created before the control columns existed have no
         # execution mode and only store the step graph in the pipeline spec.
         if self.execution_mode is None:
-            if not self.pipeline_spec:
-                return None
-            pipeline_spec = PipelineSpec.model_validate_json(
-                self.pipeline_spec
+            raw_pipeline_spec = ExecutionPayloadSchema.resolve(
+                self.pipeline_spec,
+                self.pipeline_spec_payload_id,
+                self._load_payload(self.pipeline_spec_payload_id),
             )
+            if not raw_pipeline_spec:
+                return None
+            pipeline_spec = PipelineSpec.model_validate_json(raw_pipeline_spec)
             return {
                 step_spec.invocation_id: step_spec.upstream_steps
                 for step_spec in pipeline_spec.steps
@@ -394,6 +429,110 @@ class PipelineSnapshotSchema(BaseSchema, table=True):
             }
 
         raise RuntimeError("Missing DB session to fetch step configurations.")
+
+    def get_pipeline_configuration(self) -> str:
+        """Get the pipeline configuration, inline or from its payload.
+
+        Returns:
+            The pipeline configuration.
+        """
+        return ExecutionPayloadSchema.resolve(
+            self.pipeline_configuration,
+            self.pipeline_configuration_payload_id,
+            self.pipeline_configuration_payload,
+        )
+
+    def get_client_environment(self) -> str:
+        """Get the client environment, inline or from its payload.
+
+        Returns:
+            The client environment.
+        """
+        return ExecutionPayloadSchema.resolve(
+            self.client_environment,
+            self.client_environment_payload_id,
+            self.client_environment_payload,
+        )
+
+    def _load_payload(
+        self, payload_id: Optional[str]
+    ) -> Optional[ExecutionPayloadSchema]:
+        """Load a payload that only snapshots without control columns read.
+
+        Joining it into every snapshot query would fetch it for all other
+        snapshots as well.
+
+        Args:
+            payload_id: The digest of the payload.
+
+        Returns:
+            The payload, or None if the snapshot references none.
+        """
+        session = object_session(self)
+        if session is None or payload_id is None:
+            return None
+        return session.get(ExecutionPayloadSchema, payload_id)
+
+    def _load_pipeline_configuration(self) -> str:
+        """Get the pipeline configuration for snapshots without control columns.
+
+        Returns:
+            The pipeline configuration.
+        """
+        return ExecutionPayloadSchema.resolve(
+            self.pipeline_configuration,
+            self.pipeline_configuration_payload_id,
+            self._load_payload(self.pipeline_configuration_payload_id),
+        )
+
+    def reference_payloads(self, payload_ids: Mapping[str, str]) -> None:
+        """Replace the inline texts with their saved payloads.
+
+        Args:
+            payload_ids: The payload ID of each saved text.
+        """
+        if self.pipeline_configuration in payload_ids:
+            self.pipeline_configuration_payload_id = payload_ids[
+                self.pipeline_configuration
+            ]
+            self.pipeline_configuration = ""
+        if self.client_environment in payload_ids:
+            self.client_environment_payload_id = payload_ids[
+                self.client_environment
+            ]
+            self.client_environment = ""
+        if (
+            self.pipeline_spec is not None
+            and self.pipeline_spec in payload_ids
+        ):
+            self.pipeline_spec_payload_id = payload_ids[self.pipeline_spec]
+            self.pipeline_spec = None
+        if self.source_code is not None and self.source_code in payload_ids:
+            self.source_code_payload_id = payload_ids[self.source_code]
+            self.source_code = None
+
+    @classmethod
+    def get_payload_options(cls, many: bool = False) -> List[Any]:
+        """Load the payloads that hydrated snapshot responses read.
+
+        Args:
+            many: Whether the options are applied to a query that returns many
+                rows. Those load the payloads with one separate query, because
+                joined rows make paged lists `DISTINCT` over the payloads.
+
+        Returns:
+            The query options.
+        """
+        loader = selectinload if many else joinedload
+        return [
+            loader(jl_arg(payload))
+            for payload in [
+                cls.pipeline_configuration_payload,
+                cls.client_environment_payload,
+                cls.pipeline_spec_payload,
+                cls.source_code_payload,
+            ]
+        ]
 
     @classmethod
     def defer_detail_columns(cls) -> List[Any]:
@@ -428,6 +567,7 @@ class PipelineSnapshotSchema(BaseSchema, table=True):
         cls,
         include_metadata: bool = False,
         include_resources: bool = False,
+        many: bool = False,
         **kwargs: Any,
     ) -> Sequence[ExecutableOption]:
         """Get the query options for the schema.
@@ -437,28 +577,34 @@ class PipelineSnapshotSchema(BaseSchema, table=True):
                 the schema to a model.
             include_resources: Whether resources will be included when
                 converting the schema to a model.
+            many: Whether the options are applied to a query that returns many
+                rows.
             **kwargs: Keyword arguments to allow schema specific logic
 
         Returns:
             A list of query options.
         """
+        single_loader = selectinload if many else joinedload
+
         options: List[ExecutableOption] = []
 
-        if not include_metadata:
+        if include_metadata:
+            options.extend(cls.get_payload_options(many=many))
+        else:
             options.extend(cls.defer_large_columns())
 
         if include_resources:
             options.extend(
                 [
-                    selectinload(jl_arg(PipelineSnapshotSchema.stack)),
-                    selectinload(jl_arg(PipelineSnapshotSchema.build)),
-                    selectinload(jl_arg(PipelineSnapshotSchema.pipeline)),
-                    selectinload(jl_arg(PipelineSnapshotSchema.schedule)),
-                    selectinload(
+                    single_loader(jl_arg(PipelineSnapshotSchema.stack)),
+                    single_loader(jl_arg(PipelineSnapshotSchema.build)),
+                    single_loader(jl_arg(PipelineSnapshotSchema.pipeline)),
+                    single_loader(jl_arg(PipelineSnapshotSchema.schedule)),
+                    single_loader(
                         jl_arg(PipelineSnapshotSchema.code_reference)
                     ),
-                    selectinload(jl_arg(PipelineSnapshotSchema.user)),
-                    selectinload(jl_arg(PipelineSnapshotSchema.deployment)),
+                    single_loader(jl_arg(PipelineSnapshotSchema.user)),
+                    single_loader(jl_arg(PipelineSnapshotSchema.deployment)),
                     selectinload(jl_arg(PipelineSnapshotSchema.tags)),
                     selectinload(
                         jl_arg(PipelineSnapshotSchema.visualizations)
@@ -575,7 +721,9 @@ class PipelineSnapshotSchema(BaseSchema, table=True):
             return self.enable_heartbeat
 
         return self._resolve_enable_heartbeat(
-            json.loads(self.pipeline_configuration).get("enable_heartbeat")
+            json.loads(self._load_pipeline_configuration()).get(
+                "enable_heartbeat"
+            )
         )
 
     def get_execution_mode(self) -> ExecutionMode:
@@ -588,7 +736,7 @@ class PipelineSnapshotSchema(BaseSchema, table=True):
             return ExecutionMode(self.execution_mode)
 
         return PipelineConfiguration.model_validate_json(
-            self.pipeline_configuration
+            self._load_pipeline_configuration()
         ).execution_mode
 
     @property
@@ -645,7 +793,7 @@ class PipelineSnapshotSchema(BaseSchema, table=True):
         metadata = None
         if include_metadata:
             pipeline_configuration = PipelineConfiguration.model_validate_json(
-                self.pipeline_configuration
+                self.get_pipeline_configuration()
             )
             step_configurations = {}
             for step_configuration in self.get_step_configurations(
@@ -658,7 +806,7 @@ class PipelineSnapshotSchema(BaseSchema, table=True):
                     )
                 )
 
-            client_environment = json.loads(self.client_environment)
+            client_environment = json.loads(self.get_client_environment())
             if not include_python_packages:
                 client_environment.pop("python_packages", None)
 
@@ -693,9 +841,18 @@ class PipelineSnapshotSchema(BaseSchema, table=True):
                     step_configurations=all_step_configurations,
                 )
 
+            pipeline_spec = ExecutionPayloadSchema.resolve(
+                self.pipeline_spec,
+                self.pipeline_spec_payload_id,
+                self.pipeline_spec_payload,
+            )
             metadata = PipelineSnapshotResponseMetadata(
                 description=self.description,
-                source_code=self.source_code,
+                source_code=ExecutionPayloadSchema.resolve(
+                    self.source_code,
+                    self.source_code_payload_id,
+                    self.source_code_payload,
+                ),
                 run_name_template=self.run_name_template,
                 pipeline_configuration=pipeline_configuration,
                 step_configurations=step_configurations,
@@ -703,10 +860,8 @@ class PipelineSnapshotSchema(BaseSchema, table=True):
                 client_version=self.client_version,
                 server_version=self.server_version,
                 pipeline_version_hash=self.pipeline_version_hash,
-                pipeline_spec=PipelineSpec.model_validate_json(
-                    self.pipeline_spec
-                )
-                if self.pipeline_spec
+                pipeline_spec=PipelineSpec.model_validate_json(pipeline_spec)
+                if pipeline_spec
                 else None,
                 code_path=self.code_path,
                 template_id=self.template_id,
@@ -823,6 +978,31 @@ class StepConfigurationSchema(BaseSchema, table=True):
         ondelete="CASCADE",
         nullable=True,
     )
+    config_payload_id: Optional[str] = build_payload_id_field()
+
+    config_payload: Optional[ExecutionPayloadSchema] = (
+        build_payload_relationship("StepConfigurationSchema.config_payload_id")
+    )
+
+    def get_config(self) -> str:
+        """Get the stored configuration, inline or from its payload.
+
+        Returns:
+            The stored configuration.
+        """
+        return ExecutionPayloadSchema.resolve(
+            self.config, self.config_payload_id, self.config_payload
+        )
+
+    def reference_payloads(self, payload_ids: Mapping[str, str]) -> None:
+        """Replace the inline configuration with its saved payload.
+
+        Args:
+            payload_ids: The payload ID of each saved text.
+        """
+        if self.config in payload_ids:
+            self.config_payload_id = payload_ids[self.config]
+            self.config = ""
 
     def to_step(
         self,
@@ -844,7 +1024,7 @@ class StepConfigurationSchema(BaseSchema, table=True):
             The resolved step.
         """
         return Step.from_dict(
-            json.loads(self.config),
+            json.loads(self.get_config()),
             pipeline_configuration=pipeline_configuration,
             exclude_hook_sources=exclude_hook_sources,
         )

@@ -18,7 +18,7 @@ from uuid import UUID
 
 from sqlalchemy import Column, String, UniqueConstraint
 from sqlalchemy.dialects.mysql import MEDIUMTEXT
-from sqlalchemy.orm import joinedload, object_session
+from sqlalchemy.orm import defaultload, joinedload, object_session
 from sqlalchemy.sql.base import ExecutableOption
 from sqlmodel import Field, Relationship, col, desc, select
 
@@ -119,6 +119,21 @@ class RunTemplateSchema(NamedSchema, table=True):
     )
 
     @classmethod
+    def get_payload_options(cls) -> List[ExecutableOption]:
+        """Load the payloads that hydrated run template responses read.
+
+        Returns:
+            The query options.
+        """
+        from zenml.zen_stores.schemas import PipelineSnapshotSchema
+
+        return [
+            defaultload(jl_arg(RunTemplateSchema.source_snapshot)).options(
+                *PipelineSnapshotSchema.get_payload_options()
+            )
+        ]
+
+    @classmethod
     def get_query_options(
         cls,
         include_metadata: bool = False,
@@ -139,7 +154,7 @@ class RunTemplateSchema(NamedSchema, table=True):
         """
         from zenml.zen_stores.schemas import PipelineSnapshotSchema
 
-        options = [
+        options: List[ExecutableOption] = [
             joinedload(jl_arg(RunTemplateSchema.source_snapshot)).joinedload(
                 jl_arg(PipelineSnapshotSchema.build)
             ),
@@ -167,6 +182,7 @@ class RunTemplateSchema(NamedSchema, table=True):
                     joinedload(
                         jl_arg(RunTemplateSchema.source_snapshot)
                     ).joinedload(jl_arg(PipelineSnapshotSchema.schedule)),
+                    *cls.get_payload_options(),
                 ]
             )
 

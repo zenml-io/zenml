@@ -45,6 +45,7 @@ The following environment variables can be passed to the container:
 * **ZENML\_SERVER\_OTEL\_EXPORTER\_OTLP\_ENDPOINT**: Set this to the base OTLP/HTTP endpoint of an OpenTelemetry-compatible backend to export ZenML server traces, metrics, and logs. The standard `OTEL_EXPORTER_OTLP_ENDPOINT` variable is also supported as a fallback. ZenML appends `/v1/traces`, `/v1/metrics`, and `/v1/logs` for each signal unless you set per-signal endpoint variables such as `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, and `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`, or their matching `ZENML_SERVER_OTEL_EXPORTER_OTLP_<SIGNAL>_ENDPOINT` names. If no base or per-signal endpoint is set, server OpenTelemetry instrumentation is disabled. The server logs export to the OTel backend is independent of `ZENML_CONSOLE_LOGGING_FORMAT`: logs are exported as OTLP records with structured attributes derived from the underlying log record, not as console-formatted text or JSON.
 * **ZENML\_SERVER\_OTEL\_SERVICE\_NAME**: The service name reported in OpenTelemetry resource attributes for server traces, metrics, and logs. The standard `OTEL_SERVICE_NAME` variable is also supported as a fallback. Defaults to `zenml-server` for self-hosted deployments, or to the ZenML Pro workspace name for cloud deployments when not explicitly set.
 * **ZENML\_STORE\_BACKUP\_STRATEGY**: This variable controls the database backup strategy used by the ZenML server. See the [Database backup and recovery](deploy-with-docker.md#database-backup-and-recovery) section for more details about this feature and other related environment variables. Defaults to `in-memory`.
+* **ZENML\_STORE\_EXECUTION\_PAYLOADS\_ENABLED**: Set this to `true` to store each distinct pipeline configuration, environment and source code text of new snapshots, runs and steps only once in the database. See the [Deduplicated execution data](deploy-with-docker.md#deduplicated-execution-data) section before you enable it. Defaults to `false`.
 * **ZENML\_SERVER\_RATE\_LIMIT\_ENABLED**: This variable controls the rate limiting for ZenML API (currently only for the `LOGIN` endpoint). It is disabled by default, so set it to `1` only if you need to enable rate limiting. To determine unique users a `X_FORWARDED_FOR` header or `request.client.host` is used, so before enabling this make sure that your network configuration is associating proper information with your clients in order to avoid disruptions for legitimate requests.
 * **ZENML\_SERVER\_LOGIN\_RATE\_LIMIT\_MINUTE**: If rate limiting is enabled, this variable controls how many requests will be allowed to query the login endpoint in a one minute interval. Set it to a desired integer value; defaults to `5`.
 * **ZENML\_SERVER\_LOGIN\_RATE\_LIMIT\_DAY**: If rate limiting is enabled, this variable controls how many requests will be allowed to query the login endpoint in an interval of day interval. Set it to a desired integer value; defaults to `1000`.
@@ -503,6 +504,18 @@ docker run -it -d -p 8080:8080 --name zenml \
     --env ZENML_STORE_BACKUP_DIRECTORY=/db-dump \
     zenmldocker/zenml-server
 ```
+
+## Deduplicated execution data
+
+Every snapshot, run and step keeps its own copy of texts such as the pipeline configuration, the client and orchestrator environments, and the step source code. Many of these copies are identical, so they can take up most of the database. When the `ZENML_STORE_EXECUTION_PAYLOADS_ENABLED` environment variable is set to `true`, the ZenML server stores each distinct text once, compressed, and new snapshots, runs and steps refer to it.
+
+The setting is off by default. Keep it off until every ZenML server and every client that connects to the database directly (for example with a `mysql://` URL instead of through the server) runs this release or a later one. Older versions cannot read the records written with the setting on.
+
+Turning the setting on only changes how new records are stored. Existing records are read as before, and every response is the same whichever way a record is stored. You can turn the setting off again at any time: new records are then stored as before, and the records written while it was on remain readable.
+
+With the setting on, source code within the existing limit of 65,535 characters is accepted even when its UTF-8 size is larger than the 64 KB limit of a MySQL text column, which can happen with non-ASCII characters.
+
+Deleting a snapshot, run or step does not delete the texts that were stored once: they stay in the database, also after the setting is turned off.
 
 ## Troubleshooting
 
