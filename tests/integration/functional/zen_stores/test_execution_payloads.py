@@ -785,13 +785,14 @@ def test_cli_prints_counts_and_no_text(store: SqlZenStore) -> None:
 
     _create_records(store)
     runner = CliRunner()
+    group = cli.commands["execution-payloads"]
     with patch.object(
         execution_payloads,
         "open_execution_payload_database",
         return_value=store.engine,
     ):
         outputs = [
-            runner.invoke(cli, ["execution-payloads", *command])
+            runner.invoke(group, command)
             for command in (["status"], ["convert"], ["prune", "--dry-run"])
         ]
         with patch.object(
@@ -799,7 +800,7 @@ def test_cli_prints_counts_and_no_text(store: SqlZenStore) -> None:
             "convert_execution_payloads",
             side_effect=OperationalError(SECRET, {}, Exception(SECRET)),
         ):
-            failed = runner.invoke(cli, ["execution-payloads", "convert"])
+            failed = runner.invoke(group, ["convert"])
 
     assert [result.exit_code for result in outputs] == [0, 0, 0]
     assert "step_run.source_code: 2 pending" in outputs[0].output
@@ -827,7 +828,9 @@ def test_commands_create_no_database(tmp_path: Path) -> None:
                 type=StoreType.SQL, url=f"sqlite:///{path}"
             ),
         ):
-            result = CliRunner().invoke(cli, ["execution-payloads", "status"])
+            result = CliRunner().invoke(
+                cli.commands["execution-payloads"], ["status"]
+            )
 
         assert result.exit_code == 1
         assert "does not exist" in result.output
