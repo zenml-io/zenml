@@ -26,6 +26,7 @@
   * [with a Service Account](how-to/manage-zenml-server/connecting-to-zenml/connect-with-a-service-account.md)
 * [Manage](how-to/manage-zenml-server/upgrade-zenml-server.md)
   * [Best practices for upgrading](how-to/manage-zenml-server/best-practices-upgrading-zenml.md)
+  * [Convert existing execution data](how-to/manage-zenml-server/convert-execution-data.md)
   * [Using ZenML server in production](how-to/manage-zenml-server/using-zenml-server-in-prod.md)
   * [Troubleshoot your ZenML server](how-to/manage-zenml-server/troubleshoot-your-deployed-server.md)
   * [Migration guide](how-to/manage-zenml-server/migration-guide/migration-guide.md)
