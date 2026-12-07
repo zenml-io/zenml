@@ -111,6 +111,18 @@ def test_endpoint_name_is_shared_by_services_of_a_model():
     assert other_service.endpoint_name == service.endpoint_name
 
 
+def test_resource_name_is_unique_per_service():
+    """Tests that each service of an endpoint owns its resources."""
+    service = _service(MagicMock())
+    other_service = SagemakerDeploymentService(
+        uuid=uuid4(), config=service.config
+    )
+
+    assert service.resource_name.startswith(f"{service.endpoint_name}-")
+    assert len(service.resource_name) <= 63
+    assert service.resource_name != other_service.resource_name
+
+
 @pytest.mark.parametrize(
     "endpoint_status,expected_state",
     [
@@ -125,9 +137,13 @@ def test_endpoint_name_is_shared_by_services_of_a_model():
 def test_check_status_maps_endpoint_status(endpoint_status, expected_state):
     """Tests the mapping of endpoint statuses to service states."""
     client = MagicMock()
-    client.describe_endpoint.return_value = {"EndpointStatus": endpoint_status}
+    service = _service(client)
+    client.describe_endpoint.return_value = {
+        "EndpointStatus": endpoint_status,
+        "EndpointConfigName": service.resource_name,
+    }
 
-    state, _ = _service(client).check_status()
+    state, _ = service.check_status()
 
     assert state == expected_state
 
@@ -142,9 +158,56 @@ def test_check_status_missing_endpoint_is_inactive():
     assert state == ServiceState.INACTIVE
 
 
+def test_check_status_endpoint_of_other_service_is_inactive():
+    """Tests that a service is inactive while the endpoint uses another service."""
+    client = MagicMock()
+    client.describe_endpoint.return_value = {
+        "EndpointStatus": "InService",
+        "EndpointConfigName": "other",
+    }
+
+    state, _ = _service(client).check_status()
+
+    assert state == ServiceState.INACTIVE
+
+
+def test_check_status_while_endpoint_switches_to_service():
+    """Tests that a service is starting while the endpoint switches to it."""
+    client = MagicMock()
+    service = _service(client)
+    client.describe_endpoint.return_value = {
+        "EndpointStatus": "Updating",
+        "EndpointConfigName": "other",
+        "PendingDeploymentSummary": {
+            "EndpointConfigName": service.resource_name
+        },
+    }
+
+    state, _ = service.check_status()
+
+    assert state == ServiceState.PENDING_STARTUP
+
+
+def test_check_status_while_endpoint_switches_away():
+    """Tests that a service is active until the endpoint switches away from it."""
+    client = MagicMock()
+    service = _service(client)
+    client.describe_endpoint.return_value = {
+        "EndpointStatus": "Updating",
+        "EndpointConfigName": service.resource_name,
+        "PendingDeploymentSummary": {"EndpointConfigName": "other"},
+    }
+
+    state, _ = service.check_status()
+
+    assert state == ServiceState.ACTIVE
+
+
 def test_provision_creates_endpoint():
     """Tests that provisioning creates the model, endpoint config and endpoint."""
     client = MagicMock()
+    client.describe_model.side_effect = _not_found_error()
+    client.describe_endpoint_config.side_effect = _not_found_error()
     client.describe_endpoint.side_effect = _not_found_error()
     service = _service(
         client,
@@ -154,11 +217,8 @@ def test_provision_creates_endpoint():
 
     service.provision()
 
-    resource_name = client.create_model.call_args.kwargs["ModelName"]
-    assert resource_name.startswith(f"{service.endpoint_name}-")
-    assert len(resource_name) <= 63
     client.create_model.assert_called_once_with(
-        ModelName=resource_name,
+        ModelName=service.resource_name,
         PrimaryContainer={
             "Image": "image",
             "Environment": {"KEY": "VALUE"},
@@ -168,26 +228,45 @@ def test_provision_creates_endpoint():
     )
     client.create_endpoint_config.assert_called_once()
     client.create_endpoint.assert_called_once_with(
-        EndpointName=service.endpoint_name, EndpointConfigName=resource_name
+        EndpointName=service.endpoint_name,
+        EndpointConfigName=service.resource_name,
     )
     client.update_endpoint.assert_not_called()
 
 
-def test_provision_updates_existing_endpoint():
-    """Tests that provisioning updates an existing endpoint in place."""
+def test_provision_switches_endpoint_to_existing_resources():
+    """Tests that provisioning switches the endpoint to the existing resources of the service."""
     client = MagicMock()
-    client.describe_endpoint.return_value = {"EndpointStatus": "InService"}
+    client.describe_endpoint.return_value = {
+        "EndpointStatus": "InService",
+        "EndpointConfigName": "other",
+    }
     service = _service(client)
 
     service.provision()
 
+    client.create_model.assert_not_called()
+    client.create_endpoint_config.assert_not_called()
     client.create_endpoint.assert_not_called()
     client.update_endpoint.assert_called_once_with(
         EndpointName=service.endpoint_name,
-        EndpointConfigName=client.create_endpoint_config.call_args.kwargs[
-            "EndpointConfigName"
-        ],
+        EndpointConfigName=service.resource_name,
     )
+
+
+def test_provision_keeps_endpoint_of_service():
+    """Tests that provisioning does not update an endpoint that uses the service."""
+    client = MagicMock()
+    service = _service(client)
+    client.describe_endpoint.return_value = {
+        "EndpointStatus": "InService",
+        "EndpointConfigName": service.resource_name,
+    }
+
+    service.provision()
+
+    client.create_endpoint.assert_not_called()
+    client.update_endpoint.assert_not_called()
 
 
 def test_provision_without_image_fails():
@@ -202,88 +281,55 @@ def test_provision_without_image_fails():
 def test_deprovision_ignores_missing_endpoint():
     """Tests that deprovisioning a missing endpoint succeeds."""
     client = MagicMock()
-    client.delete_endpoint.side_effect = _not_found_error()
+    client.describe_endpoint.side_effect = _not_found_error()
 
     _service(client).deprovision()
 
-
-def _resource_client(endpoint_name: str) -> MagicMock:
-    client = MagicMock()
-    pages = {
-        "list_endpoint_configs": [
-            {
-                "EndpointConfigs": [
-                    {"EndpointConfigName": f"{endpoint_name}-old"},
-                    {"EndpointConfigName": f"{endpoint_name}-new"},
-                    {"EndpointConfigName": f"other-{endpoint_name}-new"},
-                ]
-            }
-        ],
-        "list_models": [
-            {
-                "Models": [
-                    {"ModelName": f"{endpoint_name}-old"},
-                    {"ModelName": f"{endpoint_name}-new"},
-                ]
-            }
-        ],
-    }
-    client.get_paginator.side_effect = lambda method: MagicMock(
-        paginate=MagicMock(return_value=pages[method])
-    )
-    return client
+    client.delete_endpoint.assert_not_called()
 
 
-def test_delete_endpoint_configs_and_models_keeps_active():
-    """Tests that only inactive endpoint configs and models are deleted."""
+def test_deprovision_deletes_endpoint_of_service():
+    """Tests that deprovisioning deletes an endpoint that uses the service."""
     client = MagicMock()
     service = _service(client)
-    name = service.endpoint_name
-    resource_client = _resource_client(name)
-    resource_client.describe_endpoint.return_value = {
+    client.describe_endpoint.return_value = {
         "EndpointStatus": "InService",
-        "EndpointConfigName": f"{name}-new",
+        "EndpointConfigName": service.resource_name,
     }
-    resource_client.describe_endpoint_config.return_value = {
-        "ProductionVariants": [{"ModelName": f"{name}-new"}]
-    }
-    service.model_deployer.get_boto_session.return_value.client.return_value = resource_client
 
-    service.delete_endpoint_configs_and_models(keep_active=True)
+    service.deprovision()
 
-    resource_client.delete_endpoint_config.assert_called_once_with(
-        EndpointConfigName=f"{name}-old"
-    )
-    resource_client.delete_model.assert_called_once_with(
-        ModelName=f"{name}-old"
+    client.delete_endpoint.assert_called_once_with(
+        EndpointName=service.endpoint_name
     )
 
 
-def test_delete_endpoint_configs_and_models_waits_for_endpoint():
-    """Tests that nothing is deleted while the endpoint is updating."""
-    service = _service(MagicMock())
-    resource_client = _resource_client(service.endpoint_name)
-    resource_client.describe_endpoint.return_value = {
-        "EndpointStatus": "Updating"
+def test_deprovision_keeps_endpoint_of_other_service():
+    """Tests that deprovisioning keeps an endpoint that uses another service."""
+    client = MagicMock()
+    client.describe_endpoint.return_value = {
+        "EndpointStatus": "InService",
+        "EndpointConfigName": "other",
     }
-    service.model_deployer.get_boto_session.return_value.client.return_value = resource_client
 
-    service.delete_endpoint_configs_and_models(keep_active=True)
+    _service(client).deprovision()
 
-    resource_client.delete_endpoint_config.assert_not_called()
-    resource_client.delete_model.assert_not_called()
+    client.delete_endpoint.assert_not_called()
 
 
-def test_delete_endpoint_configs_and_models_deletes_all():
-    """Tests that all endpoint configs and models of the endpoint are deleted."""
-    service = _service(MagicMock())
-    resource_client = _resource_client(service.endpoint_name)
-    service.model_deployer.get_boto_session.return_value.client.return_value = resource_client
+def test_delete_resources():
+    """Tests that only the model and endpoint config of the service are deleted."""
+    client = MagicMock()
+    service = _service(client)
 
-    service.delete_endpoint_configs_and_models()
+    service.delete_resources()
 
-    assert resource_client.delete_endpoint_config.call_count == 2
-    assert resource_client.delete_model.call_count == 2
+    client.delete_endpoint_config.assert_called_once_with(
+        EndpointConfigName=service.resource_name
+    )
+    client.delete_model.assert_called_once_with(
+        ModelName=service.resource_name
+    )
 
 
 def test_get_logs_tail():
@@ -318,8 +364,8 @@ def _existing_service(
     )
 
 
-def test_deploy_model_replaces_services_of_the_endpoint():
-    """Tests that a deployment replaces the services of the same endpoint."""
+def test_deploy_model_keeps_services_of_the_endpoint():
+    """Tests that a deployment keeps the other services of the endpoint."""
     model_deployer = _model_deployer()
     config = SagemakerServiceConfig(
         model_name="model", image_uri="image", model_data_url="s3://new"
@@ -327,20 +373,22 @@ def test_deploy_model_replaces_services_of_the_endpoint():
     existing_service = _existing_service(
         model_deployer, model_data_url="s3://old"
     )
-    other_service = _existing_service(model_deployer, model_name="other")
     new_service = _existing_service(model_deployer)
 
     with (
         patch.object(
             SagemakerModelDeployer,
             "find_model_server",
-            return_value=[existing_service, other_service],
+            return_value=[existing_service],
         ),
         patch.object(
             SagemakerModelDeployer,
             "perform_deploy_model",
             return_value=new_service,
         ) as perform_deploy_model,
+        patch.object(
+            SagemakerModelDeployer, "_deactivate_other_services"
+        ) as deactivate_other_services,
         patch(
             "zenml.integrations.aws.model_deployers.sagemaker_model_deployer.Client"
         ) as client,
@@ -357,13 +405,12 @@ def test_deploy_model_replaces_services_of_the_endpoint():
     assert deployed_config.model_deployer_id == model_deployer.id
     assert config.model_deployer_id is None
     assert service is new_service
-    client.return_value.delete_service.assert_called_once_with(
-        existing_service.uuid
-    )
+    deactivate_other_services.assert_called_once_with(new_service)
+    client.return_value.delete_service.assert_not_called()
 
 
-def test_deploy_model_returns_service_with_same_config():
-    """Tests that a deployment with an unchanged config is a no-op."""
+def test_deploy_model_starts_service_with_same_config():
+    """Tests that a deployment with the config of an existing service starts that service."""
     model_deployer = _model_deployer()
     existing_service = _existing_service(model_deployer)
     config = SagemakerServiceConfig(model_name="model", image_uri="image")
@@ -377,13 +424,86 @@ def test_deploy_model_returns_service_with_same_config():
         patch.object(
             SagemakerModelDeployer, "perform_deploy_model"
         ) as perform_deploy_model,
+        patch.object(
+            SagemakerModelDeployer,
+            "perform_start_model",
+            return_value=existing_service,
+        ) as perform_start_model,
+        patch(
+            "zenml.integrations.aws.model_deployers.sagemaker_model_deployer.Client"
+        ),
     ):
         service = model_deployer.deploy_model(
             config, service_type=SagemakerDeploymentService.SERVICE_TYPE
         )
 
     assert service is existing_service
+    perform_start_model.assert_called_once()
     perform_deploy_model.assert_not_called()
+
+
+def test_deploy_model_failure_deletes_service():
+    """Tests that a failed deployment deletes the new service and its resources."""
+    model_deployer = _model_deployer()
+    config = SagemakerServiceConfig(model_name="model", image_uri="image")
+    service_id = uuid4()
+
+    with (
+        patch.object(
+            SagemakerModelDeployer, "find_model_server", return_value=[]
+        ),
+        patch.object(
+            SagemakerModelDeployer,
+            "perform_deploy_model",
+            side_effect=RuntimeError("failed"),
+        ),
+        patch.object(
+            SagemakerModelDeployer, "perform_delete_model"
+        ) as perform_delete_model,
+        patch(
+            "zenml.integrations.aws.model_deployers.sagemaker_model_deployer.Client"
+        ) as client,
+        patch(
+            "zenml.integrations.aws.model_deployers.sagemaker_model_deployer.get_model_version_id_if_exists",
+            return_value=None,
+        ),
+        pytest.raises(RuntimeError),
+    ):
+        client.return_value.create_service.return_value.id = service_id
+        model_deployer.deploy_model(
+            config, service_type=SagemakerDeploymentService.SERVICE_TYPE
+        )
+
+    assert perform_delete_model.call_args.args[0].uuid == service_id
+    client.return_value.delete_service.assert_called_once_with(service_id)
+
+
+def test_deactivate_other_services():
+    """Tests that the other services of the endpoint are marked as inactive."""
+    model_deployer = _model_deployer()
+    service = _existing_service(model_deployer)
+    other_service = _existing_service(
+        model_deployer, model_data_url="s3://old"
+    )
+    other_service.admin_state = ServiceState.ACTIVE
+
+    with (
+        patch.object(
+            SagemakerModelDeployer,
+            "find_model_server",
+            return_value=[service, other_service],
+        ),
+        patch.object(SagemakerDeploymentService, "update_status"),
+        patch(
+            "zenml.integrations.aws.model_deployers.sagemaker_model_deployer.Client"
+        ) as client,
+    ):
+        model_deployer._deactivate_other_services(service)
+
+    assert other_service.admin_state == ServiceState.INACTIVE
+    update_service = client.return_value.update_service
+    update_service.assert_called_once()
+    assert update_service.call_args.kwargs["id"] == other_service.uuid
 
 
 def test_deploy_model_links_service_to_pipeline_run():
