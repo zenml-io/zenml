@@ -1,0 +1,174 @@
+---
+description: Deploying models to Amazon SageMaker real-time endpoints.
+---
+
+# SageMaker
+
+The SageMaker Model Deployer deploys models to [Amazon SageMaker real-time inference endpoints](https://docs.aws.amazon.com/sagemaker/latest/dg/realtime-endpoints.html). Each deployment runs a serving container image on managed instances and loads the model from a `model.tar.gz` archive in S3.
+
+## When to use it?
+
+You should use the SageMaker Model Deployer:
+
+* if your infrastructure runs on AWS and you want to serve models on managed SageMaker instances.
+* if you want to serve models with the prebuilt SageMaker serving images, such as the scikit-learn image or the Hugging Face inference images.
+* if you want to deploy models from the MLflow model registry to SageMaker.
+
+## How to deploy it?
+
+The SageMaker Model Deployer flavor is provided by the AWS ZenML integration:
+
+```bash
+zenml integration install aws -y
+```
+
+Register the model deployer with the IAM role that SageMaker uses to run the endpoints:
+
+```bash
+zenml model-deployer register <MODEL_DEPLOYER_NAME> --flavor=sagemaker \
+    --role=<SAGEMAKER_EXECUTION_ROLE_ARN> \
+    --bucket=<S3_BUCKET_NAME>
+```
+
+* `role` is the IAM role ARN that SageMaker assumes to pull the serving image and the model archive.
+* `bucket` is the S3 bucket where the packaging steps upload model archives. If you leave it out, the default SageMaker bucket `sagemaker-{region}-{aws-account-id}` is used.
+
+The model deployer authenticates with AWS through an [AWS Service Connector](https://docs.zenml.io/how-to/infrastructure-deployment/auth-management/aws-service-connector). Link one to the model deployer, or the default AWS credentials of the environment are used:
+
+```bash
+zenml model-deployer connect <MODEL_DEPLOYER_NAME> --connector <AWS_CONNECTOR_NAME>
+```
+
+Then add the model deployer to your stack:
+
+```bash
+zenml stack update <STACK_NAME> --model-deployer=<MODEL_DEPLOYER_NAME>
+```
+
+## How to use it
+
+Use the `sagemaker_model_deployer_step` to deploy a model. It takes a `SagemakerServiceConfig` and optionally the model archive URI and serving image URI, which override the values of the service config. Within the `SagemakerServiceConfig` you can configure:
+
+* `model_name`: the name of the model in ZenML.
+* `image_uri`: the URI of the serving container image.
+* `model_data_url`: the S3 URI of the `model.tar.gz` archive.
+* `instance_type`: the instance type of the endpoint instances, for example `ml.m5.large`.
+* `initial_instance_count`: the number of endpoint instances.
+* `environment`: environment variables of the serving container.
+
+The endpoint name is derived from the `zenml-` prefix, the model name and the first 8 characters of the service ID.
+
+### Deploying a scikit-learn model
+
+The `sagemaker_sklearn_packager_step` packages a scikit-learn model for the [SageMaker scikit-learn image](https://docs.aws.amazon.com/sagemaker/latest/dg/sklearn.html), uploads the archive to S3 and returns the archive URI together with the matching image URI:
+
+```python
+from zenml import pipeline
+from zenml.config import DockerSettings
+from zenml.integrations.aws.services import SagemakerServiceConfig
+from zenml.integrations.aws.steps import (
+    sagemaker_model_deployer_step,
+    sagemaker_sklearn_packager_step,
+)
+from zenml.integrations.constants import AWS, SKLEARN
+
+docker_settings = DockerSettings(required_integrations=[AWS, SKLEARN])
+
+
+@pipeline(settings={"docker": docker_settings})
+def sagemaker_deployment_pipeline():
+    model = train_model()
+    model_data_url, image_uri = sagemaker_sklearn_packager_step(model)
+    sagemaker_model_deployer_step(
+        service_config=SagemakerServiceConfig(model_name="my-model"),
+        model_data_url=model_data_url,
+        image_uri=image_uri,
+    )
+```
+
+{% hint style="warning" %}
+The SageMaker scikit-learn images only exist for specific scikit-learn versions. The packaging step selects the image that matches the installed scikit-learn version and fails if no such image exists. Train the model with a scikit-learn version for which a SageMaker image exists.
+{% endhint %}
+
+### Deploying a model from the MLflow model registry
+
+The `sagemaker_mlflow_packager_step` packages a version of a model in the [MLflow model registry](../model-registries/mlflow.md) of your stack and returns the archive URI together with the URI of the MLflow serving image:
+
+```python
+from zenml import pipeline
+from zenml.integrations.aws.services import SagemakerServiceConfig
+from zenml.integrations.aws.steps import (
+    sagemaker_mlflow_packager_step,
+    sagemaker_model_deployer_step,
+)
+
+
+@pipeline
+def sagemaker_mlflow_deployment_pipeline():
+    model_data_url, image_uri = sagemaker_mlflow_packager_step(
+        model_name="my-model", model_version="1"
+    )
+    sagemaker_model_deployer_step(
+        service_config=SagemakerServiceConfig(model_name="my-model"),
+        model_data_url=model_data_url,
+        image_uri=image_uri,
+    )
+```
+
+The MLflow serving image must exist in the ECR repository `mlflow-pyfunc` of your AWS account, tagged with your MLflow version. Build and push it with:
+
+```bash
+mlflow sagemaker build-and-push-container
+```
+
+### Deploying a Hugging Face Hub model
+
+The [Hugging Face inference images](https://huggingface.co/docs/sagemaker/en/reference) load a model directly from the Hugging Face Hub, so no model archive is needed:
+
+```python
+from zenml.integrations.aws.services import SagemakerServiceConfig
+
+service_config = SagemakerServiceConfig(
+    model_name="distilbert",
+    image_uri="<HUGGING_FACE_INFERENCE_IMAGE_URI>",
+    instance_type="ml.m5.xlarge",
+    environment={
+        "HF_MODEL_ID": "distilbert/distilbert-base-uncased-finetuned-sst-2-english",
+        "HF_TASK": "text-classification",
+    },
+)
+```
+
+### Deploying an existing model archive
+
+If you already have a `model.tar.gz` archive in S3, pass its URI and the matching serving image directly in the service config:
+
+```python
+from zenml.integrations.aws.services import SagemakerServiceConfig
+
+service_config = SagemakerServiceConfig(
+    model_name="my-model",
+    image_uri="<SERVING_IMAGE_URI>",
+    model_data_url="s3://my-bucket/my-model/model.tar.gz",
+)
+```
+
+### Running inference
+
+Load the deployed service and call `predict(...)`. Requests to SageMaker endpoints are authenticated with the credentials of the model deployer:
+
+```python
+from zenml.integrations.aws.model_deployers import SagemakerModelDeployer
+
+model_deployer = SagemakerModelDeployer.get_active_model_deployer()
+service = model_deployer.find_model_server(model_name="my-model")[0]
+prediction = service.predict([[1.0, 2.0, 3.0]])
+```
+
+Stopping a model server deletes the SageMaker endpoint and keeps the SageMaker model and endpoint configuration, so starting it again recreates the endpoint. Deleting a model server also removes the SageMaker model and endpoint configuration. The endpoint logs are read from CloudWatch:
+
+```bash
+zenml model-deployer models logs <MODEL_SERVER_ID>
+```
+
+For more information and a full list of configurable attributes of the SageMaker Model Deployer, check out the [SDK Docs](https://sdkdocs.zenml.io/latest/integration_code_docs/integrations-aws.html).

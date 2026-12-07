@@ -1,0 +1,107 @@
+#  Copyright (c) ZenML GmbH 2026. All Rights Reserved.
+#
+#  Licensed under the Apache License, Version 2.0 (the "License");
+#  you may not use this file except in compliance with the License.
+#  You may obtain a copy of the License at:
+#
+#       https://www.apache.org/licenses/LICENSE-2.0
+#
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express
+#  or implied. See the License for the specific language governing
+#  permissions and limitations under the License.
+"""Implementation of the SageMaker model deployer pipeline step."""
+
+from typing import Any, Dict, Optional, cast
+
+from zenml import get_step_context, step
+from zenml.integrations.aws.model_deployers.sagemaker_model_deployer import (
+    SagemakerModelDeployer,
+)
+from zenml.integrations.aws.services.sagemaker_deployment import (
+    SagemakerDeploymentService,
+    SagemakerServiceConfig,
+)
+from zenml.logger import get_logger
+from zenml.model_deployers.base_model_deployer import (
+    DEFAULT_DEPLOYMENT_START_STOP_TIMEOUT,
+)
+
+logger = get_logger(__name__)
+
+
+@step(enable_cache=False)
+def sagemaker_model_deployer_step(
+    service_config: SagemakerServiceConfig,
+    model_data_url: Optional[str] = None,
+    image_uri: Optional[str] = None,
+    deploy_decision: bool = True,
+    timeout: int = DEFAULT_DEPLOYMENT_START_STOP_TIMEOUT,
+) -> SagemakerDeploymentService:
+    """SageMaker model deployer pipeline step.
+
+    Args:
+        service_config: SageMaker deployment service configuration.
+        model_data_url: S3 URI of the model archive. Overrides the value of
+            the service configuration.
+        image_uri: URI of the serving image. Overrides the value of the
+            service configuration.
+        deploy_decision: whether to deploy the model or not
+        timeout: the timeout in seconds to wait for the deployment to start
+
+    Returns:
+        SageMaker deployment service
+    """
+    model_deployer = cast(
+        SagemakerModelDeployer,
+        SagemakerModelDeployer.get_active_model_deployer(),
+    )
+
+    context = get_step_context()
+    pipeline_name = context.pipeline.name
+    step_name = context.step_run.name
+
+    update: Dict[str, Any] = {
+        "pipeline_name": pipeline_name,
+        "pipeline_step_name": step_name,
+        "model_deployer_id": model_deployer.id,
+    }
+    if model_data_url:
+        update["model_data_url"] = model_data_url
+    if image_uri:
+        update["image_uri"] = image_uri
+    service_config = service_config.model_copy(update=update)
+
+    existing_services = model_deployer.find_model_server(
+        config=service_config.model_dump()
+    )
+
+    if not deploy_decision and existing_services:
+        logger.info(
+            f"Skipping model deployment because the model quality does not "
+            f"meet the criteria. Reusing last model server deployed by step "
+            f"'{step_name}' and pipeline '{pipeline_name}' for model "
+            f"'{service_config.model_name}'..."
+        )
+        service = cast(SagemakerDeploymentService, existing_services[0])
+        if not service.is_running:
+            service.start(timeout=timeout)
+        return service
+
+    service = cast(
+        SagemakerDeploymentService,
+        model_deployer.deploy_model(
+            service_config,
+            replace=True,
+            timeout=timeout,
+            service_type=SagemakerDeploymentService.SERVICE_TYPE,
+        ),
+    )
+
+    logger.info(
+        f"SageMaker deployment service started and reachable at:\n"
+        f"    {service.prediction_url}\n"
+    )
+
+    return service

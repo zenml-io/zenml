@@ -110,6 +110,7 @@
   * [Hugging Face](model-deployers/huggingface.md)
   * [Databricks](model-deployers/databricks.md)
   * [vLLM](model-deployers/vllm.md)
+  * [SageMaker](model-deployers/sagemaker.md)
   * [Develop a Custom Model Deployer](model-deployers/custom.md)
 * [Model Registries](model-registries/README.md)
   * [MLflow Model Registry](model-registries/mlflow.md)
