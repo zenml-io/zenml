@@ -56,7 +56,7 @@ Use the `sagemaker_model_deployer_step` to deploy a model. It takes a `Sagemaker
 * `initial_instance_count`: the number of endpoint instances.
 * `environment`: environment variables of the serving container.
 
-The endpoint name is derived from the `zenml-` prefix, the model name and the first 8 characters of the service ID.
+Each model has one endpoint per model deployer. Its name is derived from the `zenml-` prefix, the model name and the first 8 characters of the model deployer ID, so the prediction URL stays the same across deployments. Deploying a new version of a model updates the existing endpoint in place without downtime, and deploying an older version rolls it back the same way.
 
 ### Deploying a scikit-learn model
 
@@ -179,7 +179,7 @@ service = model_deployer.find_model_server(model_name="my-model")[0]
 prediction = service.predict([[1.0, 2.0, 3.0]])
 ```
 
-Stopping a model server deletes the SageMaker endpoint and keeps the SageMaker model and endpoint configuration, so starting it again recreates the endpoint. Deleting a model server also removes the SageMaker model and endpoint configuration. The endpoint logs are read from CloudWatch:
+Stopping a model server deletes the SageMaker endpoint, and starting it again recreates the endpoint. Deleting a model server also removes the SageMaker models and endpoint configurations of the endpoint. The endpoint logs are read from CloudWatch:
 
 ```bash
 zenml model-deployer models logs <MODEL_SERVER_ID>

@@ -37,6 +37,7 @@ from zenml.model_deployers import BaseModelDeployer
 from zenml.model_deployers.base_model_deployer import (
     DEFAULT_DEPLOYMENT_START_STOP_TIMEOUT,
     BaseModelDeployerFlavor,
+    get_model_version_id_if_exists,
 )
 from zenml.models.v2.misc.service import ServiceType
 from zenml.services import BaseService, ServiceConfig
@@ -132,18 +133,20 @@ class SagemakerModelDeployer(BaseModelDeployer):
         continuous_deployment_mode: bool = False,
         timeout: int = DEFAULT_DEPLOYMENT_START_STOP_TIMEOUT,
     ) -> BaseService:
-        """Deploy a model.
+        """Deploy a model by creating or updating the SageMaker endpoint of the model.
 
         Args:
             config: SageMaker service configuration.
             service_type: The type of the service to deploy.
-            replace: If True, replace existing model server instances that
-                serve the same model.
-            continuous_deployment_mode: If True, replace existing model server
-                instances that serve the same model regardless of the
-                configuration.
+            replace: Unused, existing services of the endpoint are always
+                replaced.
+            continuous_deployment_mode: Unused, existing services of the
+                endpoint are always replaced.
             timeout: The maximum time in seconds to wait for the model server
                 to start serving the model.
+
+        Raises:
+            RuntimeError: If the deployment fails.
 
         Returns:
             The deployment Service object.
@@ -151,13 +154,60 @@ class SagemakerModelDeployer(BaseModelDeployer):
         config = cast(SagemakerServiceConfig, config).model_copy(
             update={"model_deployer_id": self.id}
         )
-        return super().deploy_model(
+        existing_services = [
+            existing_service
+            for existing_service in self.find_model_server(
+                service_type=service_type
+            )
+            if isinstance(existing_service, SagemakerDeploymentService)
+            and existing_service.endpoint_name == config.endpoint_name
+        ]
+        for existing_service in existing_services:
+            if existing_service.config.model_dump(
+                exclude={"name"}
+            ) == config.model_dump(exclude={"name"}):
+                logger.info(
+                    f"Existing model server found for {config.model_name} "
+                    f"with the exact same configuration. Returning the "
+                    f"existing service named "
+                    f"{existing_service.config.service_name}."
+                )
+                return existing_service
+
+        client = Client()
+        service_response = client.create_service(
             config=config,
             service_type=service_type,
-            replace=replace,
-            continuous_deployment_mode=continuous_deployment_mode,
-            timeout=timeout,
+            model_version_id=get_model_version_id_if_exists(
+                config.model_name, config.model_version
+            ),
         )
+        try:
+            service = self.perform_deploy_model(
+                id=service_response.id, config=config, timeout=timeout
+            )
+        except Exception as e:
+            client.delete_service(service_response.id)
+            raise RuntimeError(
+                f"Failed to deploy model server for {config.model_name}: {e}"
+            ) from e
+
+        client.update_service(
+            id=service.uuid,
+            name=service.config.service_name,
+            service_source=service.model_dump().get("type"),
+            admin_state=service.admin_state,
+            status=service.status.model_dump(),
+            endpoint=service.endpoint.model_dump()
+            if service.endpoint
+            else None,
+            prediction_url=service.get_prediction_url(),
+            health_check_url=service.get_healthcheck_url(),
+        )
+        for existing_service in existing_services:
+            client.delete_service(existing_service.uuid)
+
+        return service
 
     def perform_deploy_model(
         self,
@@ -165,7 +215,7 @@ class SagemakerModelDeployer(BaseModelDeployer):
         config: ServiceConfig,
         timeout: int = DEFAULT_DEPLOYMENT_START_STOP_TIMEOUT,
     ) -> BaseService:
-        """Create a new SageMaker deployment service.
+        """Create a SageMaker deployment service.
 
         Args:
             id: The UUID of the service.
@@ -185,6 +235,7 @@ class SagemakerModelDeployer(BaseModelDeployer):
                 f"Creating a new SageMaker endpoint service: {service}"
             )
             service.start(timeout=timeout)
+            service.delete_endpoint_configs_and_models(keep_active=True)
 
             stack = Client().active_stack
             analytics_handler.metadata = {
@@ -227,7 +278,9 @@ class SagemakerModelDeployer(BaseModelDeployer):
         Returns:
             The started service.
         """
+        service = cast(SagemakerDeploymentService, service)
         service.start(timeout=timeout)
+        service.delete_endpoint_configs_and_models(keep_active=True)
         return service
 
     def perform_delete_model(
@@ -236,7 +289,7 @@ class SagemakerModelDeployer(BaseModelDeployer):
         timeout: int = DEFAULT_DEPLOYMENT_START_STOP_TIMEOUT,
         force: bool = False,
     ) -> None:
-        """Delete a model server and its SageMaker model and endpoint config.
+        """Delete a model server and its SageMaker models and endpoint configs.
 
         Args:
             service: The service to delete.
@@ -245,7 +298,7 @@ class SagemakerModelDeployer(BaseModelDeployer):
         """
         service = cast(SagemakerDeploymentService, service)
         service.stop(timeout=timeout, force=force)
-        service.delete_endpoint_config_and_model()
+        service.delete_endpoint_configs_and_models()
 
     @staticmethod
     def get_model_server_info(  # type: ignore[override]
