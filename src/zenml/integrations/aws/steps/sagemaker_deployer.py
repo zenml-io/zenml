@@ -73,11 +73,11 @@ def sagemaker_model_deployer_step(
         update["image_uri"] = image_uri
     service_config = service_config.model_copy(update=update)
 
-    existing_services = model_deployer.find_model_server(
-        config=service_config.model_dump()
-    )
-
-    if not deploy_decision and existing_services:
+    if not deploy_decision and (
+        existing_services := model_deployer.find_model_server(
+            config=service_config.model_dump()
+        )
+    ):
         logger.info(
             f"Skipping model deployment because the model quality does not "
             f"meet the criteria. Reusing last model server deployed by step "

@@ -20,7 +20,6 @@ from typing import ClassVar, Dict, Optional, Type, cast
 from uuid import UUID, uuid4
 
 import boto3
-from sagemaker.session import Session
 
 from zenml.analytics.enums import AnalyticsEvent
 from zenml.analytics.utils import track_handler
@@ -55,6 +54,8 @@ class SagemakerModelDeployer(BaseModelDeployer):
         SagemakerModelDeployerFlavor
     )
 
+    _boto_session: Optional[boto3.Session] = None
+
     @property
     def config(self) -> SagemakerModelDeployerConfig:
         """Returns the `SagemakerModelDeployerConfig` config.
@@ -74,6 +75,9 @@ class SagemakerModelDeployer(BaseModelDeployer):
         Returns:
             The boto3 session.
         """
+        if self._boto_session is not None and not self.connector_has_expired():
+            return self._boto_session
+
         if connector := self.get_connector():
             boto_session = connector.connect()
             if not isinstance(boto_session, boto3.Session):
@@ -81,9 +85,11 @@ class SagemakerModelDeployer(BaseModelDeployer):
                     f"Expected to receive a `boto3.Session` object from the "
                     f"linked connector, but got type `{type(boto_session)}`."
                 )
-            return boto_session
+        else:
+            boto_session = boto3.Session()
 
-        return boto3.Session()
+        self._boto_session = boto_session
+        return boto_session
 
     def upload_model_archive(self, directory: str) -> str:
         """Package a directory as `model.tar.gz` and upload it to S3.
@@ -94,11 +100,12 @@ class SagemakerModelDeployer(BaseModelDeployer):
         Returns:
             S3 URI of the uploaded archive.
         """
-        boto_session = self.get_boto_session()
-        bucket = Session(
-            boto_session=boto_session, default_bucket=self.config.bucket
-        ).default_bucket()  # type: ignore[no-untyped-call,unused-ignore]
-        key = f"{MODEL_ARCHIVE_PREFIX}/{uuid4()}/model.tar.gz"
+        from sagemaker.session import Session
+
+        session = Session(
+            boto_session=self.get_boto_session(),
+            default_bucket=self.config.bucket,
+        )
 
         with tempfile.TemporaryDirectory() as temp_dir:
             archive_path = os.path.join(temp_dir, "model.tar.gz")
@@ -106,9 +113,14 @@ class SagemakerModelDeployer(BaseModelDeployer):
                 for name in os.listdir(directory):
                     tar.add(os.path.join(directory, name), arcname=name)
 
-            boto_session.client("s3").upload_file(archive_path, bucket, key)
+            model_data_url = cast(
+                str,
+                session.upload_data(  # type: ignore[no-untyped-call,unused-ignore]
+                    archive_path,
+                    key_prefix=f"{MODEL_ARCHIVE_PREFIX}/{uuid4()}",
+                ),
+            )
 
-        model_data_url = f"s3://{bucket}/{key}"
         logger.info(f"Uploaded model archive to `{model_data_url}`.")
         return model_data_url
 

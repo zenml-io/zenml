@@ -25,6 +25,7 @@ from typing import (
     List,
     Optional,
     Tuple,
+    cast,
 )
 from uuid import UUID
 
@@ -97,7 +98,6 @@ class SagemakerDeploymentService(BaseDeploymentService):
     )
 
     _model_deployer: Optional["SagemakerModelDeployer"] = PrivateAttr(None)
-    _boto_session: Optional[boto3.Session] = PrivateAttr(None)
 
     def __init__(self, config: SagemakerServiceConfig, **attrs: Any):
         """Initialize the SageMaker deployment service.
@@ -163,12 +163,7 @@ class SagemakerDeploymentService(BaseDeploymentService):
         Returns:
             The boto3 session.
         """
-        if self._boto_session is None or (
-            self.model_deployer.connector_has_expired()
-        ):
-            self._boto_session = self.model_deployer.get_boto_session()
-
-        return self._boto_session
+        return self.model_deployer.get_boto_session()
 
     @property
     def prediction_url(self) -> Optional[str]:
@@ -187,43 +182,31 @@ class SagemakerDeploymentService(BaseDeploymentService):
         return f"{runtime_url}/endpoints/{self.endpoint_name}/invocations"
 
     @staticmethod
-    def _is_not_found_error(error: ClientError) -> bool:
-        """Check whether a SageMaker client error is caused by a missing resource.
+    def _call_unless_not_found(
+        call: Callable[..., Any], **kwargs: Any
+    ) -> Optional[Dict[str, Any]]:
+        """Call a SageMaker client method unless the resource does not exist.
 
         Args:
-            error: The client error.
-
-        Returns:
-            Whether the resource does not exist.
-        """
-        details = error.response.get("Error", {})
-        return details.get("Code") == "ValidationException" and (
-            "Could not find" in details.get("Message", "")
-        )
-
-    def _resource_exists(
-        self, describe: Callable[..., Any], **kwargs: Any
-    ) -> bool:
-        """Check whether a SageMaker resource exists.
-
-        Args:
-            describe: The SageMaker client describe method of the resource.
-            **kwargs: Arguments of the describe method.
+            call: The SageMaker client method.
+            **kwargs: Arguments of the method.
 
         Raises:
-            ClientError: If the describe call fails for a different reason.
+            ClientError: If the call fails for a reason other than a missing
+                resource.
 
         Returns:
-            Whether the resource exists.
+            The response, or None if the resource does not exist.
         """
         try:
-            describe(**kwargs)
+            return cast(Dict[str, Any], call(**kwargs))
         except ClientError as e:
-            if self._is_not_found_error(e):
-                return False
+            details = e.response.get("Error", {})
+            if details.get("Code") == "ValidationException" and (
+                "Could not find" in details.get("Message", "")
+            ):
+                return None
             raise
-
-        return True
 
     def provision(self) -> None:
         """Create the SageMaker model, endpoint config and endpoint.
@@ -237,7 +220,9 @@ class SagemakerDeploymentService(BaseDeploymentService):
         client = self.boto_session.client("sagemaker")
         name = self.endpoint_name
 
-        if not self._resource_exists(client.describe_model, ModelName=name):
+        if not self._call_unless_not_found(
+            client.describe_model, ModelName=name
+        ):
             container: Dict[str, Any] = {
                 "Image": self.config.image_uri,
                 "Environment": self.config.environment,
@@ -251,7 +236,7 @@ class SagemakerDeploymentService(BaseDeploymentService):
                 ExecutionRoleArn=self.model_deployer.config.role,
             )
 
-        if not self._resource_exists(
+        if not self._call_unless_not_found(
             client.describe_endpoint_config, EndpointConfigName=name
         ):
             client.create_endpoint_config(
@@ -266,7 +251,7 @@ class SagemakerDeploymentService(BaseDeploymentService):
                 ],
             )
 
-        if not self._resource_exists(
+        if not self._call_unless_not_found(
             client.describe_endpoint, EndpointName=name
         ):
             client.create_endpoint(EndpointName=name, EndpointConfigName=name)
@@ -275,21 +260,16 @@ class SagemakerDeploymentService(BaseDeploymentService):
     def check_status(self) -> Tuple[ServiceState, str]:
         """Check the current operational state of the SageMaker endpoint.
 
-        Raises:
-            ClientError: If the endpoint status can not be fetched.
-
         Returns:
             The operational state of the SageMaker endpoint and a message
             providing additional information about that state.
         """
-        try:
-            response = self.boto_session.client("sagemaker").describe_endpoint(
-                EndpointName=self.endpoint_name
-            )
-        except ClientError as e:
-            if self._is_not_found_error(e):
-                return ServiceState.INACTIVE, "SageMaker endpoint not found."
-            raise
+        response = self._call_unless_not_found(
+            self.boto_session.client("sagemaker").describe_endpoint,
+            EndpointName=self.endpoint_name,
+        )
+        if response is None:
+            return ServiceState.INACTIVE, "SageMaker endpoint not found."
 
         status = response["EndpointStatus"]
         if status == "InService":
@@ -309,35 +289,22 @@ class SagemakerDeploymentService(BaseDeploymentService):
         Args:
             force: if True, the remote deployment instance will be
                 forcefully deprovisioned.
-
-        Raises:
-            ClientError: If the endpoint deletion fails.
         """
-        try:
-            self.boto_session.client("sagemaker").delete_endpoint(
-                EndpointName=self.endpoint_name
-            )
-        except ClientError as e:
-            if not self._is_not_found_error(e):
-                raise
+        self._call_unless_not_found(
+            self.boto_session.client("sagemaker").delete_endpoint,
+            EndpointName=self.endpoint_name,
+        )
 
     def delete_endpoint_config_and_model(self) -> None:
-        """Delete the SageMaker endpoint config and model.
-
-        Raises:
-            ClientError: If a deletion fails.
-        """
+        """Delete the SageMaker endpoint config and model."""
         client = self.boto_session.client("sagemaker")
-        name = self.endpoint_name
-        for delete, kwargs in (
-            (client.delete_endpoint_config, {"EndpointConfigName": name}),
-            (client.delete_model, {"ModelName": name}),
-        ):
-            try:
-                delete(**kwargs)
-            except ClientError as e:
-                if not self._is_not_found_error(e):
-                    raise
+        self._call_unless_not_found(
+            client.delete_endpoint_config,
+            EndpointConfigName=self.endpoint_name,
+        )
+        self._call_unless_not_found(
+            client.delete_model, ModelName=self.endpoint_name
+        )
 
     def predict(
         self, data: Any, content_type: str = "application/json"

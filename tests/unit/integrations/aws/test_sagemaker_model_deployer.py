@@ -74,12 +74,9 @@ def _service(
     )
     service = SagemakerDeploymentService(uuid=uuid4(), config=config)
     model_deployer = MagicMock()
-    model_deployer.connector_has_expired.return_value = False
     model_deployer.config.role = "role"
-    boto_session = MagicMock()
-    boto_session.client.return_value = client
+    model_deployer.get_boto_session.return_value.client.return_value = client
     service._model_deployer = model_deployer
-    service._boto_session = boto_session
     return service
 
 
@@ -227,29 +224,21 @@ def test_upload_model_archive_layout(tmp_path):
     (tmp_path / "code").mkdir()
     (tmp_path / "code" / "inference.py").write_text("script")
     model_deployer = _model_deployer()
-    boto_session = MagicMock()
     archive_members: List[str] = []
 
-    def _upload_file(path: str, bucket: str, key: str) -> None:
+    def _upload_data(path: str, key_prefix: str) -> str:
         with tarfile.open(path, "r:gz") as tar:
             archive_members.extend(tar.getnames())
-
-    boto_session.client.return_value.upload_file.side_effect = _upload_file
+        return f"s3://bucket/{key_prefix}/{os.path.basename(path)}"
 
     with (
-        patch.object(
-            SagemakerModelDeployer,
-            "get_boto_session",
-            return_value=boto_session,
-        ),
-        patch(
-            "zenml.integrations.aws.model_deployers.sagemaker_model_deployer.Session"
-        ) as session,
+        patch.object(SagemakerModelDeployer, "get_boto_session"),
+        patch("sagemaker.session.Session") as session,
     ):
-        session.return_value.default_bucket.return_value = "bucket"
+        session.return_value.upload_data.side_effect = _upload_data
         model_data_url = model_deployer.upload_model_archive(str(tmp_path))
 
-    assert model_data_url.startswith("s3://bucket/")
+    assert model_data_url.startswith("s3://bucket/zenml-sagemaker-models/")
     assert model_data_url.endswith("/model.tar.gz")
     assert sorted(archive_members) == [
         "code",

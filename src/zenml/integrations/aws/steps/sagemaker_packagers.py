@@ -14,7 +14,6 @@
 """SageMaker model packaging pipeline steps."""
 
 import os
-import re
 import tempfile
 from typing import Any, Tuple, cast
 
@@ -58,7 +57,8 @@ def get_sklearn_image_uri(region: str) -> str:
     matching_versions = [
         version
         for version in versions
-        if re.match(rf"^{re.escape(installed_version)}(-|$)", version)
+        if version == installed_version
+        or version.startswith(f"{installed_version}-")
     ]
     if not matching_versions:
         raise RuntimeError(
@@ -72,7 +72,7 @@ def get_sklearn_image_uri(region: str) -> str:
         image_uris.retrieve(
             "sklearn",
             region=region,
-            version=sorted(matching_versions)[-1],
+            version=max(matching_versions),
             image_scope="inference",
         ),
     )
