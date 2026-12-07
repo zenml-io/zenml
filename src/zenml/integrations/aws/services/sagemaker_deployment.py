@@ -24,10 +24,11 @@ from typing import (
     Generator,
     List,
     Optional,
+    Set,
     Tuple,
     cast,
 )
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import boto3
 from botocore.exceptions import ClientError
@@ -47,7 +48,8 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 UUID_SLICE_LENGTH = 8
-MAX_ENDPOINT_NAME_LENGTH = 63
+MAX_RESOURCE_NAME_LENGTH = 63
+MAX_ENDPOINT_NAME_LENGTH = MAX_RESOURCE_NAME_LENGTH - UUID_SLICE_LENGTH - 1
 VARIANT_NAME = "AllTraffic"
 LOG_POLL_INTERVAL = 5
 ERROR_ENDPOINT_STATUSES = {"Failed", "OutOfService", "UpdateRollbackFailed"}
@@ -71,6 +73,27 @@ class SagemakerServiceConfig(ServiceConfig):
     initial_instance_count: int = 1
     environment: Dict[str, str] = Field(default_factory=dict)
     model_deployer_id: Optional[UUID] = None
+
+    @property
+    def endpoint_name(self) -> str:
+        """Name of the SageMaker endpoint.
+
+        Raises:
+            RuntimeError: If the config has no model deployer ID.
+
+        Returns:
+            The endpoint name.
+        """
+        if not self.model_deployer_id:
+            raise RuntimeError(
+                "Service config is missing the model deployer ID."
+            )
+
+        suffix = str(self.model_deployer_id)[:UUID_SLICE_LENGTH]
+        prefix = re.sub(r"[^a-zA-Z0-9-]", "-", self.service_name)
+        prefix = prefix[: MAX_ENDPOINT_NAME_LENGTH - len(suffix) - 1]
+        prefix = prefix.strip("-")
+        return f"{prefix}-{suffix}" if prefix else suffix
 
 
 class SagemakerServiceStatus(ServiceStatus):
@@ -110,16 +133,12 @@ class SagemakerDeploymentService(BaseDeploymentService):
 
     @property
     def endpoint_name(self) -> str:
-        """Name of the SageMaker endpoint, endpoint config and model.
+        """Name of the SageMaker endpoint.
 
         Returns:
             The endpoint name.
         """
-        suffix = str(self.uuid)[:UUID_SLICE_LENGTH]
-        prefix = re.sub(r"[^a-zA-Z0-9-]", "-", self.config.service_name)
-        prefix = prefix[: MAX_ENDPOINT_NAME_LENGTH - len(suffix) - 1]
-        prefix = prefix.strip("-")
-        return f"{prefix}-{suffix}" if prefix else suffix
+        return self.config.endpoint_name
 
     @property
     def model_deployer(self) -> "SagemakerModelDeployer":
@@ -209,7 +228,7 @@ class SagemakerDeploymentService(BaseDeploymentService):
             raise
 
     def provision(self) -> None:
-        """Create the SageMaker model, endpoint config and endpoint.
+        """Create a SageMaker model and endpoint config and create or update the endpoint.
 
         Raises:
             ValueError: If the service config has no image URI.
@@ -218,44 +237,52 @@ class SagemakerDeploymentService(BaseDeploymentService):
             raise ValueError("Service config is missing the image URI.")
 
         client = self.boto_session.client("sagemaker")
-        name = self.endpoint_name
+        resource_name = (
+            f"{self.endpoint_name}-{uuid4().hex[:UUID_SLICE_LENGTH]}"
+        )
 
-        if not self._call_unless_not_found(
-            client.describe_model, ModelName=name
+        container: Dict[str, Any] = {
+            "Image": self.config.image_uri,
+            "Environment": self.config.environment,
+        }
+        if self.config.model_data_url:
+            container["ModelDataUrl"] = self.config.model_data_url
+
+        client.create_model(
+            ModelName=resource_name,
+            PrimaryContainer=container,
+            ExecutionRoleArn=self.model_deployer.config.role,
+        )
+        client.create_endpoint_config(
+            EndpointConfigName=resource_name,
+            ProductionVariants=[
+                {
+                    "VariantName": VARIANT_NAME,
+                    "ModelName": resource_name,
+                    "InstanceType": self.config.instance_type,
+                    "InitialInstanceCount": self.config.initial_instance_count,
+                }
+            ],
+        )
+
+        if self._call_unless_not_found(
+            client.describe_endpoint, EndpointName=self.endpoint_name
         ):
-            container: Dict[str, Any] = {
-                "Image": self.config.image_uri,
-                "Environment": self.config.environment,
-            }
-            if self.config.model_data_url:
-                container["ModelDataUrl"] = self.config.model_data_url
-
-            client.create_model(
-                ModelName=name,
-                PrimaryContainer=container,
-                ExecutionRoleArn=self.model_deployer.config.role,
+            client.update_endpoint(
+                EndpointName=self.endpoint_name,
+                EndpointConfigName=resource_name,
             )
-
-        if not self._call_unless_not_found(
-            client.describe_endpoint_config, EndpointConfigName=name
-        ):
-            client.create_endpoint_config(
-                EndpointConfigName=name,
-                ProductionVariants=[
-                    {
-                        "VariantName": VARIANT_NAME,
-                        "ModelName": name,
-                        "InstanceType": self.config.instance_type,
-                        "InitialInstanceCount": self.config.initial_instance_count,
-                    }
-                ],
+            logger.info(
+                f"Requested update of SageMaker endpoint `{self.endpoint_name}`."
             )
-
-        if not self._call_unless_not_found(
-            client.describe_endpoint, EndpointName=name
-        ):
-            client.create_endpoint(EndpointName=name, EndpointConfigName=name)
-            logger.info(f"Requested creation of SageMaker endpoint `{name}`.")
+        else:
+            client.create_endpoint(
+                EndpointName=self.endpoint_name,
+                EndpointConfigName=resource_name,
+            )
+            logger.info(
+                f"Requested creation of SageMaker endpoint `{self.endpoint_name}`."
+            )
 
     def check_status(self) -> Tuple[ServiceState, str]:
         """Check the current operational state of the SageMaker endpoint.
@@ -295,16 +322,75 @@ class SagemakerDeploymentService(BaseDeploymentService):
             EndpointName=self.endpoint_name,
         )
 
-    def delete_endpoint_config_and_model(self) -> None:
-        """Delete the SageMaker endpoint config and model."""
+    def _list_resource_names(
+        self, list_method: str, key: str, name_key: str
+    ) -> List[str]:
+        """List the names of the SageMaker resources of the endpoint.
+
+        Args:
+            list_method: Name of the SageMaker list method.
+            key: Key of the resources in the list response.
+            name_key: Key of the name in a resource.
+
+        Returns:
+            The resource names.
+        """
+        paginator = self.boto_session.client("sagemaker").get_paginator(
+            list_method
+        )
+        prefix = f"{self.endpoint_name}-"
+        return [
+            resource[name_key]
+            for page in paginator.paginate(NameContains=prefix)
+            for resource in page[key]
+            if resource[name_key].startswith(prefix)
+        ]
+
+    def delete_endpoint_configs_and_models(
+        self, keep_active: bool = False
+    ) -> None:
+        """Delete the SageMaker endpoint configs and models of the endpoint.
+
+        Args:
+            keep_active: If True, keep the endpoint config and models that the
+                endpoint uses. Nothing is deleted unless the endpoint is in
+                service.
+        """
         client = self.boto_session.client("sagemaker")
-        self._call_unless_not_found(
-            client.delete_endpoint_config,
-            EndpointConfigName=self.endpoint_name,
-        )
-        self._call_unless_not_found(
-            client.delete_model, ModelName=self.endpoint_name
-        )
+        active_endpoint_configs: Set[str] = set()
+        active_models: Set[str] = set()
+        if keep_active:
+            endpoint = self._call_unless_not_found(
+                client.describe_endpoint, EndpointName=self.endpoint_name
+            )
+            if not endpoint or endpoint["EndpointStatus"] != "InService":
+                return
+
+            active_endpoint_configs.add(endpoint["EndpointConfigName"])
+            endpoint_config = client.describe_endpoint_config(
+                EndpointConfigName=endpoint["EndpointConfigName"]
+            )
+            active_models.update(
+                variant["ModelName"]
+                for variant in endpoint_config["ProductionVariants"]
+            )
+
+        for endpoint_config_name in self._list_resource_names(
+            "list_endpoint_configs", "EndpointConfigs", "EndpointConfigName"
+        ):
+            if endpoint_config_name not in active_endpoint_configs:
+                self._call_unless_not_found(
+                    client.delete_endpoint_config,
+                    EndpointConfigName=endpoint_config_name,
+                )
+
+        for model_name in self._list_resource_names(
+            "list_models", "Models", "ModelName"
+        ):
+            if model_name not in active_models:
+                self._call_unless_not_found(
+                    client.delete_model, ModelName=model_name
+                )
 
     def predict(
         self, data: Any, content_type: str = "application/json"
