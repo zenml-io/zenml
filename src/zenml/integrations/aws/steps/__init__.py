@@ -19,10 +19,12 @@ from zenml.integrations.aws.steps.sagemaker_deployer import (
 from zenml.integrations.aws.steps.sagemaker_packagers import (
     sagemaker_mlflow_packager_step,
     sagemaker_sklearn_packager_step,
+    sagemaker_xgboost_packager_step,
 )
 
 __all__ = [
     "sagemaker_model_deployer_step",
     "sagemaker_mlflow_packager_step",
     "sagemaker_sklearn_packager_step",
+    "sagemaker_xgboost_packager_step",
 ]

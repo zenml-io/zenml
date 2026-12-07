@@ -91,6 +91,18 @@ def sagemaker_deployment_pipeline():
 The SageMaker scikit-learn images only exist for specific scikit-learn versions. The packaging step selects the image that matches the installed scikit-learn version and fails if no such image exists. Train the model with a scikit-learn version for which a SageMaker image exists.
 {% endhint %}
 
+### Deploying an XGBoost model
+
+The `sagemaker_xgboost_packager_step` packages an XGBoost `Booster` or scikit-learn estimator such as `XGBClassifier` for the [SageMaker XGBoost image](https://docs.aws.amazon.com/sagemaker/latest/dg/xgboost.html). It is used the same way as the scikit-learn packaging step:
+
+```python
+from zenml.integrations.aws.steps import sagemaker_xgboost_packager_step
+
+model_data_url, image_uri, environment = sagemaker_xgboost_packager_step(model)
+```
+
+The endpoint accepts and returns JSON. Scikit-learn estimators return their `predict` output, a `Booster` returns the raw predictions of the booster. As with scikit-learn, the packaging step fails if no SageMaker image exists for the installed XGBoost version.
+
 ### Deploying a model from the MLflow model registry
 
 The `sagemaker_mlflow_packager_step` packages a version of a model in the [MLflow model registry](../model-registries/mlflow.md) of your stack and returns the archive URI, the URI of the MLflow serving image and the environment variables the image requires:

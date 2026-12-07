@@ -12,6 +12,7 @@
 #  or implied. See the License for the specific language governing
 #  permissions and limitations under the License.
 
+import json
 import os
 import tarfile
 from typing import Any, Dict, List
@@ -272,7 +273,7 @@ def test_sklearn_packager_step_archive_contents():
         ),
         patch.object(
             sagemaker_packagers,
-            "get_sklearn_image_uri",
+            "get_image_uri",
             return_value="image",
         ),
     ):
@@ -294,16 +295,109 @@ def test_sklearn_packager_step_archive_contents():
     ]
 
 
-def test_get_sklearn_image_uri_matches_installed_version():
-    """Tests that the image matches the installed scikit-learn version."""
-    with patch("sklearn.__version__", "1.2.2"):
-        image_uri = sagemaker_packagers.get_sklearn_image_uri("us-east-1")
+def test_get_image_uri_matches_framework_version():
+    """Tests that the image matches the framework version."""
+    sklearn_image_uri = sagemaker_packagers.get_image_uri(
+        framework="sklearn", framework_version="1.2.2", region="us-east-1"
+    )
+    xgboost_image_uri = sagemaker_packagers.get_image_uri(
+        framework="xgboost", framework_version="1.7.6", region="us-east-1"
+    )
 
-    assert image_uri.endswith(":1.2-1-cpu-py3")
+    assert sklearn_image_uri.endswith("/sagemaker-scikit-learn:1.2-1-cpu-py3")
+    assert xgboost_image_uri.endswith("/sagemaker-xgboost:1.7-1")
 
 
-def test_get_sklearn_image_uri_unsupported_version():
-    """Tests that an unsupported scikit-learn version fails."""
-    with patch("sklearn.__version__", "0.1.0"):
-        with pytest.raises(RuntimeError):
-            sagemaker_packagers.get_sklearn_image_uri("us-east-1")
+def test_get_image_uri_unsupported_version():
+    """Tests that an unsupported framework version fails."""
+    with pytest.raises(RuntimeError):
+        sagemaker_packagers.get_image_uri(
+            framework="sklearn", framework_version="0.1.0", region="us-east-1"
+        )
+
+
+def _package_xgboost_model(model: Any) -> List[Any]:
+    """Package an XGBoost model and predict with its inference script."""
+    import importlib.util
+
+    model_deployer = MagicMock()
+    predictions: List[Any] = []
+
+    def _upload_model_archive(directory: str) -> str:
+        spec = importlib.util.spec_from_file_location(
+            "inference", os.path.join(directory, "code", "inference.py")
+        )
+        assert spec and spec.loader
+        inference = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(inference)
+
+        loaded_model = inference.model_fn(directory)
+        data = inference.input_fn("[[5.1, 3.5, 1.4, 0.2]]", "application/json")
+        prediction = inference.predict_fn(data, loaded_model)
+        predictions.append(json.loads(inference.output_fn(prediction, None)))
+        return "s3://bucket/model.tar.gz"
+
+    model_deployer.upload_model_archive.side_effect = _upload_model_archive
+
+    with (
+        patch.object(
+            SagemakerModelDeployer,
+            "get_active_model_deployer",
+            return_value=model_deployer,
+        ),
+        patch.object(
+            sagemaker_packagers, "get_image_uri", return_value="image"
+        ),
+    ):
+        model_data_url, image_uri, environment = (
+            sagemaker_packagers.sagemaker_xgboost_packager_step.entrypoint(
+                model
+            )
+        )
+
+    assert model_data_url == "s3://bucket/model.tar.gz"
+    assert image_uri == "image"
+    assert environment == {
+        "SAGEMAKER_PROGRAM": "inference.py",
+        "SAGEMAKER_SUBMIT_DIRECTORY": "/opt/ml/model/code",
+    }
+    return predictions
+
+
+def test_xgboost_packager_step_sklearn_estimator():
+    """Tests that a packaged XGBoost estimator predicts class labels."""
+    xgboost = pytest.importorskip("xgboost")
+    from sklearn.datasets import load_iris
+
+    X, y = load_iris(return_X_y=True)
+    model = xgboost.XGBClassifier(n_estimators=2).fit(X, y)
+
+    assert _package_xgboost_model(model) == [[0]]
+
+
+def test_xgboost_packager_step_booster():
+    """Tests that a packaged XGBoost booster predicts probabilities."""
+    xgboost = pytest.importorskip("xgboost")
+    from sklearn.datasets import load_iris
+
+    X, y = load_iris(return_X_y=True)
+    booster = xgboost.train(
+        {"objective": "multi:softprob", "num_class": 3},
+        xgboost.DMatrix(X, label=y),
+        num_boost_round=2,
+    )
+
+    predictions = _package_xgboost_model(booster)
+
+    assert len(predictions[0]) == 1
+    assert len(predictions[0][0]) == 3
+
+
+def test_xgboost_packager_step_unsupported_model():
+    """Tests that a non-XGBoost model fails."""
+    pytest.importorskip("xgboost")
+
+    with pytest.raises(TypeError):
+        sagemaker_packagers.sagemaker_xgboost_packager_step.entrypoint(
+            object()
+        )
