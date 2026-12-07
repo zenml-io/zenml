@@ -170,7 +170,9 @@ Without a target principal, the discovered credentials inherit the full set of p
 
 To find out more about Application Default Credentials, [see the GCP ADC documentation](https://cloud.google.com/docs/authentication/provide-credentials-adc).
 
-A GCP project is required and the connector may only be used to access GCP resources in the specified project. When used remotely in a GCP workload without a target principal, the configured project has to be the same as the project of the attached service account.
+Implicit connectors require a `project_id`. Set it to the GCP project that contains the resources you want to access. For GKE, use the project that contains the target cluster. Grant the required permissions in that project to the service account specified by `target_principal`, or to the identity from Application Default Credentials if you omit `target_principal`.
+
+With `--auto-configure`, ZenML fills in `project_id` from the local Application Default Credentials environment when it can detect a project. Register the connector explicitly with `--project_id` if you need to specify a different project or set `target_principal`.
 
 <details>
 
