@@ -188,13 +188,14 @@ class ServerLoadInfo(BaseModel):
 
 
 class ProWorkspaceIdentity(BaseModel):
-    """The ZenML Pro organization and names of the workspace a server serves.
+    """The ZenML Pro workspace a server serves, with its organization and names.
 
-    A server deployed before its owner is known learns these from the ZenML
-    Pro API at its first sign-in. All fields are required, so an identity is
-    either complete or absent.
+    The ZenML Pro API reports it at every sign-in, and a server deployed
+    without its organization learns it from there. All fields are required, so
+    an identity is either complete or absent.
     """
 
+    workspace_id: UUID = Field(title="The ID of the ZenML Pro workspace.")
     organization_id: UUID = Field(
         title="The ID of the ZenML Pro organization of the workspace."
     )

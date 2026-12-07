@@ -55,7 +55,6 @@ from zenml.enums import (
 from zenml.exceptions import (
     AuthorizationException,
     CredentialsNotValid,
-    IllegalOperationError,
     OAuthError,
 )
 from zenml.logger import get_logger
@@ -768,13 +767,18 @@ def authenticate_external_user(
     user_info_url = config.external_user_info_url
     headers = {"Authorization": "Bearer " + external_access_token}
     headers.update(get_zenml_headers())
-    query_params = dict(server_id=str(config.get_external_server_id()))
+    # The ZenML Pro URL names the workspace in its path.
+    params = (
+        None
+        if config.is_pro_server
+        else urlencode(dict(server_id=str(config.get_external_server_id())))
+    )
 
     try:
         auth_response = requests.get(
             user_info_url,
             headers=headers,
-            params=urlencode(query_params),
+            params=params,
             timeout=EXTERNAL_AUTHENTICATOR_TIMEOUT,
         )
     except Exception as e:
@@ -786,6 +790,7 @@ def authenticate_external_user(
         )
 
     external_user: Optional[ExternalUserModel] = None
+    reported_workspace: Optional[Any] = None
 
     if 200 <= auth_response.status_code < 300:
         try:
@@ -797,6 +802,11 @@ def authenticate_external_user(
             raise AuthorizationException(
                 "Unknown external authenticator error"
             )
+
+        if isinstance(payload, dict) and config.is_pro_server:
+            # The ZenML Pro API answers with the user and the workspace.
+            reported_workspace = payload.get("workspace")
+            payload = payload.get("user")
 
         if isinstance(payload, dict):
             try:
@@ -827,9 +837,9 @@ def authenticate_external_user(
     if not external_user:
         raise AuthorizationException("Unknown external authenticator error")
 
-    # Before the user is created, so that no account, request or usage event
-    # exists without an organization.
-    _ensure_pro_identity(external_user.workspace)
+    # Before the user is created or updated, so that no account, request or
+    # usage event exists without an organization or for another workspace.
+    _ensure_pro_identity(reported_workspace)
 
     # With an external user object, we can now authenticate the user against
     # the ZenML server
@@ -996,42 +1006,32 @@ def authenticate_external_user(
 
 
 def _ensure_pro_identity(reported: Optional[Any]) -> None:
-    """Make sure a ZenML Pro server knows its organization before serving.
+    """Check the workspace the ZenML Pro API authorized and learn its identity.
 
-    A server deployed without an organization learns its identity from the
-    workspace in the ZenML Pro API's authorization response, and refuses
-    every user until it knows one. A server deployed with an organization
-    does not read the reported workspace.
+    Every authorization through the ZenML Pro API must name this server's
+    workspace. A server deployed without an organization then stores the
+    reported organization and names.
 
     Args:
         reported: The workspace the ZenML Pro API reported, not yet
             validated, or None if it reported none.
 
     Raises:
-        AuthorizationException: If the server does not know its organization,
-            or the reported identity is invalid or conflicts with the stored
-            one.
+        AuthorizationException: If the reported workspace is missing, invalid
+            or another one than this server's.
     """
     if not server_config().is_pro_server:
         return
 
-    store = zen_store()
-    if not store.defers_pro_identity():
-        return
     if reported is None:
-        if store.get_pro_organization_id() is None:
-            raise AuthorizationException(
-                "The ZenML Pro API did not report the organization of this "
-                "workspace."
-            )
-        return
+        raise AuthorizationException(
+            "The ZenML Pro API did not report the workspace it authorized."
+        )
 
     try:
         identity = ProWorkspaceIdentity.model_validate(reported)
     except ValidationError as e:
-        # Refused even once the server has an owner, so a broken response
-        # cannot hide another organization. Only where and how it failed is
-        # logged, never the values it carried.
+        # Only where and how it failed is logged, never the values it carried.
         logger.error(
             "Invalid ZenML Pro workspace identity: "
             f"{[(error['loc'], error['type']) for error in e.errors()]}"
@@ -1040,13 +1040,18 @@ def _ensure_pro_identity(reported: Optional[Any]) -> None:
             "The ZenML Pro API reported an invalid workspace identity."
         ) from None
 
-    try:
-        store.learn_pro_identity(identity)
-    except IllegalOperationError as e:
-        logger.error(str(e))
-        raise AuthorizationException(
-            "This workspace belongs to another ZenML Pro organization."
+    store = zen_store()
+    workspace_id = store.get_pro_config().workspace_id
+    if identity.workspace_id != workspace_id:
+        logger.error(
+            f"The ZenML Pro API authorized workspace {identity.workspace_id} "
+            f"instead of this server's workspace {workspace_id}."
         )
+        raise AuthorizationException(
+            "The ZenML Pro API authorized another workspace."
+        )
+
+    store.learn_pro_identity(identity)
 
 
 def _refuse_local_credentials_without_owner() -> None:

@@ -105,17 +105,13 @@ server:
     # The name of the ZenML Pro workspace to use.
     workspaceName:
 
-    # The ID of the ZenML Pro organization to use.
+    # The ID of the ZenML Pro organization to use. If not specified, the server
+    # learns its organization and names from the ZenML Pro API at its first
+    # sign-in.
     organizationID:
 
     # The name of the ZenML Pro organization to use.
     organizationName:
-
-    # Whether the server is deployed without the ZenML Pro organization ID,
-    # organization name and workspace name, and learns them from the ZenML Pro
-    # API at its first sign-in. If set, `organizationID`, `organizationName`
-    # and `workspaceName` are not used.
-    deferredIdentity: false
 
     # The enrollment key to use for the ZenML Pro workspace. If not specified,
     # an enrollment key will be auto-generated.

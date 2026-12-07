@@ -76,6 +76,7 @@ class ServerSettingsSchema(SQLModel, table=True):
         ):
             return None
         return ProWorkspaceIdentity(
+            workspace_id=workspace_id,
             organization_id=self.pro_organization_id,
             organization_name=self.pro_organization_name,
             workspace_name=self.pro_workspace_name,

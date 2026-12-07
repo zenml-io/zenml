@@ -25,11 +25,9 @@ from uuid import UUID, uuid4
 
 import pytest
 import requests
-from pydantic import ValidationError
 from sqlalchemy import text
 
 from zenml.client import Client
-from zenml.config.server_config import ServerConfiguration
 from zenml.exceptions import (
     AuthorizationException,
     CredentialsNotValid,
@@ -56,7 +54,7 @@ class StubProApi:
     def __init__(self) -> None:
         self.workspace: Optional[Dict[str, Any]] = None
         self.knows_workspace = False
-        self.calls: List[Tuple[str, Any]] = []
+        self.calls: List[Tuple[Any, ...]] = []
 
     def claim(self, organization_id: UUID, org: str, workspace: str) -> None:
         self.knows_workspace = True
@@ -66,16 +64,21 @@ class StubProApi:
             "workspace_name": workspace,
         }
 
-    def authorize_server(self, url: str, **kwargs: Any) -> SimpleNamespace:
-        self.calls.append(("authorize_server", kwargs["params"]))
+    def authorize(self, url: str, **kwargs: Any) -> SimpleNamespace:
+        self.calls.append(("authorize", url, kwargs["params"]))
         if not self.knows_workspace:
             return SimpleNamespace(status_code=404, json=lambda: {})
         payload: Dict[str, Any] = {
-            "id": str(uuid4()),
-            "username": str(uuid4()),
+            "user": {"id": str(uuid4()), "username": str(uuid4())}
         }
         if self.workspace is not None:
-            payload["workspace"] = self.workspace
+            # Like the ZenML Pro API, it answers for the requested workspace
+            # unless a test sets another one.
+            requested = url.removesuffix("/authorize").rsplit("/", 1)[-1]
+            payload["workspace"] = {
+                "workspace_id": requested,
+                **self.workspace,
+            }
         return SimpleNamespace(status_code=200, json=lambda: payload)
 
     def get(self, endpoint: str, params: Any) -> SimpleNamespace:
@@ -100,7 +103,6 @@ def pro_server(
         "ZENML_SERVER_PRO_OAUTH2_CLIENT_SECRET": "secret",
         "ZENML_SERVER_PRO_OAUTH2_AUDIENCE": "audience",
         "ZENML_SERVER_PRO_WORKSPACE_ID": str(workspace_id),
-        "ZENML_SERVER_PRO_DEFERRED_IDENTITY": "true",
         "ZENML_SERVER_PRO_ORGANIZATION_ID": "",
         "ZENML_SERVER_PRO_ORGANIZATION_NAME": "",
         "ZENML_SERVER_PRO_WORKSPACE_NAME": "",
@@ -112,7 +114,7 @@ def pro_server(
     pro_api = StubProApi()
     activate(store, monkeypatch)
     monkeypatch.setattr(zen_server_utils, "_server_config", None)
-    monkeypatch.setattr(requests, "get", pro_api.authorize_server)
+    monkeypatch.setattr(requests, "get", pro_api.authorize)
     monkeypatch.setattr(
         zenml_cloud_feature_gate, "cloud_connection", lambda: pro_api
     )
@@ -212,7 +214,12 @@ def test_unowned_server_refuses_sign_in_and_organization_scoped_work(
     with pytest.raises(AuthorizationException):
         sign_in()
     assert pro_server.pro_api.calls == [
-        ("authorize_server", f"server_id={pro_server.workspace_id}")
+        (
+            "authorize",
+            f"https://api.example.com/workspaces/{pro_server.workspace_id}"
+            "/authorize",
+            None,
+        )
     ]
     assert pro_server.store.list_users(UserFilter()).total == users_before
     assert stored_columns(pro_server.store) == (None, None, None, None)
@@ -314,6 +321,7 @@ def test_a_database_restored_into_another_workspace_lends_it_no_owner(
     sign_in()
 
     monkeypatch.setenv("ZENML_SERVER_PRO_WORKSPACE_ID", str(uuid4()))
+    monkeypatch.setattr(zen_server_utils, "_server_config", None)
     restored = another_process(pro_server, monkeypatch)
 
     assert restored.get_pro_organization_id() is None
@@ -329,29 +337,62 @@ def test_a_database_restored_into_another_workspace_lends_it_no_owner(
     assert restored.get_pro_organization_id() == organization_id
 
 
-def test_a_conflicting_organization_is_refused_and_changes_nothing(
-    pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+def claim_another_workspace(pro_server: SimpleNamespace) -> None:
+    pro_server.pro_api.claim(uuid4(), "other-org", "other-ws")
+    pro_server.pro_api.workspace["workspace_id"] = str(uuid4())
+
+
+def test_an_answer_for_another_workspace_or_none_is_refused_and_changes_nothing(
+    pro_server: SimpleNamespace,
 ) -> None:
-    """A workspace never moves to another organization: the owner stays."""
+    """No user and no identity come from an answer for another workspace."""
+    users_before = pro_server.store.list_users(UserFilter()).total
+    claim_another_workspace(pro_server)
+    with pytest.raises(AuthorizationException):
+        sign_in()
+    assert pro_server.store.list_users(UserFilter()).total == users_before
+    assert stored_columns(pro_server.store) == (None, None, None, None)
+
     organization_id = uuid4()
     pro_server.pro_api.claim(organization_id, "org", "ws")
     sign_in()
     stored = stored_columns(pro_server.store)
+    users_before = pro_server.store.list_users(UserFilter()).total
 
-    pro_server.pro_api.claim(uuid4(), "other", "ws")
+    claim_another_workspace(pro_server)
     with pytest.raises(AuthorizationException):
         sign_in()
-    other = another_process(pro_server, monkeypatch)
-    with pytest.raises(AuthorizationException):
-        sign_in()
-
-    # An incomplete response cannot hide a different organization.
-    pro_server.pro_api.claim(uuid4(), "", "ws")
+    pro_server.pro_api.workspace = None
     with pytest.raises(AuthorizationException):
         sign_in()
 
+    assert pro_server.store.list_users(UserFilter()).total == users_before
     assert stored_columns(pro_server.store) == stored
-    assert other.get_pro_organization_id() == organization_id
+    assert pro_server.store.get_pro_organization_id() == organization_id
+
+
+def test_a_changed_organization_of_the_workspace_is_stored_and_used(
+    pro_server: SimpleNamespace,
+) -> None:
+    """The same process uses the new organization right after the sign-in."""
+    pro_server.pro_api.claim(uuid4(), "org", "ws")
+    sign_in()
+    assert pro_server.store.get_pro_organization_id() is not None
+
+    organization_id = uuid4()
+    pro_server.pro_api.claim(organization_id, "new-org", "new-ws")
+    sign_in()
+
+    assert pro_server.store.get_pro_organization_id() == organization_id
+    entitlement, usage = feature_gate_calls(pro_server)
+    assert entitlement[1].startswith(f"/organizations/{organization_id}/")
+    assert usage[1]["organization_id"] == str(organization_id)
+    assert stored_columns(pro_server.store) == (
+        pro_server.workspace_id,
+        organization_id,
+        "new-org",
+        "new-ws",
+    )
 
 
 def test_an_owned_process_keeps_its_organization_without_the_database(
@@ -376,11 +417,9 @@ def test_an_owned_process_keeps_its_organization_without_the_database(
 
 
 def test_static_pro_server_never_uses_a_learned_identity(
-    pro_server: SimpleNamespace,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
+    pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A configured organization wins over one that was learned before."""
+    """A configured organization wins, and the workspace is still checked."""
     pro_server.pro_api.claim(uuid4(), "learned-org", "learned-ws")
     sign_in()
     learned = stored_columns(pro_server.store)
@@ -394,15 +433,13 @@ def test_static_pro_server_never_uses_a_learned_identity(
     static = another_process(pro_server, monkeypatch)
 
     pro_server.pro_api.claim(uuid4(), "reported-org", "reported-ws")
-    with caplog.at_level(logging.DEBUG):
+    sign_in()
+    claim_another_workspace(pro_server)
+    with pytest.raises(AuthorizationException):
         sign_in()
-        pro_server.pro_api.workspace = None
+    pro_server.pro_api.workspace = None
+    with pytest.raises(AuthorizationException):
         sign_in()
-        pro_server.pro_api.workspace = {"organization_id": "not-a-uuid"}
-        sign_in()
-        pro_server.pro_api.workspace = "not-an-object"  # type: ignore[assignment]
-        sign_in()
-    assert "workspace identity" not in caplog.text
 
     assert stored_columns(static) == learned
     info = static.get_store_info()
@@ -413,16 +450,6 @@ def test_static_pro_server_never_uses_a_learned_identity(
     entitlement, usage = feature_gate_calls(pro_server)
     assert entitlement[1].startswith(f"/organizations/{organization_id}/")
     assert usage[1]["organization_id"] == str(organization_id)
-
-
-def test_pro_server_without_organization_or_opt_in_fails_at_start(
-    pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Only a deployment that opts in may leave out its organization."""
-    monkeypatch.setenv("ZENML_SERVER_PRO_DEFERRED_IDENTITY", "")
-
-    with pytest.raises(ValidationError, match="organization ID"):
-        ServerConfiguration.get_server_config()
 
 
 def test_a_rename_back_on_another_process_reaches_every_process(
@@ -455,7 +482,7 @@ def test_a_rename_back_on_another_process_reaches_every_process(
         assert dashboard_redirect() == f"{DASHBOARD}/workspaces/ws"
 
 
-def test_local_credentials_are_refused_until_a_deferred_identity_server_has_an_owner(
+def test_local_credentials_are_refused_until_the_server_has_an_owner(
     pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A restored local API key or token needs an owner; static servers too."""

@@ -30,8 +30,5 @@ class ExternalUserModel(BaseModel):
     is_service_account: bool = False
     avatar_url: Optional[str] = None
     oidc_claims: Optional[Dict[str, Any]] = None
-    # The workspace the server serves. Only ZenML Pro servers give it a meaning;
-    # other authenticators may send any value.
-    workspace: Optional[Any] = None
 
     model_config = ConfigDict(extra="ignore")

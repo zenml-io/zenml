@@ -43,7 +43,6 @@ def unowned_pro_server(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         "ZENML_SERVER_PRO_OAUTH2_CLIENT_SECRET": "secret",
         "ZENML_SERVER_PRO_OAUTH2_AUDIENCE": "audience",
         "ZENML_SERVER_PRO_WORKSPACE_ID": str(uuid4()),
-        "ZENML_SERVER_PRO_DEFERRED_IDENTITY": "true",
     }.items():
         monkeypatch.setenv(key, value)
     server = SimpleNamespace(
