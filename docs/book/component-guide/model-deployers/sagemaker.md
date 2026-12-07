@@ -60,7 +60,7 @@ The endpoint name is derived from the `zenml-` prefix, the model name and the fi
 
 ### Deploying a scikit-learn model
 
-The `sagemaker_sklearn_packager_step` packages a scikit-learn model for the [SageMaker scikit-learn image](https://docs.aws.amazon.com/sagemaker/latest/dg/sklearn.html), uploads the archive to S3 and returns the archive URI together with the matching image URI:
+The `sagemaker_sklearn_packager_step` packages a scikit-learn model for the [SageMaker scikit-learn image](https://docs.aws.amazon.com/sagemaker/latest/dg/sklearn.html), uploads the archive to S3 and returns the archive URI, the matching image URI and the environment variables the image requires:
 
 ```python
 from zenml import pipeline
@@ -78,11 +78,12 @@ docker_settings = DockerSettings(required_integrations=[AWS, SKLEARN])
 @pipeline(settings={"docker": docker_settings})
 def sagemaker_deployment_pipeline():
     model = train_model()
-    model_data_url, image_uri = sagemaker_sklearn_packager_step(model)
+    model_data_url, image_uri, environment = sagemaker_sklearn_packager_step(model)
     sagemaker_model_deployer_step(
         service_config=SagemakerServiceConfig(model_name="my-model"),
         model_data_url=model_data_url,
         image_uri=image_uri,
+        environment=environment,
     )
 ```
 
@@ -92,7 +93,7 @@ The SageMaker scikit-learn images only exist for specific scikit-learn versions.
 
 ### Deploying a model from the MLflow model registry
 
-The `sagemaker_mlflow_packager_step` packages a version of a model in the [MLflow model registry](../model-registries/mlflow.md) of your stack and returns the archive URI together with the URI of the MLflow serving image:
+The `sagemaker_mlflow_packager_step` packages a version of a model in the [MLflow model registry](../model-registries/mlflow.md) of your stack and returns the archive URI, the URI of the MLflow serving image and the environment variables the image requires:
 
 ```python
 from zenml import pipeline
@@ -105,13 +106,14 @@ from zenml.integrations.aws.steps import (
 
 @pipeline
 def sagemaker_mlflow_deployment_pipeline():
-    model_data_url, image_uri = sagemaker_mlflow_packager_step(
+    model_data_url, image_uri, environment = sagemaker_mlflow_packager_step(
         model_name="my-model", model_version="1"
     )
     sagemaker_model_deployer_step(
         service_config=SagemakerServiceConfig(model_name="my-model"),
         model_data_url=model_data_url,
         image_uri=image_uri,
+        environment=environment,
     )
 ```
 
