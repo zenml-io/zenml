@@ -15,7 +15,7 @@
 
 import os
 import tempfile
-from typing import Any, Tuple, cast
+from typing import Any, Dict, Tuple, cast
 
 from typing_extensions import Annotated
 
@@ -26,6 +26,10 @@ from zenml.integrations.aws.model_deployers.sagemaker_model_deployer import (
 )
 
 SKLEARN_MODEL_FILENAME = "model.joblib"
+SKLEARN_ENVIRONMENT = {
+    "SAGEMAKER_PROGRAM": "inference.py",
+    "SAGEMAKER_SUBMIT_DIRECTORY": "/opt/ml/model/code",
+}
 SKLEARN_INFERENCE_SCRIPT = f"""import os
 
 import joblib
@@ -81,14 +85,19 @@ def get_sklearn_image_uri(region: str) -> str:
 @step
 def sagemaker_sklearn_packager_step(
     model: Any,
-) -> Tuple[Annotated[str, "model_data_url"], Annotated[str, "image_uri"]]:
+) -> Tuple[
+    Annotated[str, "model_data_url"],
+    Annotated[str, "image_uri"],
+    Annotated[Dict[str, str], "environment"],
+]:
     """Package a scikit-learn model for the SageMaker scikit-learn image.
 
     Args:
         model: The scikit-learn model.
 
     Returns:
-        S3 URI of the model archive and URI of the serving image.
+        S3 URI of the model archive, URI of the serving image and
+        environment variables of the serving container.
     """
     import joblib  # type: ignore[import-untyped,unused-ignore]
 
@@ -108,14 +117,18 @@ def sagemaker_sklearn_packager_step(
     image_uri = get_sklearn_image_uri(
         region=model_deployer.get_boto_session().region_name
     )
-    return model_data_url, image_uri
+    return model_data_url, image_uri, dict(SKLEARN_ENVIRONMENT)
 
 
 @step
 def sagemaker_mlflow_packager_step(
     model_name: str,
     model_version: str,
-) -> Tuple[Annotated[str, "model_data_url"], Annotated[str, "image_uri"]]:
+) -> Tuple[
+    Annotated[str, "model_data_url"],
+    Annotated[str, "image_uri"],
+    Annotated[Dict[str, str], "environment"],
+]:
     """Package a model of the MLflow model registry for the MLflow pyfunc image.
 
     Args:
@@ -126,11 +139,17 @@ def sagemaker_mlflow_packager_step(
         RuntimeError: If the active stack has no MLflow model registry.
 
     Returns:
-        S3 URI of the model archive and URI of the serving image.
+        S3 URI of the model archive, URI of the serving image and
+        environment variables of the serving container.
     """
     import mlflow
     from mlflow.artifacts import download_artifacts
-    from mlflow.sagemaker import DEFAULT_IMAGE_NAME
+    from mlflow.environment_variables import MLFLOW_DEPLOYMENT_FLAVOR_NAME
+    from mlflow.models.container import SERVING_ENVIRONMENT
+    from mlflow.sagemaker import (
+        DEFAULT_IMAGE_NAME,
+        SAGEMAKER_SERVING_ENVIRONMENT,
+    )
 
     from zenml.integrations.mlflow.model_registries import (
         MLFlowModelRegistry,
@@ -164,4 +183,8 @@ def sagemaker_mlflow_packager_step(
         ][0]
     )
     image_uri = f"{repository['repositoryUri']}:{mlflow.version.VERSION}"
-    return model_data_url, image_uri
+    environment = {
+        MLFLOW_DEPLOYMENT_FLAVOR_NAME.name: "python_function",
+        SERVING_ENVIRONMENT: SAGEMAKER_SERVING_ENVIRONMENT,
+    }
+    return model_data_url, image_uri, environment

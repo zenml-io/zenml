@@ -276,7 +276,7 @@ def test_sklearn_packager_step_archive_contents():
             return_value="image",
         ),
     ):
-        model_data_url, image_uri = (
+        model_data_url, image_uri, environment = (
             sagemaker_packagers.sagemaker_sklearn_packager_step.entrypoint(
                 LinearRegression()
             )
@@ -284,6 +284,10 @@ def test_sklearn_packager_step_archive_contents():
 
     assert model_data_url == "s3://bucket/model.tar.gz"
     assert image_uri == "image"
+    assert environment == {
+        "SAGEMAKER_PROGRAM": "inference.py",
+        "SAGEMAKER_SUBMIT_DIRECTORY": "/opt/ml/model/code",
+    }
     assert sorted(archive_files) == [
         os.path.join("code", "inference.py"),
         "model.joblib",
