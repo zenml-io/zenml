@@ -737,7 +737,7 @@ def test_xgboost_packager_step_unsupported_model():
 def test_model_deployer_step_links_model_artifact():
     """Tests that the deployer step links the model artifact."""
     model_deployer = MagicMock()
-    model = MagicMock()
+    artifact_version_id = uuid4()
 
     with (
         patch.object(
@@ -749,10 +749,10 @@ def test_model_deployer_step_links_model_artifact():
     ):
         sagemaker_deployer.sagemaker_model_deployer_step.entrypoint(
             service_config=SagemakerServiceConfig(model_name="model"),
-            model=model,
+            artifact_version_id=artifact_version_id,
             model_data_url="s3://bucket/model.tar.gz",
             image_uri="image",
         )
 
     deployed_config = model_deployer.deploy_model.call_args.args[0]
-    assert deployed_config.artifact_version_id == model.id
+    assert deployed_config.artifact_version_id == artifact_version_id
