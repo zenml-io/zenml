@@ -256,7 +256,9 @@ class SagemakerModelDeployer(BaseModelDeployer):
             prediction_url=service.get_prediction_url(),
             health_check_url=service.get_healthcheck_url(),
         )
-        self._deactivate_other_services(service)
+        self._deactivate_other_services(
+            cast(SagemakerDeploymentService, service)
+        )
         return service
 
     def perform_deploy_model(
