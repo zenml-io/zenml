@@ -14,9 +14,9 @@
 """Implementation of the SageMaker model deployer pipeline step."""
 
 from typing import Any, Dict, Optional, cast
+from uuid import UUID
 
 from zenml import get_step_context, step
-from zenml.artifacts.unmaterialized_artifact import UnmaterializedArtifact
 from zenml.integrations.aws.model_deployers.sagemaker_model_deployer import (
     SagemakerModelDeployer,
 )
@@ -35,7 +35,7 @@ logger = get_logger(__name__)
 @step(enable_cache=False)
 def sagemaker_model_deployer_step(
     service_config: SagemakerServiceConfig,
-    model: Optional[UnmaterializedArtifact] = None,
+    artifact_version_id: Optional[UUID] = None,
     model_data_url: Optional[str] = None,
     image_uri: Optional[str] = None,
     environment: Optional[Dict[str, str]] = None,
@@ -46,7 +46,8 @@ def sagemaker_model_deployer_step(
 
     Args:
         service_config: SageMaker deployment service configuration.
-        model: Model artifact to link to the deployment.
+        artifact_version_id: ID of the model artifact version to link to the
+            deployment.
         model_data_url: S3 URI of the model archive. Overrides the value of
             the service configuration.
         image_uri: URI of the serving image. Overrides the value of the
@@ -75,8 +76,8 @@ def sagemaker_model_deployer_step(
     }
     if model_data_url:
         update["model_data_url"] = model_data_url
-    if model:
-        update["artifact_version_id"] = model.id
+    if artifact_version_id:
+        update["artifact_version_id"] = artifact_version_id
     if image_uri:
         update["image_uri"] = image_uri
     if environment:
