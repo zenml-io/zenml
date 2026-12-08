@@ -63,11 +63,12 @@ def test_create_service_forwards_model_deployer_id(
     model_deployer_id = uuid4()
 
     clean_client.create_service(
-        config=ServiceConfig(name="service"),
+        config=ServiceConfig(
+            name="service", model_deployer_id=model_deployer_id
+        ),
         service_type=ServiceType(
             type="model-serving", flavor="test", name="test"
         ),
-        model_deployer_id=model_deployer_id,
     )
 
     service_request = create_service.call_args.args[-1]
