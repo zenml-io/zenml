@@ -1983,7 +1983,9 @@ class SqlZenStore(BaseZenStore):
         """Get the ZenML Pro organization this server belongs to.
 
         The process keeps a learned organization in memory once a read finds
-        it, and every later read or sign-in in this process refreshes it.
+        it, and this method then returns it without reading the database
+        again. Only a later `get_pro_config` call or `learn_pro_identity` in
+        this process refreshes it.
 
         Returns:
             The organization from the environment or the learned one, or None
@@ -1997,8 +1999,8 @@ class SqlZenStore(BaseZenStore):
         """Get the ZenML Pro configuration of this server.
 
         A server deployed without an organization reads the learned identity
-        from the database on every call, because a sign-in on any process of
-        the workspace can change it.
+        from the database on every call, because any process of the workspace
+        can change it.
 
         Returns:
             The ZenML Pro configuration, with the learned identity if the

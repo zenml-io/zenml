@@ -46,9 +46,11 @@ from zenml.constants import (
     READY,
 )
 from zenml.enums import AuthScheme
+from zenml.exceptions import ProAPICredentialsRefusedError
 from zenml.service_connectors.service_connector_registry import (
     service_connector_registry,
 )
+from zenml.zen_server.auth import validate_pro_workspace_identity
 from zenml.zen_server.cloud_utils import send_pro_workspace_status_update
 from zenml.zen_server.exceptions import error_detail
 from zenml.zen_server.middleware import add_middlewares
@@ -155,6 +157,33 @@ def _configure_uvicorn_logging() -> None:
         _uvicorn_logger.propagate = True
 
 
+def _learn_pro_identity_from_status_update() -> None:
+    """Learn the ZenML Pro identity from a workspace status update.
+
+    The Cloud API answers the update with the workspace and its organization.
+    It refuses the credentials of a server whose workspace has no
+    organization yet, and that server starts without one.
+    """
+    try:
+        workspace = send_pro_workspace_status_update().json()
+    except ProAPICredentialsRefusedError as e:
+        logger.info(f"Starting without a ZenML Pro organization: {e}")
+        return
+    if workspace is None:
+        return
+
+    organization = workspace.get("organization") or {}
+    identity = validate_pro_workspace_identity(
+        {
+            "workspace_id": workspace.get("id"),
+            "organization_id": organization.get("id"),
+            "organization_name": organization.get("name"),
+            "workspace_name": workspace.get("name"),
+        }
+    )
+    zen_store().learn_pro_identity(identity)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Manage the ZenML server application lifespan.
@@ -187,15 +216,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         initialize_artifact_store_cache()
         await initialize_streaming()
         initialize_secure_headers()
-        if (
-            cfg.is_pro_server
-            and zen_store().get_pro_organization_id() is not None
-        ):
+        if cfg.is_pro_server:
             # Send a workspace status update to the Cloud API to indicate that the
             # ZenML server is running or to update the version and server URL.
-            # The Cloud API refuses the credentials of a server that does not
-            # know its organization yet, until a workspace is assigned to it.
-            send_pro_workspace_status_update()
+            if zen_store().get_pro_organization_id() is not None:
+                send_pro_workspace_status_update()
+            else:
+                _learn_pro_identity_from_status_update()
 
         if logger.isEnabledFor(logging.DEBUG):
             start_event_loop_lag_monitor()

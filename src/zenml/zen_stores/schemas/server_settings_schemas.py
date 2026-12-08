@@ -50,7 +50,7 @@ class ServerSettingsSchema(SQLModel, table=True):
     last_user_activity: datetime = Field(default_factory=utc_now)
     updated: datetime = Field(default_factory=utc_now)
     # The ZenML Pro identity a server deployed without an organization learns
-    # at its first sign-in, with the workspace it was learned for. A database
+    # from the ZenML Pro API, with the workspace it was learned for. A database
     # restored into another workspace must not lend that workspace its
     # organization.
     pro_workspace_id: Optional[UUID] = Field(nullable=True)

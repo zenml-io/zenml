@@ -11,7 +11,7 @@
 #  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express
 #  or implied. See the License for the specific language governing
 #  permissions and limitations under the License.
-"""A Pro server deployed without an organization learns it at sign-in."""
+"""A Pro server deployed without an organization learns it from ZenML Pro."""
 
 import asyncio
 import json
@@ -35,7 +35,7 @@ from zenml.models import (
     ServiceAccountInternalRequest,
     UserFilter,
 )
-from zenml.zen_server import auth, zen_server_api
+from zenml.zen_server import auth, cloud_utils, zen_server_api
 from zenml.zen_server import utils as zen_server_utils
 from zenml.zen_server.feature_gate import zenml_cloud_feature_gate
 from zenml.zen_server.jwt import JWTToken
@@ -152,6 +152,60 @@ def another_process(
     )
     activate(store, monkeypatch)
     return store
+
+
+def cloud_workspace(
+    workspace_id: UUID, organization_id: UUID
+) -> Dict[str, Any]:
+    """The workspace as the ZenML Pro API answers a status update."""
+    return {
+        "id": str(workspace_id),
+        "name": "ws",
+        "display_name": "Display ws",
+        "organization": {"id": str(organization_id), "name": "org"},
+    }
+
+
+def start(
+    monkeypatch: pytest.MonkeyPatch,
+    login_status: int = 200,
+    workspace: Any = None,
+) -> None:
+    """Send the start-up status update of a server without an organization."""
+
+    def answer(status: int, body: Any) -> requests.Response:
+        response = requests.Response()
+        response.status_code = status
+        response._content = json.dumps(body).encode()
+        return response
+
+    def request(
+        session: requests.Session, method: str, url: str, **kwargs: Any
+    ) -> requests.Response:
+        if url == "https://api.example.com/auth/login":
+            token = {"access_token": "token", "expires_in": 3600}
+            return answer(login_status, token)
+        assert (method, url) == (
+            "PATCH",
+            "https://api.example.com/workspace_status",
+        )
+        return answer(200, workspace)
+
+    monkeypatch.setattr(requests.Session, "request", request)
+    monkeypatch.setattr(cloud_utils, "_cloud_connection", None)
+    zen_server_api._learn_pro_identity_from_status_update()
+
+
+def local_api_key(store: SqlZenStore) -> str:
+    """The API key of a new local service account in the store."""
+    account = store.create_service_account(
+        ServiceAccountInternalRequest(name="local-sa", active=True)
+    )
+    key = store.create_api_key(
+        service_account_id=account.id, api_key=APIKeyRequest(name="local")
+    ).key
+    assert key is not None
+    return key
 
 
 def lose_server_settings(store: SqlZenStore) -> None:
@@ -291,9 +345,13 @@ def claim_another_workspace(pro_server: SimpleNamespace) -> None:
 
 
 def test_an_answer_for_another_workspace_or_none_is_refused_and_changes_nothing(
-    pro_server: SimpleNamespace,
+    pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """No user and no identity come from an answer for another workspace."""
+    with pytest.raises(AuthorizationException):
+        start(monkeypatch, workspace=cloud_workspace(uuid4(), uuid4()))
+    assert stored_columns(pro_server.store) == (None, None, None, None)
+
     users_before = pro_server.store.list_users(UserFilter()).total
     claim_another_workspace(pro_server)
     with pytest.raises(AuthorizationException):
@@ -466,3 +524,50 @@ def test_local_credentials_are_refused_until_the_server_knows_its_organization(
     pro_server.pro_api.claim(uuid4(), "org", "ws")
     sign_in()
     assert accepted() == [True, True]
+
+
+def test_a_server_restarted_without_its_organization_learns_it_at_start(
+    pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its local API key works again without a sign-in."""
+    api_key = local_api_key(pro_server.store)
+    monkeypatch.setenv("ZENML_SERVER_PRO_ORGANIZATION_ID", str(uuid4()))
+    another_process(pro_server, monkeypatch)
+    auth.authenticate_credentials(access_token=api_key)
+
+    monkeypatch.setenv("ZENML_SERVER_PRO_ORGANIZATION_ID", "")
+    restarted = another_process(pro_server, monkeypatch)
+    organization_id = uuid4()
+    start(
+        monkeypatch,
+        workspace=cloud_workspace(pro_server.workspace_id, organization_id),
+    )
+
+    assert restarted.get_pro_organization_id() == organization_id
+    assert stored_columns(restarted) == (
+        pro_server.workspace_id,
+        organization_id,
+        "org",
+        "ws",
+    )
+    auth.authenticate_credentials(access_token=api_key)
+
+
+def test_an_unclaimed_server_refused_at_start_starts_without_organization(
+    pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refusal of its credentials or an empty answer lets it start.
+
+    It starts without an organization and its local credentials stay refused.
+    Any other failure of the call still raises.
+    """
+    api_key = local_api_key(pro_server.store)
+    start(monkeypatch, login_status=401)
+    start(monkeypatch, workspace=None)
+
+    assert pro_server.store.get_pro_organization_id() is None
+    assert stored_columns(pro_server.store) == (None, None, None, None)
+    with pytest.raises(CredentialsNotValid):
+        auth.authenticate_credentials(access_token=api_key)
+    with pytest.raises(RuntimeError):
+        start(monkeypatch, login_status=500)

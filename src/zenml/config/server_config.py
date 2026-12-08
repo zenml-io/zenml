@@ -937,8 +937,9 @@ class ServerProConfiguration(BaseModel):
             authenticate the ZenML server with the ZenML Pro API.
         oauth2_audience: The OAuth2 audience.
         organization_id: The ZenML Pro organization ID. If not set, the server
-            learns its organization and names from the ZenML Pro API at its
-            first sign-in.
+            learns its organization and names from the ZenML Pro API at
+            start, or at its first sign-in if its workspace has no
+            organization yet, and keeps them current at every sign-in.
         organization_name: The ZenML Pro organization name.
         workspace_id: The ZenML Pro workspace ID.
         workspace_name: The ZenML Pro workspace name.

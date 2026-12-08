@@ -12,6 +12,7 @@ from zenml.config.server_config import ServerProConfiguration
 from zenml.constants import PRO_API_HEALTH_TIMEOUT
 from zenml.exceptions import (
     IllegalOperationError,
+    ProAPICredentialsRefusedError,
     SubscriptionUpgradeRequiredError,
 )
 from zenml.logger import get_logger
@@ -284,6 +285,8 @@ class ZenMLCloudConnection:
             The auth token.
 
         Raises:
+            ProAPICredentialsRefusedError: If the Cloud API refuses the
+                server's client credentials.
             RuntimeError: If the auth token can't be fetched.
         """
         if (
@@ -316,6 +319,14 @@ class ZenMLCloudConnection:
             )
             response.raise_for_status()
         except Exception as e:
+            if (
+                isinstance(e, requests.HTTPError)
+                and response.status_code == 401
+            ):
+                raise ProAPICredentialsRefusedError(
+                    f"The Cloud API refused the server's client credentials: "
+                    f"{e}"
+                )
             raise RuntimeError(
                 f"Error fetching auth token from the Cloud API: {e}"
             )
@@ -354,9 +365,13 @@ def cloud_connection() -> ZenMLCloudConnection:
     return _cloud_connection
 
 
-def send_pro_workspace_status_update() -> None:
-    """Send a workspace status update to the Cloud API."""
-    cloud_connection().patch("/workspace_status")
+def send_pro_workspace_status_update() -> requests.Response:
+    """Send a workspace status update to the Cloud API.
+
+    Returns:
+        The answer of the Cloud API: the workspace with its organization.
+    """
+    return cloud_connection().patch("/workspace_status")
 
 
 def is_pro_api_reachable() -> bool:

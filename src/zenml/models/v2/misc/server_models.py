@@ -190,7 +190,8 @@ class ServerLoadInfo(BaseModel):
 class ProWorkspaceIdentity(BaseModel):
     """The ZenML Pro workspace a server serves, with its organization and names.
 
-    The ZenML Pro API reports it at every sign-in, and a server deployed
+    The ZenML Pro API reports it at every sign-in and in its answer to the
+    workspace status update a server sends at start, and a server deployed
     without its organization learns it from there. All fields are required, so
     an identity is either complete or absent.
     """

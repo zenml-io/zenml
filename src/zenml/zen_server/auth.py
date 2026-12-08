@@ -832,9 +832,13 @@ def authenticate_external_user(
     if not external_user:
         raise AuthorizationException("Unknown external authenticator error")
 
-    # Before the user is created or updated, so that no account, request or
-    # usage event exists without an organization or for another workspace.
-    _ensure_pro_identity(reported_workspace)
+    if config.is_pro_server:
+        # Before the user is created or updated, so that no account, request
+        # or usage event exists without an organization or for another
+        # workspace.
+        zen_store().learn_pro_identity(
+            validate_pro_workspace_identity(reported_workspace)
+        )
 
     # With an external user object, we can now authenticate the user against
     # the ZenML server
@@ -1000,27 +1004,28 @@ def authenticate_external_user(
     return AuthContext(user=user)
 
 
-def _ensure_pro_identity(reported: Optional[Any]) -> None:
-    """Check the workspace the ZenML Pro API authorized and learn its identity.
+def validate_pro_workspace_identity(
+    reported: Optional[Any],
+) -> ProWorkspaceIdentity:
+    """Validate the workspace identity the ZenML Pro API reported.
 
-    Every authorization through the ZenML Pro API must name this server's
-    workspace. A server deployed without an organization then stores the
-    reported organization and names.
+    Every answer of the ZenML Pro API about this server must name this
+    server's workspace.
 
     Args:
         reported: The workspace the ZenML Pro API reported, not yet
             validated, or None if it reported none.
 
+    Returns:
+        The identity of this server's workspace.
+
     Raises:
         AuthorizationException: If the reported workspace is missing, invalid
             or another one than this server's.
     """
-    if not server_config().is_pro_server:
-        return
-
     if reported is None:
         raise AuthorizationException(
-            "The ZenML Pro API did not report the workspace it authorized."
+            "The ZenML Pro API did not report a workspace."
         )
 
     try:
@@ -1038,22 +1043,23 @@ def _ensure_pro_identity(reported: Optional[Any]) -> None:
     workspace_id = server_config().get_external_server_id()
     if identity.workspace_id != workspace_id:
         logger.error(
-            f"The ZenML Pro API authorized workspace {identity.workspace_id} "
+            f"The ZenML Pro API reported workspace {identity.workspace_id} "
             f"instead of this server's workspace {workspace_id}."
         )
         raise AuthorizationException(
-            "The ZenML Pro API authorized another workspace."
+            "The ZenML Pro API reported another workspace."
         )
 
-    zen_store().learn_pro_identity(identity)
+    return identity
 
 
 def _refuse_local_credentials_without_organization() -> None:
     """Refuse local credentials on a Pro server without an organization.
 
-    A server deployed without an organization does not know its organization
-    until its first sign-in through ZenML Pro, so no local credential may act
-    on it yet, not even one restored with its database.
+    A server deployed without an organization learns it from the ZenML Pro
+    API at start, or at its first sign-in through ZenML Pro if its workspace
+    had no organization yet at start. Until then no local credential may act
+    on it, not even one restored with its database.
 
     Raises:
         CredentialsNotValid: If the server does not know its organization.
@@ -1063,8 +1069,9 @@ def _refuse_local_credentials_without_organization() -> None:
         and zen_store().get_pro_organization_id() is None
     ):
         error = (
-            "Authentication error: this ZenML Pro workspace accepts local "
-            "credentials only after its first sign-in through ZenML Pro"
+            "Authentication error: this ZenML Pro workspace does not know its "
+            "organization yet, so it refuses local credentials. Sign in "
+            "through ZenML Pro first"
         )
         logger.error(error)
         raise CredentialsNotValid(error)
