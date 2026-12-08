@@ -37,7 +37,11 @@ from typing import (
 from uuid import uuid4
 
 from boxd import Boxd
-from boxd.errors import ConflictError, NotFoundError
+from boxd.errors import (
+    ConflictError,
+    MachineAgentOutdatedError,
+    NotFoundError,
+)
 
 from zenml.config.base_settings import BaseSettings
 from zenml.integrations.boxd.flavors import (
@@ -71,6 +75,7 @@ _READY_TIMEOUT_SECONDS = 180.0
 # Upper bound for a new snapshot to be saved and restorable.
 _SNAPSHOT_READY_TIMEOUT_SECONDS = 600.0
 _SNAPSHOT_POLL_INTERVAL_SECONDS = 0.5
+_SNAPSHOT_MAX_POLL_INTERVAL_SECONDS = 5.0
 
 # Exit code reported for a command stopped with `kill()`: the remote
 # process group is terminated, as a shell reports for SIGKILL.
@@ -104,6 +109,42 @@ class _ExecStream(Protocol):
 
     def close(self) -> None:
         """Cancel the call, terminating the command's process group."""
+
+
+def _is_stopped_machine_refusal(error: BaseException) -> bool:
+    """Whether an exec error is boxd refusing a command on a stopped machine.
+
+    boxd answers an exec on a stopped machine with a failed-precondition
+    conflict before the command starts. Other conflicts, such as an outdated
+    machine agent, must not be mistaken for it.
+
+    Args:
+        error: The error raised by the exec stream.
+
+    Returns:
+        Whether the error is the stopped-machine refusal.
+    """
+    return (
+        isinstance(error, ConflictError)
+        and not isinstance(error, MachineAgentOutdatedError)
+        and error.code == "failed_precondition"
+        and "stopped" in str(error)
+    )
+
+
+def _exec_failure_message(error: BaseException) -> str:
+    """Message for a command whose exec stream failed.
+
+    Args:
+        error: The error the exec stream ended with.
+
+    Returns:
+        The message.
+    """
+    return (
+        f"boxd exec failed ({type(error).__name__}): {error}. If the command "
+        "had started, it may have run in part or in full."
+    )
 
 
 def _split_lines(text: str, buffer: str) -> Tuple[List[str], str]:
@@ -193,9 +234,11 @@ class BoxdSandboxProcess(SandboxProcess):
 
         Returns:
             Whether a new stream was opened. False if the process was killed
-            while the machine was starting.
+            while the machine was starting, or if the machine turned out not
+            to be stopped.
         """
-        self._boxd_session._start_machine()
+        if not self._boxd_session._start_machine_if_stopped():
+            return False
         with self._lock:
             if self._killed:
                 return False
@@ -206,8 +249,8 @@ class BoxdSandboxProcess(SandboxProcess):
         """Read the exec stream and feed the stdout and stderr queues.
 
         Raises:
-            ConflictError: If the machine refuses the command again after it
-                was started. Caught here and reported by `wait()`.
+            Exception: Any exec stream error that is not a first refusal on
+                a stopped machine. Caught here and reported by `wait()`.
         """
         decoders = {
             False: codecs.getincrementaldecoder("utf-8")(errors="replace"),
@@ -229,23 +272,29 @@ class BoxdSandboxProcess(SandboxProcess):
                         for line in lines:
                             self._enqueue_line(queues[chunk.is_stderr], line)
                     break
-                except ConflictError:
-                    # A stopped machine refuses the command before it runs,
-                    # so starting the machine and running it again cannot
-                    # run it twice.
-                    if received_output or restarted or self._killed:
+                except Exception as e:
+                    # boxd refuses a command on a stopped machine before it
+                    # starts, so starting the machine and running it again
+                    # cannot run it twice. Anything else may have run.
+                    if (
+                        received_output
+                        or restarted
+                        or self._killed
+                        or not _is_stopped_machine_refusal(e)
+                    ):
                         raise
                     restarted = True
                     if not self._restart_stream():
-                        break
-            if self._killed:
+                        raise
+            exit_code = self._stream.exit_code
+            if exit_code is not None:
+                self._exit_code = exit_code
+            elif self._killed:
                 self._exit_code = _KILLED_EXIT_CODE
             else:
-                self._exit_code = self._stream.exit_code
-                if self._exit_code is None:
-                    self._error = SandboxExecError(
-                        "The boxd exec stream ended without an exit code."
-                    )
+                self._error = SandboxExecError(
+                    "The boxd exec stream ended without an exit code."
+                )
         except Exception as e:
             if self._killed:
                 self._exit_code = _KILLED_EXIT_CODE
@@ -265,6 +314,9 @@ class BoxdSandboxProcess(SandboxProcess):
     def _iter_queue(q: "queue.Queue[object]") -> Iterator[str]:
         """Iterate queue items until the end sentinel is reached.
 
+        The sentinel is put back, so a later reader of the same stream (for
+        example `collect()` after `stdout()`) ends instead of blocking.
+
         Args:
             q: Queue of stream line items.
 
@@ -274,6 +326,7 @@ class BoxdSandboxProcess(SandboxProcess):
         while True:
             item = q.get()
             if item is _STREAM_END:
+                q.put(_STREAM_END)
                 break
             yield cast(str, item)
 
@@ -318,8 +371,7 @@ class BoxdSandboxProcess(SandboxProcess):
             )
         if self._error is not None:
             raise SandboxExecError(
-                f"boxd exec failed ({type(self._error).__name__}): "
-                f"{self._error}"
+                _exec_failure_message(self._error)
             ) from self._error
         assert self._exit_code is not None
         return self._exit_code
@@ -349,11 +401,19 @@ class BoxdSandboxProcess(SandboxProcess):
     def exit_code(self) -> Optional[int]:
         """Exit code, or `None` if the command is still running.
 
+        Raises:
+            SandboxExecError: If the command could not be run or its output
+                stream failed, so it has no exit code.
+
         Returns:
             The exit code or `None`.
         """
         if not self._done.is_set():
             return None
+        if self._error is not None:
+            raise SandboxExecError(
+                _exec_failure_message(self._error)
+            ) from self._error
         return self._exit_code
 
 
@@ -385,19 +445,39 @@ class BoxdSandboxSession(SandboxSession):
         self._environment = dict(environment or {})
         self._region = region
         self._boxd_parent = parent
+        # Serializes starting the machine between concurrent commands.
+        self._start_lock = Lock()
         super().__init__(
             id=machine_id,
             parent=parent,
             destroy_on_exit=destroy_on_exit,
         )
 
-    def _start_machine(self) -> None:
-        """Start the session's machine after it was stopped."""
-        logger.info("Starting stopped boxd sandbox machine `%s`.", self.id)
-        self._client.machines.start(self.id, region=self._region)
-        self._client.machines.wait_until_ready(
-            self.id, timeout=_READY_TIMEOUT_SECONDS, region=self._region
-        )
+    def _start_machine_if_stopped(self) -> bool:
+        """Start the session's machine if it is stopped, and wait for it.
+
+        Concurrent commands that all found the machine stopped start it only
+        once: the others find it starting or running and just wait.
+
+        Returns:
+            Whether the machine is ready to run commands. False if it was
+            deleted or failed.
+        """
+        with self._start_lock:
+            status = self._client.machines.get(
+                self.id, region=self._region
+            ).status
+            if status in _GONE_STATES:
+                return False
+            if status == "stopped":
+                logger.info(
+                    "Starting stopped boxd sandbox machine `%s`.", self.id
+                )
+                self._client.machines.start(self.id, region=self._region)
+            self._client.machines.wait_until_ready(
+                self.id, timeout=_READY_TIMEOUT_SECONDS, region=self._region
+            )
+            return True
 
     def _exec(
         self,
@@ -480,9 +560,12 @@ class BoxdSandboxSession(SandboxSession):
             TimeoutError: If the snapshot is not ready in time.
         """
         deadline = time.monotonic() + _SNAPSHOT_READY_TIMEOUT_SECONDS
+        interval = _SNAPSHOT_POLL_INTERVAL_SECONDS
         while True:
             snapshot = self._client.snapshots.get(
-                snapshot_id, region=self._region
+                snapshot_id,
+                org=self._boxd_parent.config.org,
+                region=self._region,
             )
             if snapshot.status == "ready":
                 return
@@ -496,7 +579,8 @@ class BoxdSandboxSession(SandboxSession):
                     f"{_SNAPSHOT_READY_TIMEOUT_SECONDS:.0f} seconds (status "
                     f"'{snapshot.status}')."
                 )
-            time.sleep(_SNAPSHOT_POLL_INTERVAL_SECONDS)
+            time.sleep(interval)
+            interval = min(interval * 2, _SNAPSHOT_MAX_POLL_INTERVAL_SECONDS)
 
     def fork(self, destroy_on_exit: bool = False) -> "BoxdSandboxSession":
         """Fork the machine into a new session.
@@ -526,15 +610,17 @@ class BoxdSandboxSession(SandboxSession):
             local_path: Path to the file on the caller's machine.
             remote_path: Destination path inside the machine.
         """
+        # Opened before the call, so a missing local file raises a plain
+        # FileNotFoundError instead of failing inside the request stream.
+        with open(local_path, "rb") as f:
 
-        def chunks() -> Iterator[bytes]:
-            with open(local_path, "rb") as f:
+            def chunks() -> Iterator[bytes]:
                 while chunk := f.read(_FILE_CHUNK_BYTES):
                     yield chunk
 
-        self._client.machines.fs.write(
-            self.id, remote_path, chunks(), region=self._region
-        )
+            self._client.machines.fs.write(
+                self.id, remote_path, chunks(), region=self._region
+            )
 
     def _download_file(self, remote_path: str, local_path: str) -> None:
         """Stream a file from the machine to local storage.
@@ -653,43 +739,94 @@ class BoxdSandbox(BaseSandbox):
             labels[_STEP_RUN_ID_LABEL] = str(step_context.step_run.id)
         return labels
 
-    def _wait_until_ready_or_delete(
-        self, machine: "Machine", region: Optional[str]
-    ) -> None:
-        """Wait for a new machine to run commands, deleting it on failure.
+    def _provision(
+        self,
+        region: Optional[str],
+        launch: Callable[[str], "Machine"],
+    ) -> "Machine":
+        """Create a machine under a new name and wait until it is ready.
 
-        A machine that never became usable is deleted so that it does not
-        linger unseen; no session was handed out for it.
+        If anything fails after the call that creates the machine was sent,
+        including a create the server carried out before the call failed and
+        an interrupt during the wait, the machine is deleted: no session was
+        handed out for it, so nothing else would ever clean it up.
 
         Args:
-            machine: The machine that was just created.
             region: boxd region of the machine.
+            launch: Creates the machine with the given name.
+
+        Returns:
+            The ready machine.
 
         Raises:
-            RuntimeError: If the machine does not become ready.
+            RuntimeError: If the machine could not be created or did not
+                become ready.
+            BaseException: An interrupt during setup, re-raised after the
+                machine was deleted.
         """
-        client = self._get_client()
+        name = self._new_resource_name()
+        machine: Optional["Machine"] = None
         try:
-            client.machines.wait_until_ready(
+            machine = launch(name)
+            self._get_client().machines.wait_until_ready(
                 machine.id, timeout=_READY_TIMEOUT_SECONDS, region=region
             )
-        except Exception as e:
-            try:
-                client.machines.delete(machine.id, region=region)
-                cleanup = "It was deleted."
-            except Exception:
-                logger.debug(
-                    "Failed to delete boxd machine `%s`.",
-                    machine.id,
-                    exc_info=True,
-                )
-                cleanup = (
-                    "Deleting it failed; delete it from the boxd console."
-                )
+            return machine
+        except BaseException as e:
+            cleanup = self._delete_unready_machine(
+                name, machine.id if machine else None, region
+            )
+            if not isinstance(e, Exception):
+                raise
             raise RuntimeError(
-                f"boxd sandbox machine '{machine.id}' did not become ready "
+                f"boxd sandbox machine '{machine.id if machine else name}' "
+                f"could not be created or did not become ready "
                 f"({type(e).__name__}): {e}. {cleanup}"
             ) from e
+
+    def _delete_unready_machine(
+        self, name: str, machine_id: Optional[str], region: Optional[str]
+    ) -> str:
+        """Delete a machine this component just failed to set up.
+
+        Args:
+            name: The name the machine was created with.
+            machine_id: The machine id, if the create call returned one.
+            region: boxd region of the machine.
+
+        Returns:
+            What happened to the machine, for the error message.
+        """
+        client = self._get_client()
+        if machine_id is None:
+            try:
+                found = client.machines.get(name, region=region)
+            except NotFoundError:
+                return "No machine was left behind."
+            except Exception:
+                logger.debug(
+                    "Failed to look up boxd machine `%s`.", name, exc_info=True
+                )
+                return f"Check the boxd console for a machine named '{name}'."
+            if found.labels.get(_COMPONENT_ID_LABEL) != str(self.id):
+                return (
+                    f"A machine named '{name}' exists but was not created "
+                    "by this component; it was left alone."
+                )
+            machine_id = found.id
+        try:
+            client.machines.delete(machine_id, region=region)
+        except Exception:
+            logger.debug(
+                "Failed to delete boxd machine `%s`.",
+                machine_id,
+                exc_info=True,
+            )
+            return (
+                f"Deleting machine '{machine_id}' failed; delete it from the "
+                "boxd console."
+            )
+        return f"Machine '{machine_id}' was deleted."
 
     def _create_machine(
         self,
@@ -714,7 +851,7 @@ class BoxdSandbox(BaseSandbox):
             # organization's private network and holds no boxd credentials.
             "isolated": True,
             "labels": self._machine_labels(settings),
-            "delete_after": settings.delete_after,
+            "delete_after": settings.delete_after or None,
             "region": region,
         }
         if from_snapshot:
@@ -722,11 +859,10 @@ class BoxdSandbox(BaseSandbox):
         else:
             kwargs["vcpu"] = settings.vcpu
             kwargs["memory"] = settings.memory
-        machine = self._get_client().machines.create(
-            self._new_resource_name(), **kwargs
+        client = self._get_client()
+        return self._provision(
+            region, lambda name: client.machines.create(name, **kwargs)
         )
-        self._wait_until_ready_or_delete(machine, region)
-        return machine
 
     def create_session(
         self,
@@ -801,7 +937,18 @@ class BoxdSandbox(BaseSandbox):
             region=settings.region,
         )
         if machine.status == "stopped":
-            session._start_machine()
+            try:
+                ready = session._start_machine_if_stopped()
+            except Exception as e:
+                raise RuntimeError(
+                    f"Failed to start boxd sandbox machine '{session_id}' "
+                    f"({type(e).__name__}): {e}"
+                ) from e
+            if not ready:
+                raise RuntimeError(
+                    f"boxd sandbox machine '{session_id}' can no longer run "
+                    "commands; create a new session instead."
+                )
         return session
 
     def restore(self, snapshot: SandboxSnapshot) -> SandboxSession:
@@ -853,15 +1000,19 @@ class BoxdSandbox(BaseSandbox):
         """
         settings = cast(BoxdSandboxSettings, self.resolve_settings(None))
         region = session._region
-        machine = self._get_client().machines.fork(
-            session.id,
-            self._new_resource_name(),
-            isolated=True,
-            labels=self._machine_labels(settings),
-            delete_after=settings.delete_after,
-            region=region,
+        client = self._get_client()
+        machine = self._provision(
+            region,
+            lambda name: client.machines.fork(
+                session.id,
+                name,
+                isolated=True,
+                labels=self._machine_labels(settings),
+                # 0 gives the fork no timer; None would copy the source's.
+                delete_after=settings.delete_after,
+                region=region,
+            ),
         )
-        self._wait_until_ready_or_delete(machine, region)
         return BoxdSandboxSession(
             machine.id,
             parent=self,

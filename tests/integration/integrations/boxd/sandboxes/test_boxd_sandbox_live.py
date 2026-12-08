@@ -20,6 +20,7 @@ test destroys the machines it creates. Optional settings:
 - `ZENML_BOXD_TEST_ORG` (default: the API key's organization)
 - `ZENML_BOXD_TEST_NAME_PREFIX` (default `zenml-live-test`)
 - `ZENML_BOXD_TEST_LABELS`, extra machine labels as `key=value,key=value`
+- `ZENML_BOXD_TEST_DELETE_AFTER`, the machines' `delete_after` (default 3600)
 """
 
 import hashlib
@@ -33,6 +34,8 @@ from uuid import uuid4
 import pytest
 
 pytest.importorskip("boxd")
+
+from boxd.errors import NotFoundError  # noqa: E402
 
 from zenml.enums import StackComponentType  # noqa: E402
 from zenml.integrations.boxd.flavors import BoxdSandboxConfig  # noqa: E402
@@ -63,6 +66,9 @@ def _make_sandbox(**config: object) -> BoxdSandbox:
             "ZENML_BOXD_TEST_NAME_PREFIX", "zenml-live-test"
         ),
         "labels": _test_labels(),
+        "delete_after": int(
+            os.environ.get("ZENML_BOXD_TEST_DELETE_AFTER", "3600")
+        ),
     }
     settings.update(config)
     return BoxdSandbox(
@@ -259,7 +265,10 @@ def test_attach_wakes_and_starts_machine(sandbox: BoxdSandbox) -> None:
         restarted = started.exec("echo again").collect()
         assert restarted.stdout == "again\n"
     finally:
-        sandbox.attach(session.id).destroy()
+        try:
+            client.machines.delete(session.id, region=session._region)
+        except NotFoundError:
+            pass
 
     with pytest.raises(RuntimeError, match="Failed to attach"):
         sandbox.attach(session.id)

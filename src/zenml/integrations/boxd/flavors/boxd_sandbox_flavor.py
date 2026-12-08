@@ -57,15 +57,15 @@ class BoxdSandboxSettings(BaseSandboxSettings):
         description="boxd region to create sandbox machines in. If not set, "
         "the API key's default region applies. Examples: 'fra', 'nyc'",
     )
-    delete_after: Optional[int] = Field(
-        default=None,
-        ge=1,
-        description="Seconds after creation at which boxd deletes the "
-        "sandbox machine, whatever it is doing. Note that closing a session "
-        "does NOT delete the machine; only destroy() or this timer does. "
-        "An idle machine hibernates on its own and then only its disk is "
-        "billed. If not set, the machine is kept until destroy(). "
-        "Examples: 3600 (1 hour), 86400 (1 day)",
+    delete_after: int = Field(
+        default=86400,
+        ge=0,
+        description="Lifetime of a sandbox machine in seconds: boxd deletes "
+        "the machine this long after it is created, whatever it is doing. "
+        "A safety net for sessions that are never destroyed, since closing "
+        "a session does NOT delete its machine; only destroy() or this "
+        "timer does. 0 keeps the machine until destroy(). Examples: 3600 "
+        "(1 hour), 86400 (1 day, default), 0 (no timer)",
     )
     labels: Dict[str, str] = Field(
         default_factory=dict,

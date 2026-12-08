@@ -60,7 +60,7 @@ zenml stack update --sandbox my-boxd-sandbox
 | `vcpu` | vCPUs for a new machine: 1, 2, 4 or 8, with 4 GiB of memory per vCPU. Your organization's default size when unset. |
 | `memory` | Memory for a new machine, matching the vCPU count, e.g. `"8G"`. |
 | `region` | boxd region, e.g. `"fra"` or `"nyc"`. |
-| `delete_after` | Seconds after creation at which boxd deletes the machine, whatever it is doing. Unset by default: the machine is kept until `destroy()`. |
+| `delete_after` | Lifetime of a machine in seconds: boxd deletes it this long after it is created, whatever it is doing. Defaults to `86400` (1 day) as a safety net for sessions that are never destroyed. `0` keeps the machine until `destroy()`. |
 | `labels` | Extra labels for the machines, on top of the component, run and step run labels ZenML sets. |
 
 `BoxdSandboxConfig` additionally holds the component-level fields set at registration time: `api_key`, `org` (defaults to the API key's organization) and `name_prefix` for the machines and snapshots the component creates (default `zenml-sandbox`).
@@ -105,7 +105,7 @@ A string command runs as a `/bin/sh -c` command line, so pipes, `&&` and `$VAR` 
 
 The default image uses Ubuntu's system Python, which refuses a plain `pip install` outside a virtual environment. Set `sandbox_environment={"PIP_BREAK_SYSTEM_PACKAGES": "1"}` to let `pip install` put packages in the user's site directory, use `uv` (installed), or boot sessions `from_snapshot` with your packages already installed.
 
-Call `session.destroy()` when you're done: it deletes the machine. `session.close()` (and leaving a `with sandbox.create_session() as session:` block) only releases the handle, so you can `attach()` to the machine later. A machine that is kept but idle hibernates on its own after a while, so it stops using CPU and memory, and the next command wakes it.
+Call `session.destroy()` when you're done: it deletes the machine. `with sandbox.create_session(destroy_on_exit=True) as session:` does the same when the block ends. `session.close()` (and a plain `with sandbox.create_session() as session:` block) only releases the handle, so you can `attach()` to the machine later. A machine that is kept but idle hibernates on its own after a while, so it stops using CPU and memory, and the next command wakes it. The `delete_after` timer deletes it in the end.
 
 ### Snapshots, restore, and fork
 
@@ -139,12 +139,12 @@ finally:
 
 ### Attach
 
-`sandbox.attach(session_id)` opens a new handle on a machine that one of this component's sessions created. A hibernated machine wakes on the first command; a stopped machine is started first. Attaching to a machine created by another sandbox component, or to one that was deleted, raises an error.
+`sandbox.attach(session_id)` opens a new handle on a machine that one of this component's sessions created. A hibernated machine wakes on the first command; a stopped machine is started first. Attaching to a machine created by another sandbox component, or to one that was deleted, raises an error. `attach()` looks in the component's `region`, so attach from a step with the same `region` setting as the one that created the session.
 
 ### Caveats
 
 - Sandbox machines are always created **isolated**: they are not on your boxd organization's private network and hold no boxd credentials. They can reach the internet.
 - `sandbox_environment` values are sent with every command and are **readable by code running in the session**. Treat them as visible to the agent.
-- `process.kill()` stops that command and its child processes. Other commands in the session keep running. A killed command reports exit code `137`.
+- `process.kill()` stops the command's process group. Processes that leave the group, such as ones started with `setsid`, keep running, and so do other commands in the session. A killed command reports exit code `137`.
 - `restore()` and `fork()` return a **new** session with a new id. Use `attach()` with a persisted session id if you need the same machine across runs.
-- A session's machine keeps its disk until `destroy()` or `delete_after`. Machines created by this component carry the label `zenml-sandbox-component-id`, so you can find them in the boxd console.
+- A session's machine is kept until `destroy()` or its `delete_after` timer. Machines created by this component carry the label `zenml-sandbox-component-id`, so you can find them in the boxd console.

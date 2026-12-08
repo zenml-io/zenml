@@ -34,6 +34,7 @@ from boxd import OutputChunk  # noqa: E402
 from boxd.errors import (  # noqa: E402
     APIStatusError,
     ConflictError,
+    MachineAgentOutdatedError,
     NotFoundError,
 )
 
@@ -75,7 +76,9 @@ class FakeStream:
         exit_code: Optional[int] = 0,
         error: Optional[BaseException] = None,
         block: bool = False,
+        gate: Optional[threading.Event] = None,
     ) -> None:
+        self._gate = gate
         self._chunks = chunks or []
         self._final_exit_code = exit_code
         self._error = error
@@ -89,6 +92,8 @@ class FakeStream:
             # Like the SDK: every chunk carries an exit code, 0 until the end.
             self.exit_code = 0
             yield OutputChunk(data, is_stderr)
+        if self._gate is not None:
+            self._gate.wait(5)
         if self._block:
             self._released.wait(5)
             raise APIStatusError("Locally cancelled by application!")
@@ -99,6 +104,30 @@ class FakeStream:
     def close(self) -> None:
         self.closed = True
         self._released.set()
+
+
+def _stopped_refusal() -> ConflictError:
+    """The error boxd raises for an exec on a stopped machine."""
+    return ConflictError(
+        "VM t-1 is stopped, so it won't be resumed automatically.",
+        code="failed_precondition",
+    )
+
+
+def _retrying_process(
+    session: BoxdSandboxSession, streams: List[FakeStream]
+) -> Tuple[BoxdSandboxProcess, List[FakeStream]]:
+    """A process whose successive stream opens return `streams`."""
+    opened: List[FakeStream] = []
+
+    def open_stream() -> FakeStream:
+        opened.append(streams[len(opened)])
+        return opened[-1]
+
+    process = BoxdSandboxProcess(
+        session, open_stream=open_stream, started_at=0.0
+    )
+    return process, opened
 
 
 def _make_boxd_sandbox(
@@ -231,19 +260,14 @@ class TestBoxdSandboxProcess:
 
     def test_stopped_machine_is_started_and_command_run_once(self) -> None:
         client = MagicMock()
+        client.machines.get.return_value = _machine(status="stopped")
         session = _make_session(client)
-        streams = [
-            FakeStream(error=ConflictError("VM is stopped")),
-            FakeStream([(b"hi\n", False)], exit_code=0),
-        ]
-        opened: List[FakeStream] = []
-
-        def open_stream() -> FakeStream:
-            opened.append(streams[len(opened)])
-            return opened[-1]
-
-        process = BoxdSandboxProcess(
-            session, open_stream=open_stream, started_at=0.0
+        process, opened = _retrying_process(
+            session,
+            [
+                FakeStream(error=_stopped_refusal()),
+                FakeStream([(b"hi\n", False)], exit_code=0),
+            ],
         )
         output = process.collect()
         assert output.stdout == "hi\n"
@@ -252,41 +276,122 @@ class TestBoxdSandboxProcess:
         client.machines.start.assert_called_once_with("m-1", region="fra")
         client.machines.wait_until_ready.assert_called_once()
 
-    def test_conflict_after_output_is_not_retried(self) -> None:
+    def test_machine_started_meanwhile_is_not_started_again(self) -> None:
+        client = MagicMock()
+        client.machines.get.return_value = _machine(status="running")
+        session = _make_session(client)
+        process, opened = _retrying_process(
+            session,
+            [FakeStream(error=_stopped_refusal()), FakeStream(exit_code=0)],
+        )
+        assert process.wait(timeout=5) == 0
+        assert len(opened) == 2
+        client.machines.start.assert_not_called()
+
+    def test_refusal_on_deleted_machine_is_not_retried(self) -> None:
+        client = MagicMock()
+        client.machines.get.return_value = _machine(status="destroyed")
+        session = _make_session(client)
+        process, opened = _retrying_process(
+            session, [FakeStream(error=_stopped_refusal())]
+        )
+        with pytest.raises(SandboxExecError, match="stopped"):
+            process.wait(timeout=5)
+        assert len(opened) == 1
+        client.machines.start.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            ConflictError("operation aborted", code="aborted"),
+            ConflictError("precondition failed", code="failed_precondition"),
+            MachineAgentOutdatedError(
+                "machine agent is outdated, it was stopped before",
+                code="failed_precondition",
+            ),
+            APIStatusError("stream reset"),
+        ],
+    )
+    def test_other_errors_are_never_retried(
+        self, error: BaseException
+    ) -> None:
+        client = MagicMock()
+        client.machines.get.return_value = _machine(status="stopped")
+        session = _make_session(client)
+        process, opened = _retrying_process(session, [FakeStream(error=error)])
+        with pytest.raises(SandboxExecError, match="may have run"):
+            process.wait(timeout=5)
+        assert len(opened) == 1
+        client.machines.get.assert_not_called()
+        client.machines.start.assert_not_called()
+
+    def test_refusal_after_output_is_not_retried(self) -> None:
         client = MagicMock()
         session = _make_session(client)
-        opened: List[FakeStream] = []
-
-        def open_stream() -> FakeStream:
-            opened.append(
-                FakeStream([(b"x\n", False)], error=ConflictError("stopped"))
-            )
-            return opened[-1]
-
-        process = BoxdSandboxProcess(
-            session, open_stream=open_stream, started_at=0.0
+        process, opened = _retrying_process(
+            session,
+            [FakeStream([(b"x\n", False)], error=_stopped_refusal())],
         )
         with pytest.raises(SandboxExecError):
             process.wait(timeout=5)
         assert len(opened) == 1
         client.machines.start.assert_not_called()
 
-    def test_second_conflict_is_not_retried_again(self) -> None:
+    def test_second_refusal_is_not_retried_again(self) -> None:
         client = MagicMock()
+        client.machines.get.return_value = _machine(status="stopped")
         session = _make_session(client)
-        opened: List[FakeStream] = []
-
-        def open_stream() -> FakeStream:
-            opened.append(FakeStream(error=ConflictError("stopped")))
-            return opened[-1]
-
-        process = BoxdSandboxProcess(
-            session, open_stream=open_stream, started_at=0.0
+        process, opened = _retrying_process(
+            session,
+            [
+                FakeStream(error=_stopped_refusal()),
+                FakeStream(error=_stopped_refusal()),
+            ],
         )
         with pytest.raises(SandboxExecError):
             process.wait(timeout=5)
         assert len(opened) == 2
         client.machines.start.assert_called_once()
+
+    def test_concurrent_refusals_start_machine_once(self) -> None:
+        client = MagicMock()
+        statuses = iter(["stopped", "running"])
+        client.machines.get.side_effect = lambda *a, **k: _machine(
+            status=next(statuses)
+        )
+        session = _make_session(client)
+        first, _ = _retrying_process(
+            session, [FakeStream(error=_stopped_refusal()), FakeStream()]
+        )
+        second, _ = _retrying_process(
+            session, [FakeStream(error=_stopped_refusal()), FakeStream()]
+        )
+        assert first.wait(timeout=5) == 0
+        assert second.wait(timeout=5) == 0
+        client.machines.start.assert_called_once()
+
+    def test_exit_code_raises_after_stream_error(self) -> None:
+        process = _process(FakeStream(error=APIStatusError("connection lost")))
+        process._done.wait(5)
+        with pytest.raises(SandboxExecError, match="connection lost"):
+            process.exit_code
+
+    def test_collect_after_reading_stdout_does_not_hang(self) -> None:
+        process = _process(FakeStream([(b"a\n", False)], exit_code=0))
+        assert list(process.stdout()) == ["a\n"]
+        output = process.collect()
+        assert output.stdout == ""
+        assert output.exit_code == 0
+
+    def test_kill_after_command_ended_keeps_real_exit_code(self) -> None:
+        gate = threading.Event()
+        stream = FakeStream([(b"done\n", False)], exit_code=0, gate=gate)
+        process = _process(stream)
+        # kill() lands after the command ended but before the reader
+        # thread finished.
+        process._killed = True
+        gate.set()
+        assert process.wait(timeout=5) == 0
 
     def test_stdout_lines_forwarded_to_session_log(self) -> None:
         session = _make_session()
@@ -394,7 +499,7 @@ class TestBoxdSandboxSession:
         }
 
     def test_create_snapshot_waits_until_ready(self, mocker: Any) -> None:
-        mocker.patch("time.sleep")
+        time_sleep = mocker.patch("time.sleep")
         client = MagicMock()
         created = MagicMock(id="snap_1")
         created.name = "zenml-sandbox-abc"
@@ -407,7 +512,11 @@ class TestBoxdSandboxSession:
         session = _make_session(client)
         session.create_snapshot()
         assert client.snapshots.get.call_count == 3
-        client.snapshots.get.assert_called_with("snap_1", region="fra")
+        client.snapshots.get.assert_called_with(
+            "snap_1", org=None, region="fra"
+        )
+        sleeps = [c.args[0] for c in time_sleep.call_args_list]
+        assert sleeps == [0.5, 1.0]
 
     def test_create_snapshot_raises_when_saving_fails(self) -> None:
         client = MagicMock()
@@ -430,6 +539,15 @@ class TestBoxdSandboxSession:
         session = _make_session(client)
         with pytest.raises(TimeoutError, match="not ready"):
             session.create_snapshot()
+
+    def test_upload_of_missing_file_raises_before_calling_boxd(
+        self, tmp_path: Path
+    ) -> None:
+        client = MagicMock()
+        session = _make_session(client)
+        with pytest.raises(FileNotFoundError):
+            session.upload_file(str(tmp_path / "missing"), "/home/boxd/x")
+        client.machines.fs.write.assert_not_called()
 
     def test_upload_streams_file_in_chunks(self, tmp_path: Path) -> None:
         client = MagicMock()
@@ -529,7 +647,7 @@ class TestBoxdSandbox:
         assert kwargs["region"] == "nyc"
         assert kwargs["vcpu"] == 4
         assert kwargs["memory"] == "16G"
-        assert kwargs["delete_after"] is None
+        assert kwargs["delete_after"] == 86400
         assert "from_snapshot" not in kwargs
         assert kwargs["labels"] == {
             "team": "research",
@@ -566,6 +684,20 @@ class TestBoxdSandbox:
         sandbox = _make_boxd_sandbox(client=client)
         sandbox.create_session(BoxdSandboxSettings(delete_after=3600))
         assert client.machines.create.call_args.kwargs["delete_after"] == 3600
+
+    def test_delete_after_zero_sets_no_timer(self) -> None:
+        client = MagicMock()
+        client.machines.create.return_value = _machine()
+        client.machines.fork.return_value = _machine("m-fork")
+        sandbox = _make_boxd_sandbox(
+            client=client, config=BoxdSandboxConfig(delete_after=0)
+        )
+        session = sandbox.create_session()
+        assert client.machines.create.call_args.kwargs["delete_after"] is None
+        assert isinstance(session, BoxdSandboxSession)
+        session.fork()
+        # For a fork, None would copy the source's timer; 0 means none.
+        assert client.machines.fork.call_args.kwargs["delete_after"] == 0
 
     def test_session_environment_goes_with_every_exec(self) -> None:
         client = MagicMock()
@@ -609,8 +741,86 @@ class TestBoxdSandbox:
         client.machines.wait_until_ready.side_effect = TimeoutError("slow")
         client.machines.delete.side_effect = APIStatusError("unavailable")
         sandbox = _make_boxd_sandbox(client=client)
-        with pytest.raises(RuntimeError, match="m-slow.*Deleting it failed"):
+        with pytest.raises(RuntimeError, match="Deleting machine 'm-slow'"):
             sandbox.create_session()
+
+    def test_create_that_failed_after_server_created_machine_cleans_up(
+        self,
+    ) -> None:
+        client = MagicMock()
+        sandbox = _make_boxd_sandbox(client=client)
+        client.machines.create.side_effect = ConflictError(
+            "already exists", code="already_exists"
+        )
+        client.machines.get.return_value = _machine(
+            "m-orphan",
+            labels={"zenml-sandbox-component-id": str(sandbox.id)},
+        )
+        with pytest.raises(RuntimeError, match="'m-orphan' was deleted"):
+            sandbox.create_session()
+        name = client.machines.create.call_args.args[0]
+        client.machines.get.assert_called_once_with(name, region=None)
+        client.machines.delete.assert_called_once_with("m-orphan", region=None)
+
+    def test_failed_create_without_machine_deletes_nothing(self) -> None:
+        client = MagicMock()
+        client.machines.create.side_effect = ValueError("bad size")
+        client.machines.get.side_effect = NotFoundError("not found")
+        sandbox = _make_boxd_sandbox(client=client)
+        with pytest.raises(RuntimeError, match="No machine was left behind"):
+            sandbox.create_session()
+        client.machines.delete.assert_not_called()
+
+    def test_failed_create_never_deletes_a_foreign_machine(self) -> None:
+        client = MagicMock()
+        client.machines.create.side_effect = ConflictError(
+            "already exists", code="already_exists"
+        )
+        client.machines.get.return_value = _machine(
+            "m-other", labels={"zenml-sandbox-component-id": str(uuid4())}
+        )
+        sandbox = _make_boxd_sandbox(client=client)
+        with pytest.raises(RuntimeError, match="left alone"):
+            sandbox.create_session()
+        client.machines.delete.assert_not_called()
+
+    def test_interrupt_while_waiting_deletes_machine_and_propagates(
+        self,
+    ) -> None:
+        client = MagicMock()
+        client.machines.create.return_value = _machine("m-new")
+        client.machines.wait_until_ready.side_effect = KeyboardInterrupt
+        sandbox = _make_boxd_sandbox(client=client)
+        with pytest.raises(KeyboardInterrupt):
+            sandbox.create_session()
+        client.machines.delete.assert_called_once_with("m-new", region=None)
+
+    def test_fork_that_never_gets_ready_is_deleted(self) -> None:
+        client = MagicMock()
+        client.machines.fork.return_value = _machine("m-fork")
+        client.machines.wait_until_ready.side_effect = TimeoutError("slow")
+        session = _make_session(client)
+        with pytest.raises(RuntimeError, match="'m-fork' was deleted"):
+            session.fork()
+        client.machines.delete.assert_called_once_with("m-fork", region="fra")
+
+    def test_machine_labels_carry_run_and_step_run_ids(
+        self, mocker: Any
+    ) -> None:
+        step_context = MagicMock()
+        step_context.pipeline_run.id = "run-1"
+        step_context.step_run.id = "step-1"
+        mocker.patch(
+            "zenml.integrations.boxd.sandboxes.boxd_sandbox.StepContext.get",
+            return_value=step_context,
+        )
+        client = MagicMock()
+        client.machines.create.return_value = _machine()
+        sandbox = _make_boxd_sandbox(client=client)
+        sandbox.create_session()
+        labels = client.machines.create.call_args.kwargs["labels"]
+        assert labels["run_id"] == "run-1"
+        assert labels["step_run_id"] == "step-1"
 
     def test_attach_returns_session_for_own_machine(self) -> None:
         client = MagicMock()
@@ -623,6 +833,29 @@ class TestBoxdSandbox:
         session = sandbox.attach("m-1")
         assert session.id == "m-1"
         client.machines.start.assert_not_called()
+
+    def test_attach_to_machine_deleted_while_starting_raises(self) -> None:
+        client = MagicMock()
+        sandbox = _make_boxd_sandbox(client=client)
+        labels = {"zenml-sandbox-component-id": str(sandbox.id)}
+        client.machines.get.side_effect = [
+            _machine(status="stopped", labels=labels),
+            _machine(status="destroyed", labels=labels),
+        ]
+        with pytest.raises(RuntimeError, match="can no longer run"):
+            sandbox.attach("m-1")
+        client.machines.start.assert_not_called()
+
+    def test_attach_wraps_start_failure(self) -> None:
+        client = MagicMock()
+        sandbox = _make_boxd_sandbox(client=client)
+        client.machines.get.return_value = _machine(
+            status="stopped",
+            labels={"zenml-sandbox-component-id": str(sandbox.id)},
+        )
+        client.machines.start.side_effect = APIStatusError("unavailable")
+        with pytest.raises(RuntimeError, match="Failed to start"):
+            sandbox.attach("m-1")
 
     def test_attach_starts_stopped_machine(self) -> None:
         client = MagicMock()
