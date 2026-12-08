@@ -15944,6 +15944,7 @@ class SqlZenStore(BaseZenStore):
                 table=ModelVersionStageTransitionSchema,
                 filter_model=model_version_stage_transition_filter_model,
                 hydrate=hydrate,
+                apply_query_options_from_schema=True,
             )
 
     # ------------------------ Model Versions Artifacts ------------------------

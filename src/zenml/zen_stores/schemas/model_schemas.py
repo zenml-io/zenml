@@ -832,6 +832,34 @@ class ModelVersionStageTransitionSchema(BaseSchema, table=True):
 
     model_config = ConfigDict(protected_namespaces=())  # type: ignore[assignment]
 
+    @classmethod
+    def get_query_options(
+        cls,
+        include_metadata: bool = False,
+        include_resources: bool = False,
+        **kwargs: Any,
+    ) -> Sequence[ExecutableOption]:
+        """Get the query options for the schema.
+
+        Args:
+            include_metadata: Whether metadata will be included when converting
+                the schema to a model.
+            include_resources: Whether resources will be included when
+                converting the schema to a model.
+            **kwargs: Keyword arguments to allow schema specific logic
+
+        Returns:
+            A list of query options.
+        """
+        options = []
+
+        if include_resources:
+            options.append(
+                joinedload(jl_arg(ModelVersionStageTransitionSchema.user))
+            )
+
+        return options
+
     def to_model(
         self,
         include_metadata: bool = False,
