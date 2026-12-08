@@ -113,6 +113,10 @@ class ServiceRequest(ProjectScopedRequest):
         default=None,
         title="The artifact version id served by the service.",
     )
+    model_deployer_id: Optional[UUID] = Field(
+        default=None,
+        title="The model deployer id that deployed the service.",
+    )
 
     # TODO: In Pydantic v2, the `model_` is a protected namespaces for all
     #  fields defined under base models. If not handled, this raises a warning.
@@ -206,6 +210,10 @@ class ServiceResponseBody(ProjectScopedResponseBody):
     artifact_version_id: Optional[UUID] = Field(
         default=None,
         title="The artifact version id served by the service.",
+    )
+    model_deployer_id: Optional[UUID] = Field(
+        default=None,
+        title="The model deployer id that deployed the service.",
     )
 
 
@@ -399,6 +407,15 @@ class ServiceResponse(
             the value of the property.
         """
         return self.get_body().artifact_version_id
+
+    @property
+    def model_deployer_id(self) -> Optional[UUID]:
+        """The `model_deployer_id` property.
+
+        Returns:
+            the value of the property.
+        """
+        return self.get_body().model_deployer_id
 
     @property
     def pipeline_run(self) -> Optional["PipelineRunResponse"]:

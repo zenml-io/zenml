@@ -205,6 +205,7 @@ class BaseModelDeployer(StackComponent, ABC):
                 config.model_name, config.model_version
             ),
             pipeline_run_id=get_pipeline_run_id_if_in_step(),
+            model_deployer_id=self.id,
         )
         try:
             service = self.perform_deploy_model(

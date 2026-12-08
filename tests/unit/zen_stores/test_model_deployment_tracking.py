@@ -22,6 +22,7 @@ import pytest
 from zenml.enums import ExecutionStatus, ModelStages
 from zenml.models import (
     ArtifactFilter,
+    ComponentFilter,
     ModelRequest,
     ModelVersionArtifactRequest,
     ModelVersionFilter,
@@ -335,3 +336,24 @@ def test_service_artifact_version(sql_store: SqlZenStore) -> None:
         )
     )
     assert [item.id for item in page.items] == [service.id]
+
+
+def test_service_model_deployer(sql_store: SqlZenStore) -> None:
+    """Test that a service stores the model deployer that deployed it."""
+    project_id = _project_id(sql_store)
+    component_id = (
+        sql_store.list_stack_components(ComponentFilter()).items[0].id
+    )
+
+    service = sql_store.create_service(
+        ServiceRequest(
+            name="service",
+            project=project_id,
+            service_type=_service_type(),
+            config={"service_name": "service"},
+            model_deployer_id=component_id,
+        )
+    )
+
+    assert service.model_deployer_id == component_id
+    assert sql_store.get_service(service.id).model_deployer_id == component_id

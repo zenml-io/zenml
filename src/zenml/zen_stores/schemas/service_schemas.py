@@ -119,6 +119,14 @@ class ServiceSchema(NamedSchema, table=True):
         ondelete="SET NULL",
         nullable=True,
     )
+    model_deployer_id: Optional[UUID] = build_foreign_key_field(
+        source=__tablename__,
+        target="stack_component",
+        source_column="model_deployer_id",
+        target_column="id",
+        ondelete="SET NULL",
+        nullable=True,
+    )
 
     # TODO: In Pydantic v2, the `model_` is a protected namespaces for all
     #  fields defined under base models. If not handled, this raises a warning.
@@ -187,6 +195,7 @@ class ServiceSchema(NamedSchema, table=True):
             else None,
             state=self.state,
             artifact_version_id=self.artifact_version_id,
+            model_deployer_id=self.model_deployer_id,
         )
         metadata = None
         if include_metadata:
@@ -294,6 +303,7 @@ class ServiceSchema(NamedSchema, table=True):
             model_version_id=service_request.model_version_id,
             pipeline_run_id=service_request.pipeline_run_id,
             artifact_version_id=service_request.artifact_version_id,
+            model_deployer_id=service_request.model_deployer_id,
             prediction_url=service_request.prediction_url,
             health_check_url=service_request.health_check_url,
             pipeline_name=service_request.config.get("pipeline_name"),
