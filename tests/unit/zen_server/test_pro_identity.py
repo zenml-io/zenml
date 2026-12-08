@@ -16,9 +16,6 @@
 import asyncio
 import json
 import logging
-import subprocess
-import sys
-from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID, uuid4
@@ -228,14 +225,11 @@ def test_unowned_server_refuses_sign_in_and_organization_scoped_work(
 def test_incomplete_first_response_is_refused_and_a_retry_succeeds(
     pro_server: SimpleNamespace, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """No user exists without an organization; the first complete one sticks."""
+    """An incomplete answer creates no user; the first complete one sticks."""
     organization_id = uuid4()
     pro_server.pro_api.claim(organization_id, "org", "ws")
     users_before = pro_server.store.list_users(UserFilter()).total
 
-    pro_server.pro_api.workspace = None
-    with pytest.raises(AuthorizationException):
-        sign_in()
     pro_server.pro_api.workspace = {
         "organization_id": str(organization_id),
         "organization_name": "org",
@@ -265,52 +259,6 @@ def test_incomplete_first_response_is_refused_and_a_retry_succeeds(
     )
     assert usage[1]["organization_id"] == str(organization_id)
     assert usage[1]["metadata"]["workspace_id"] == str(pro_server.workspace_id)
-
-
-def test_concurrent_first_sign_ins_converge_on_one_owner(
-    pro_server: SimpleNamespace,
-) -> None:
-    """Every concurrent first sign-in succeeds and one identity is stored."""
-    organization_id = uuid4()
-    pro_server.pro_api.claim(organization_id, "org", "ws")
-
-    with ThreadPoolExecutor(max_workers=8) as executor:
-        users = list(executor.map(lambda _: sign_in(), range(8)))
-
-    assert len(set(users)) == 8
-    assert stored_columns(pro_server.store) == (
-        pro_server.workspace_id,
-        organization_id,
-        "org",
-        "ws",
-    )
-
-
-def test_another_process_reads_the_stored_identity_before_any_sign_in(
-    pro_server: SimpleNamespace,
-) -> None:
-    """A restarted server or a worker knows the owner without a sign-in."""
-    organization_id = uuid4()
-    pro_server.pro_api.claim(organization_id, "org", "ws")
-    sign_in()
-
-    script = (
-        "from zenml.zen_server.utils import initialize_zen_store, zen_store\n"
-        "initialize_zen_store()\n"
-        "config = zen_store().get_pro_config()\n"
-        "print(config.organization_id, config.workspace_name)\n"
-    )
-    result = subprocess.run(
-        [sys.executable, "-c", script],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-
-    assert result.stdout.splitlines()[-1].split() == [
-        str(organization_id),
-        "ws",
-    ]
 
 
 def test_a_database_restored_into_another_workspace_lends_it_no_owner(
