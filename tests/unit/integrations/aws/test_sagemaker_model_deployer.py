@@ -542,6 +542,9 @@ def test_deploy_model_links_service_to_pipeline_run():
         create_service.call_args.kwargs["pipeline_run_id"]
         == step_context.pipeline_run.id
     )
+    assert create_service.call_args.kwargs["model_deployer_id"] == (
+        model_deployer.id
+    )
 
 
 def test_upload_model_archive_layout(tmp_path):
