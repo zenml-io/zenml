@@ -27,7 +27,6 @@ from typing import (
     Tuple,
     cast,
 )
-from uuid import UUID
 
 import boto3
 from botocore.exceptions import ClientError
@@ -63,7 +62,6 @@ class SagemakerServiceConfig(ServiceConfig):
         instance_type: Instance type of the endpoint instances.
         initial_instance_count: Number of endpoint instances.
         environment: Environment variables of the serving container.
-        model_deployer_id: ID of the model deployer that manages the service.
     """
 
     image_uri: Optional[str] = None
@@ -71,7 +69,6 @@ class SagemakerServiceConfig(ServiceConfig):
     instance_type: str = "ml.m5.large"
     initial_instance_count: int = 1
     environment: Dict[str, str] = Field(default_factory=dict)
-    model_deployer_id: Optional[UUID] = None
 
     @property
     def endpoint_name(self) -> str:
