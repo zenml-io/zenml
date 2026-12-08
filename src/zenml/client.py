@@ -1730,6 +1730,7 @@ class Client(metaclass=ClientMetaClass):
         service_type: ServiceType,
         model_version_id: Optional[UUID] = None,
         pipeline_run_id: Optional[UUID] = None,
+        previous_service_id: Optional[UUID] = None,
     ) -> ServiceResponse:
         """Registers a service.
 
@@ -1740,6 +1741,8 @@ class Client(metaclass=ClientMetaClass):
                 service.
             pipeline_run_id: The ID of the pipeline run to associate with the
                 service.
+            previous_service_id: The ID of the service that the service
+                replaces.
 
         Returns:
             The registered service.
@@ -1753,6 +1756,7 @@ class Client(metaclass=ClientMetaClass):
             pipeline_run_id=pipeline_run_id,
             artifact_version_id=config.artifact_version_id,
             model_deployer_id=config.model_deployer_id,
+            previous_service_id=previous_service_id,
         )
         # Register the service
         return self.zen_store.create_service(service_request)

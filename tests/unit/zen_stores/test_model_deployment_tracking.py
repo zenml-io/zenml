@@ -357,3 +357,35 @@ def test_service_model_deployer(sql_store: SqlZenStore) -> None:
 
     assert service.model_deployer_id == component_id
     assert sql_store.get_service(service.id).model_deployer_id == component_id
+
+
+def test_service_previous_service(sql_store: SqlZenStore) -> None:
+    """Test that a service stores the service it replaced."""
+    project_id = _project_id(sql_store)
+    previous_service = sql_store.create_service(
+        ServiceRequest(
+            name="previous",
+            project=project_id,
+            service_type=_service_type(),
+            config={"service_name": "previous"},
+        )
+    )
+
+    service = sql_store.create_service(
+        ServiceRequest(
+            name="service",
+            project=project_id,
+            service_type=_service_type(),
+            config={"service_name": "service"},
+            previous_service_id=previous_service.id,
+        )
+    )
+
+    assert service.previous_service_id == previous_service.id
+    assert (
+        sql_store.get_service(service.id).previous_service_id
+        == previous_service.id
+    )
+
+    sql_store.delete_service(previous_service.id)
+    assert sql_store.get_service(service.id).previous_service_id is None

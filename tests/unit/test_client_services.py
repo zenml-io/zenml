@@ -73,3 +73,29 @@ def test_create_service_forwards_model_deployer_id(
 
     service_request = create_service.call_args.args[-1]
     assert service_request.model_deployer_id == model_deployer_id
+
+
+def test_create_service_forwards_previous_service_id(
+    clean_client: Client, mocker: MockerFixture
+) -> None:
+    """Tests that the previous service ID is sent to the store.
+
+    Args:
+        clean_client: Client backed by an isolated SQLite database.
+        mocker: Fixture for observing the store create request.
+    """
+    create_service = mocker.patch.object(
+        type(clean_client.zen_store), "create_service"
+    )
+    previous_service_id = uuid4()
+
+    clean_client.create_service(
+        config=ServiceConfig(name="service"),
+        service_type=ServiceType(
+            type="model-serving", flavor="test", name="test"
+        ),
+        previous_service_id=previous_service_id,
+    )
+
+    service_request = create_service.call_args.args[-1]
+    assert service_request.previous_service_id == previous_service_id

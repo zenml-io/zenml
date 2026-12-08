@@ -51,6 +51,16 @@ def upgrade() -> None:
             ["id"],
             ondelete="SET NULL",
         )
+        batch_op.add_column(
+            sa.Column("previous_service_id", sa.Uuid(), nullable=True)
+        )
+        batch_op.create_foreign_key(
+            "fk_service_previous_service_id_service",
+            "service",
+            ["previous_service_id"],
+            ["id"],
+            ondelete="SET NULL",
+        )
 
     op.create_table(
         "model_version_stage_transition",
@@ -103,6 +113,11 @@ def downgrade() -> None:
     op.drop_table("model_version_stage_transition")
 
     with op.batch_alter_table("service", schema=None) as batch_op:
+        batch_op.drop_constraint(
+            "fk_service_previous_service_id_service",
+            type_="foreignkey",
+        )
+        batch_op.drop_column("previous_service_id")
         batch_op.drop_constraint(
             "fk_service_model_deployer_id_stack_component",
             type_="foreignkey",
