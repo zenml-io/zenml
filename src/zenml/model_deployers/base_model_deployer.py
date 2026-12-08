@@ -204,6 +204,7 @@ class BaseModelDeployer(StackComponent, ABC):
             model_version_id=get_model_version_id_if_exists(
                 config.model_name, config.model_version
             ),
+            pipeline_run_id=get_pipeline_run_id_if_in_step(),
         )
         try:
             service = self.perform_deploy_model(
@@ -618,4 +619,17 @@ def get_model_version_id_if_exists(
                 model_name_or_id=model_name,
                 model_version_name_or_number_or_id=model_version,
             ).id
+    return None
+
+
+def get_pipeline_run_id_if_in_step() -> Optional[UUID]:
+    """Get the pipeline run id if called from inside a step.
+
+    Returns:
+        The pipeline run id if called from inside a step.
+    """
+    from zenml.steps.step_context import StepContext
+
+    if step_context := StepContext.get():
+        return step_context.pipeline_run.id
     return None

@@ -1729,6 +1729,7 @@ class Client(metaclass=ClientMetaClass):
         config: "ServiceConfig",
         service_type: ServiceType,
         model_version_id: Optional[UUID] = None,
+        pipeline_run_id: Optional[UUID] = None,
     ) -> ServiceResponse:
         """Registers a service.
 
@@ -1736,6 +1737,8 @@ class Client(metaclass=ClientMetaClass):
             config: The configuration of the service.
             service_type: The type of the service.
             model_version_id: The ID of the model version to associate with the
+                service.
+            pipeline_run_id: The ID of the pipeline run to associate with the
                 service.
 
         Returns:
@@ -1747,6 +1750,7 @@ class Client(metaclass=ClientMetaClass):
             config=config.model_dump(),
             project=self.active_project.id,
             model_version_id=model_version_id,
+            pipeline_run_id=pipeline_run_id,
             artifact_version_id=config.artifact_version_id,
         )
         # Register the service
