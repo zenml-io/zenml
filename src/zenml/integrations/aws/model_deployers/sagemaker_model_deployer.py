@@ -24,10 +24,12 @@ import boto3
 from zenml.analytics.enums import AnalyticsEvent
 from zenml.analytics.utils import track_handler
 from zenml.client import Client
+from zenml.config.base_settings import BaseSettings
 from zenml.enums import ServiceState
 from zenml.integrations.aws.flavors.sagemaker_model_deployer_flavor import (
     SagemakerModelDeployerConfig,
     SagemakerModelDeployerFlavor,
+    SagemakerModelDeployerSettings,
 )
 from zenml.integrations.aws.services.sagemaker_deployment import (
     SagemakerDeploymentService,
@@ -67,6 +69,30 @@ class SagemakerModelDeployer(BaseModelDeployer):
             The configuration.
         """
         return cast(SagemakerModelDeployerConfig, self._config)
+
+    @property
+    def settings_class(self) -> Optional[Type["BaseSettings"]]:
+        """Settings class for the SageMaker model deployer.
+
+        Returns:
+            The settings class.
+        """
+        return SagemakerModelDeployerSettings
+
+    def _get_deployment_settings(self) -> SagemakerModelDeployerSettings:
+        """Get the settings of the current step or the model deployer config.
+
+        Returns:
+            The deployment settings.
+        """
+        from zenml.steps.step_context import StepContext
+
+        if step_context := StepContext.get():
+            return cast(
+                SagemakerModelDeployerSettings,
+                self.get_settings(step_context.step_run),
+            )
+        return self.config
 
     def get_boto_session(self) -> boto3.Session:
         """Get an authenticated boto3 session.
@@ -195,8 +221,16 @@ class SagemakerModelDeployer(BaseModelDeployer):
         Returns:
             The deployment Service object.
         """
-        config = cast(SagemakerServiceConfig, config).model_copy(
-            update={"model_deployer_id": self.id}
+        config = cast(SagemakerServiceConfig, config)
+        settings = self._get_deployment_settings()
+        config = config.model_copy(
+            update={
+                "model_deployer_id": self.id,
+                "instance_type": config.instance_type
+                or settings.instance_type,
+                "initial_instance_count": config.initial_instance_count
+                or settings.initial_instance_count,
+            }
         )
         client = Client()
         previous_service_id = None

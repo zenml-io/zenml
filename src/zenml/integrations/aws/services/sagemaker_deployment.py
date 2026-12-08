@@ -59,15 +59,17 @@ class SagemakerServiceConfig(ServiceConfig):
     Attributes:
         image_uri: URI of the serving container image.
         model_data_url: S3 URI of the `model.tar.gz` archive.
-        instance_type: Instance type of the endpoint instances.
-        initial_instance_count: Number of endpoint instances.
+        instance_type: Instance type of the endpoint instances. Defaults to
+            the setting of the model deployer.
+        initial_instance_count: Number of endpoint instances. Defaults to the
+            setting of the model deployer.
         environment: Environment variables of the serving container.
     """
 
     image_uri: Optional[str] = None
     model_data_url: Optional[str] = None
-    instance_type: str = "ml.m5.large"
-    initial_instance_count: int = 1
+    instance_type: Optional[str] = None
+    initial_instance_count: Optional[int] = None
     environment: Dict[str, str] = Field(default_factory=dict)
 
     @property
