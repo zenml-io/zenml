@@ -28,6 +28,7 @@ from typing import (
     Iterator,
     List,
     Optional,
+    Protocol,
     Tuple,
     Type,
     Union,
@@ -55,7 +56,7 @@ from zenml.sandboxes import (
 from zenml.steps.step_context import StepContext
 
 if TYPE_CHECKING:
-    from boxd import ExecStream
+    from boxd import OutputChunk
     from boxd.models import Machine
 
 logger = get_logger(__name__)
@@ -87,6 +88,24 @@ _STREAM_BUFFER_MAX_LINES = 100_000
 _FILE_CHUNK_BYTES = 1024 * 1024
 
 
+class _ExecStream(Protocol):
+    """The part of the boxd SDK's `ExecStream` that a process uses."""
+
+    @property
+    def exit_code(self) -> Optional[int]:
+        """Exit code of the command, set once the stream is exhausted."""
+
+    def iter_chunks(self) -> Iterator["OutputChunk"]:
+        """Iterate the command's output, tagged with its stream.
+
+        Returns:
+            An iterator over output chunks.
+        """
+
+    def close(self) -> None:
+        """Cancel the call, terminating the command's process group."""
+
+
 def _split_lines(text: str, buffer: str) -> Tuple[List[str], str]:
     """Split decoded output into complete lines and a trailing remainder.
 
@@ -114,7 +133,7 @@ class BoxdSandboxProcess(SandboxProcess):
     def __init__(
         self,
         session: "BoxdSandboxSession",
-        open_stream: Callable[[], "ExecStream"],
+        open_stream: Callable[[], _ExecStream],
         started_at: float,
     ) -> None:
         """Start the command and the thread that reads its output.
@@ -201,7 +220,7 @@ class BoxdSandboxProcess(SandboxProcess):
         try:
             while True:
                 try:
-                    for chunk in self._stream.iter_chunks():  # type: ignore[no-untyped-call]
+                    for chunk in self._stream.iter_chunks():
                         received_output = True
                         text = decoders[chunk.is_stderr].decode(chunk.data)
                         lines, buffers[chunk.is_stderr] = _split_lines(
@@ -404,8 +423,8 @@ class BoxdSandboxSession(SandboxSession):
         self._log_command(command)
         exec_env = {**self._environment, **(env or {})}
 
-        def open_stream() -> "ExecStream":
-            return self._client.machines.stream_exec(
+        def open_stream() -> _ExecStream:
+            stream: _ExecStream = self._client.machines.stream_exec(
                 self.id,
                 command=command,
                 env=exec_env or None,
@@ -413,6 +432,7 @@ class BoxdSandboxSession(SandboxSession):
                 close_stdin=True,
                 region=self._region,
             )
+            return stream
 
         started_at = time.time()
         try:

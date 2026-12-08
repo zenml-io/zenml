@@ -165,7 +165,7 @@ class TestSplitLines:
         assert _split_lines("a\nb\nc", "") == (["a\n", "b\n"], "c")
 
     def test_joins_buffer_across_chunks(self) -> None:
-        assert _split_lines("lo\n", "hel") == (["hello\n"], "")
+        assert _split_lines("rld\n", "wo") == (["world\n"], "")
 
 
 class TestBoxdSandboxProcess:
