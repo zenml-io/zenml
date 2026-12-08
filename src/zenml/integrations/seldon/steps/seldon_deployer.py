@@ -136,6 +136,7 @@ def seldon_model_deployer_step(
             served_model_uri = model_uri
 
         service_config.model_uri = served_model_uri
+        service_config.artifact_version_id = model.id
         return service_config
 
     # fetch existing services with same pipeline name, step name and
@@ -307,6 +308,7 @@ def seldon_custom_model_deployer_step(
     # prepare the service configuration for the deployment
     service_config = service_config.model_copy()
     service_config.model_uri = served_model_uri
+    service_config.artifact_version_id = model.id
 
     # create the specification for the custom deployment
     service_config.spec = create_seldon_core_custom_spec(
