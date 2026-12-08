@@ -32,7 +32,10 @@ from zenml.integrations.aws.services import (
     SagemakerDeploymentService,
     SagemakerServiceConfig,
 )
-from zenml.integrations.aws.steps import sagemaker_packagers
+from zenml.integrations.aws.steps import (
+    sagemaker_deployer,
+    sagemaker_packagers,
+)
 
 
 def _not_found_error() -> ClientError:
@@ -729,3 +732,27 @@ def test_xgboost_packager_step_unsupported_model():
         sagemaker_packagers.sagemaker_xgboost_packager_step.entrypoint(
             object()
         )
+
+
+def test_model_deployer_step_links_model_artifact():
+    """Tests that the deployer step links the model artifact."""
+    model_deployer = MagicMock()
+    model = MagicMock()
+
+    with (
+        patch.object(
+            SagemakerModelDeployer,
+            "get_active_model_deployer",
+            return_value=model_deployer,
+        ),
+        patch.object(sagemaker_deployer, "get_step_context"),
+    ):
+        sagemaker_deployer.sagemaker_model_deployer_step.entrypoint(
+            service_config=SagemakerServiceConfig(model_name="model"),
+            model=model,
+            model_data_url="s3://bucket/model.tar.gz",
+            image_uri="image",
+        )
+
+    deployed_config = model_deployer.deploy_model.call_args.args[0]
+    assert deployed_config.artifact_version_id == model.id
