@@ -72,6 +72,8 @@ def sagemaker_model_deployer_step(
     }
     if model_data_url:
         update["model_data_url"] = model_data_url
+    if model_data_artifacts := context.inputs.get("model_data_url"):
+        update["artifact_version_id"] = model_data_artifacts[0].id
     if image_uri:
         update["image_uri"] = image_uri
     if environment:
