@@ -32,6 +32,23 @@ zenml model-deployer register <MODEL_DEPLOYER_NAME> --flavor=sagemaker \
 
 * `role` is the IAM role ARN that SageMaker assumes to pull the serving image and the model archive.
 * `bucket` is the S3 bucket where the packaging steps upload model archives. If you leave it out, the default SageMaker bucket `sagemaker-{region}-{aws-account-id}` is used.
+* `instance_type` and `initial_instance_count` are the defaults for deployments that don't set them in their service config. They default to `ml.m5.large` and `1`.
+
+You can override `instance_type` and `initial_instance_count` for a pipeline or step through settings:
+
+```python
+from zenml.integrations.aws.flavors import SagemakerModelDeployerSettings
+
+@pipeline(
+    settings={
+        "model_deployer": SagemakerModelDeployerSettings(
+            instance_type="ml.t2.medium"
+        )
+    }
+)
+def sagemaker_deployment_pipeline():
+    ...
+```
 
 The model deployer authenticates with AWS through an [AWS Service Connector](https://docs.zenml.io/how-to/infrastructure-deployment/auth-management/aws-service-connector). Link one to the model deployer, or the default AWS credentials of the environment are used:
 
@@ -52,8 +69,8 @@ Use the `sagemaker_model_deployer_step` to deploy a model. It takes a `Sagemaker
 * `model_name`: the name of the model in ZenML.
 * `image_uri`: the URI of the serving container image.
 * `model_data_url`: the S3 URI of the `model.tar.gz` archive.
-* `instance_type`: the instance type of the endpoint instances, for example `ml.m5.large`.
-* `initial_instance_count`: the number of endpoint instances.
+* `instance_type`: the instance type of the endpoint instances, for example `ml.m5.large`. Defaults to the setting of the model deployer.
+* `initial_instance_count`: the number of endpoint instances. Defaults to the setting of the model deployer.
 * `environment`: environment variables of the serving container.
 
 Each model has one endpoint per model deployer. Its name is derived from the `zenml-` prefix, the model name and the first 8 characters of the model deployer ID, so the prediction URL stays the same across deployments. Every deployment is a separate model server with its own SageMaker model and endpoint configuration. Deploying switches the endpoint to the new model server without downtime, and the previous model servers of the endpoint stay as inactive history. Deploying an earlier configuration again switches the endpoint back to its existing model server.

@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Optional, Type
 
 from pydantic import Field
 
+from zenml.config.base_settings import BaseSettings
 from zenml.integrations.aws import (
     AWS_RESOURCE_TYPE,
     AWS_SAGEMAKER_MODEL_DEPLOYER_FLAVOR,
@@ -31,7 +32,25 @@ if TYPE_CHECKING:
     from zenml.integrations.aws.model_deployers import SagemakerModelDeployer
 
 
-class SagemakerModelDeployerConfig(BaseModelDeployerConfig):
+class SagemakerModelDeployerSettings(BaseSettings):
+    """Settings for the SageMaker model deployer."""
+
+    instance_type: str = Field(
+        "ml.m5.large",
+        description="Instance type of the endpoint instances used for "
+        "deployments that do not set an instance type. "
+        "Example: 'ml.m5.xlarge'",
+    )
+    initial_instance_count: int = Field(
+        1,
+        description="Number of endpoint instances used for deployments that "
+        "do not set an instance count.",
+    )
+
+
+class SagemakerModelDeployerConfig(
+    BaseModelDeployerConfig, SagemakerModelDeployerSettings
+):
     """Config for the SageMaker model deployer."""
 
     role: str = Field(

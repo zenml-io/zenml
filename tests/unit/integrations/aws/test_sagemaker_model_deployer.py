@@ -50,13 +50,14 @@ def _not_found_error() -> ClientError:
     )
 
 
-def _model_deployer() -> SagemakerModelDeployer:
+def _model_deployer(**config_kwargs: Any) -> SagemakerModelDeployer:
     return SagemakerModelDeployer(
         name="sagemaker",
         id=uuid4(),
         config=SagemakerModelDeployerConfig(
             role="arn:aws:iam::123456789012:role/sagemaker",
             bucket="bucket",
+            **config_kwargs,
         ),
         flavor="sagemaker",
         type=StackComponentType.MODEL_DEPLOYER,
@@ -359,10 +360,14 @@ def _existing_service(
     return SagemakerDeploymentService(
         uuid=uuid4(),
         config=SagemakerServiceConfig(
-            model_name=model_name,
-            image_uri="image",
-            model_deployer_id=model_deployer.id,
-            **config_kwargs,
+            **{
+                "model_name": model_name,
+                "image_uri": "image",
+                "model_deployer_id": model_deployer.id,
+                "instance_type": "ml.m5.large",
+                "initial_instance_count": 1,
+                **config_kwargs,
+            }
         ),
     )
 
@@ -588,6 +593,67 @@ def test_deploy_model_links_previous_service():
         create_service.call_args.kwargs["previous_service_id"]
         == active_service.uuid
     )
+
+
+def _deployed_config(
+    model_deployer: SagemakerModelDeployer, config: SagemakerServiceConfig
+) -> SagemakerServiceConfig:
+    with (
+        patch.object(
+            SagemakerModelDeployer, "find_model_server", return_value=[]
+        ),
+        patch.object(
+            SagemakerModelDeployer,
+            "perform_deploy_model",
+            return_value=_existing_service(model_deployer),
+        ),
+        patch.object(SagemakerModelDeployer, "_deactivate_other_services"),
+        patch(
+            "zenml.integrations.aws.model_deployers.sagemaker_model_deployer.Client"
+        ) as client,
+        patch(
+            "zenml.integrations.aws.model_deployers.sagemaker_model_deployer.get_model_version_id_if_exists",
+            return_value=None,
+        ),
+    ):
+        model_deployer.deploy_model(
+            config, service_type=SagemakerDeploymentService.SERVICE_TYPE
+        )
+
+    return client.return_value.create_service.call_args.kwargs["config"]
+
+
+def test_deploy_model_uses_deployer_instance_defaults():
+    """Tests that unset instance settings default to the deployer config."""
+    model_deployer = _model_deployer(
+        instance_type="ml.t2.medium", initial_instance_count=2
+    )
+
+    deployed_config = _deployed_config(
+        model_deployer,
+        SagemakerServiceConfig(model_name="model", image_uri="image"),
+    )
+
+    assert deployed_config.instance_type == "ml.t2.medium"
+    assert deployed_config.initial_instance_count == 2
+
+
+def test_deploy_model_keeps_service_instance_settings():
+    """Tests that instance settings of the service config take precedence."""
+    model_deployer = _model_deployer(instance_type="ml.t2.medium")
+
+    deployed_config = _deployed_config(
+        model_deployer,
+        SagemakerServiceConfig(
+            model_name="model",
+            image_uri="image",
+            instance_type="ml.m5.xlarge",
+            initial_instance_count=3,
+        ),
+    )
+
+    assert deployed_config.instance_type == "ml.m5.xlarge"
+    assert deployed_config.initial_instance_count == 3
 
 
 def test_upload_model_archive_layout(tmp_path):

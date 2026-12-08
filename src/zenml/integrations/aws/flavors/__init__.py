@@ -28,6 +28,7 @@ from zenml.integrations.aws.flavors.aws_image_builder_flavor import (
 from zenml.integrations.aws.flavors.sagemaker_model_deployer_flavor import (
     SagemakerModelDeployerConfig,
     SagemakerModelDeployerFlavor,
+    SagemakerModelDeployerSettings,
 )
 from zenml.integrations.aws.flavors.sagemaker_orchestrator_flavor import (
     SagemakerOrchestratorConfig,
@@ -51,4 +52,5 @@ __all__ = [
     "SagemakerOrchestratorConfig",
     "SagemakerModelDeployerFlavor",
     "SagemakerModelDeployerConfig",
+    "SagemakerModelDeployerSettings",
 ]
