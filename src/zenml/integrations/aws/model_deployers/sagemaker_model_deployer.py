@@ -199,9 +199,13 @@ class SagemakerModelDeployer(BaseModelDeployer):
             update={"model_deployer_id": self.id}
         )
         client = Client()
+        previous_service_id = None
         for existing_service in self._find_endpoint_services(
             config.endpoint_name, service_type
         ):
+            if existing_service.admin_state == ServiceState.ACTIVE:
+                previous_service_id = existing_service.uuid
+
             if existing_service.config.model_dump(
                 exclude={"name"}
             ) == config.model_dump(exclude={"name"}):
@@ -226,6 +230,7 @@ class SagemakerModelDeployer(BaseModelDeployer):
                 config.model_name, config.model_version
             ),
             pipeline_run_id=get_pipeline_run_id_if_in_step(),
+            previous_service_id=previous_service_id,
         )
         try:
             service = self.perform_deploy_model(
