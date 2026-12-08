@@ -109,6 +109,7 @@ Every value you put in a Session's environment (`sandbox_environment`) is **read
 
 - **[Local](local.md)** — subprocess-based; **no isolation**; built-in. Intended for examples, unit tests, and development against the abstraction.
 - **[Kubernetes](kubernetes.md)** — pod-backed sessions executed through Kubernetes exec.
+- **[boxd](boxd.md)**: sessions in boxd VMs, with snapshots and forks that keep memory and running processes.
 
 ## Develop a custom Sandbox
 
