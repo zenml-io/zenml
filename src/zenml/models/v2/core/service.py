@@ -109,6 +109,10 @@ class ServiceRequest(ProjectScopedRequest):
         default=None,
         title="The pipeline run id linked to the service.",
     )
+    artifact_version_id: Optional[UUID] = Field(
+        default=None,
+        title="The artifact version id served by the service.",
+    )
 
     # TODO: In Pydantic v2, the `model_` is a protected namespaces for all
     #  fields defined under base models. If not handled, this raises a warning.
@@ -198,6 +202,10 @@ class ServiceResponseBody(ProjectScopedResponseBody):
     state: Optional[ServiceState] = Field(
         default=None,
         title="The current state of the service.",
+    )
+    artifact_version_id: Optional[UUID] = Field(
+        default=None,
+        title="The artifact version id served by the service.",
     )
 
 
@@ -384,6 +392,15 @@ class ServiceResponse(
         return self.get_body().state
 
     @property
+    def artifact_version_id(self) -> Optional[UUID]:
+        """The `artifact_version_id` property.
+
+        Returns:
+            the value of the property.
+        """
+        return self.get_body().artifact_version_id
+
+    @property
     def pipeline_run(self) -> Optional["PipelineRunResponse"]:
         """The `pipeline_run` property.
 
@@ -465,6 +482,11 @@ class ServiceFilter(ProjectScopedFilter):
     pipeline_run_id: UUIDFilterOption = Field(
         default=None,
         description="By the pipeline run this service is attached to.",
+        union_mode="left_to_right",
+    )
+    artifact_version_id: UUIDFilterOption = Field(
+        default=None,
+        description="By the artifact version this service serves.",
         union_mode="left_to_right",
     )
 

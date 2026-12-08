@@ -29,7 +29,11 @@ from pydantic import Field
 
 from zenml.constants import SORT_BY_LATEST_VERSION_KEY, STR_FIELD_MAX_LENGTH
 from zenml.models.v2.base.base import BaseUpdate
-from zenml.models.v2.base.filter import StringFilterOption
+from zenml.models.v2.base.filter import (
+    FilterGenerator,
+    StringFilterOption,
+    UUIDFilterOption,
+)
 from zenml.models.v2.base.scoped import (
     ProjectScopedFilter,
     ProjectScopedRequest,
@@ -42,6 +46,8 @@ from zenml.models.v2.base.scoped import (
 from zenml.models.v2.core.tag import TagResponse
 
 if TYPE_CHECKING:
+    from sqlalchemy.sql.elements import ColumnElement
+
     from zenml.models.v2.core.artifact_version import ArtifactVersionResponse
     from zenml.zen_stores.schemas import BaseSchema
 
@@ -193,6 +199,7 @@ class ArtifactFilter(ProjectScopedFilter, TaggableFilter):
     FILTER_EXCLUDE_FIELDS: ClassVar[List[str]] = [
         *ProjectScopedFilter.FILTER_EXCLUDE_FIELDS,
         *TaggableFilter.FILTER_EXCLUDE_FIELDS,
+        "model_version_id",
     ]
     CUSTOM_SORTING_OPTIONS: ClassVar[List[str]] = [
         *ProjectScopedFilter.CUSTOM_SORTING_OPTIONS,
@@ -211,6 +218,62 @@ class ArtifactFilter(ProjectScopedFilter, TaggableFilter):
 
     name: StringFilterOption = None
     has_custom_name: Optional[bool] = None
+    model_version_id: UUIDFilterOption = Field(
+        default=None,
+        description="ID of a model version that is associated with a version "
+        "of this artifact.",
+        union_mode="left_to_right",
+    )
+
+    def get_custom_filters(
+        self, table: Type["AnySchema"]
+    ) -> List["ColumnElement[bool]"]:
+        """Get custom filters.
+
+        Args:
+            table: The query table.
+
+        Returns:
+            A list of custom filters.
+        """
+        custom_filters = super().get_custom_filters(table)
+
+        from sqlmodel import col, select
+
+        from zenml.zen_stores.schemas import (
+            ArtifactSchema,
+            ArtifactVersionSchema,
+            ModelVersionArtifactSchema,
+        )
+
+        if self.model_version_id:
+            model_version_filters = (
+                self.model_version_id
+                if isinstance(self.model_version_id, list)
+                else [self.model_version_id]
+            )
+            for model_version_filter in model_version_filters:
+                value, operator = self._resolve_operator(model_version_filter)
+                artifact_ids = (
+                    select(ArtifactVersionSchema.artifact_id)
+                    .join(
+                        ModelVersionArtifactSchema,
+                        col(ModelVersionArtifactSchema.artifact_version_id)
+                        == col(ArtifactVersionSchema.id),
+                    )
+                    .where(
+                        FilterGenerator(ModelVersionArtifactSchema)
+                        .define_filter(
+                            column="model_version_id",
+                            value=value,
+                            operator=operator,
+                        )
+                        .generate_query_conditions(ModelVersionArtifactSchema)
+                    )
+                )
+                custom_filters.append(col(ArtifactSchema.id).in_(artifact_ids))
+
+        return custom_filters
 
     def apply_sorting(
         self,

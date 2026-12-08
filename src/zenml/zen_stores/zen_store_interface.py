@@ -79,6 +79,8 @@ from zenml.models import (
     ModelVersionPipelineRunResponse,
     ModelVersionRequest,
     ModelVersionResponse,
+    ModelVersionStageTransitionFilter,
+    ModelVersionStageTransitionResponse,
     ModelVersionUpdate,
     OAuthDeviceFilter,
     OAuthDeviceResponse,
@@ -3381,6 +3383,27 @@ class ZenStoreInterface(ResourcePoolsStoreInterface, ABC):
 
         Raises:
             KeyError: specified ID not found.
+        """
+
+    # -------------------- Model Version Stage Transitions --------------------
+
+    @abstractmethod
+    def list_model_version_stage_transitions(
+        self,
+        model_version_stage_transition_filter_model: ModelVersionStageTransitionFilter,
+        hydrate: bool = False,
+    ) -> Page[ModelVersionStageTransitionResponse]:
+        """List all model version stage transitions matching the given filter criteria.
+
+        Args:
+            model_version_stage_transition_filter_model: All filter parameters
+                including pagination params.
+            hydrate: Flag deciding whether to hydrate the output model(s)
+                by including metadata fields in the response.
+
+        Returns:
+            A page of all model version stage transitions matching the filter
+            criteria.
         """
 
     # -------------------- Tags --------------------

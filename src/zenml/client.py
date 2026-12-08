@@ -133,6 +133,8 @@ from zenml.models import (
     ModelVersionPipelineRunResponse,
     ModelVersionRequest,
     ModelVersionResponse,
+    ModelVersionStageTransitionFilter,
+    ModelVersionStageTransitionResponse,
     ModelVersionUpdate,
     OAuthDeviceFilter,
     OAuthDeviceResponse,
@@ -1745,6 +1747,7 @@ class Client(metaclass=ClientMetaClass):
             config=config.model_dump(),
             project=self.active_project.id,
             model_version_id=model_version_id,
+            artifact_version_id=config.artifact_version_id,
         )
         # Register the service
         return self.zen_store.create_service(service_request)
@@ -1823,6 +1826,7 @@ class Client(metaclass=ClientMetaClass):
         pipeline_step_name: StringFilterOption = None,
         model_version_id: UUIDFilterOption = None,
         config: Optional[Dict[str, Any]] = None,
+        artifact_version_id: UUIDFilterOption = None,
     ) -> Page[ServiceResponse]:
         """List all services.
 
@@ -1848,6 +1852,8 @@ class Client(metaclass=ClientMetaClass):
             model_version_id: Use the model version id for filtering
             config: Use the config for filtering
             pipeline_run_id: Use the pipeline run id for filtering
+            artifact_version_id: Use the served artifact version id for
+                filtering
 
         Returns:
             The Service response page.
@@ -1871,6 +1877,7 @@ class Client(metaclass=ClientMetaClass):
             model_version_id=model_version_id,
             pipeline_run_id=pipeline_run_id,
             config=dict_to_bytes(config) if config else None,
+            artifact_version_id=artifact_version_id,
         )
         return self.zen_store.list_services(
             filter_model=service_filter_model, hydrate=hydrate
@@ -5822,6 +5829,7 @@ class Client(metaclass=ClientMetaClass):
         project: Optional[Union[str, UUID]] = None,
         hydrate: bool = False,
         tags: StringFilterOption = None,
+        model_version_id: UUIDFilterOption = None,
     ) -> Page[ArtifactResponse]:
         """Get a list of artifacts.
 
@@ -5840,6 +5848,8 @@ class Client(metaclass=ClientMetaClass):
             hydrate: Flag deciding whether to hydrate the output model(s)
                 by including metadata fields in the response.
             tags: Tags to filter by.
+            model_version_id: Filter by the ID of a model version that is
+                associated with a version of the artifact.
 
         Returns:
             A list of artifacts.
@@ -5857,6 +5867,7 @@ class Client(metaclass=ClientMetaClass):
             tags=tags,
             user=user,
             project=project or self.active_project.id,
+            model_version_id=model_version_id,
         )
         return self.zen_store.list_artifacts(
             artifact_filter_model,
@@ -8434,6 +8445,7 @@ class Client(metaclass=ClientMetaClass):
         hydrate: bool = False,
         tags: StringFilterOption = None,
         project: Optional[Union[str, UUID]] = None,
+        producer_run_id: UUIDFilterOption = None,
     ) -> Page[ModelVersionResponse]:
         """Get model versions by filter from Model Control Plane.
 
@@ -8457,6 +8469,8 @@ class Client(metaclass=ClientMetaClass):
                 by including metadata fields in the response.
             tags: Tags to filter by.
             project: The project name/ID to filter by.
+            producer_run_id: ID of the pipeline run that created the model
+                version.
 
         Returns:
             A page object with all model versions.
@@ -8490,6 +8504,7 @@ class Client(metaclass=ClientMetaClass):
             user=user,
             model=model,
             project=project or self.active_project.id,
+            producer_run_id=producer_run_id,
         )
 
         return self.zen_store.list_model_versions(
@@ -8707,6 +8722,74 @@ class Client(metaclass=ClientMetaClass):
                 model_version_id=model_version_id,
                 pipeline_run_id=pipeline_run_id,
                 pipeline_run_name=pipeline_run_name,
+                user=user,
+            ),
+            hydrate=hydrate,
+        )
+
+    #################################################
+    # Model Version Stage Transitions
+    #
+    # Only view capabilities are exposed via client.
+    #################################################
+
+    def list_model_version_stage_transitions(
+        self,
+        sort_by: str = "created",
+        page: int = PAGINATION_STARTING_PAGE,
+        size: int = PAGE_SIZE_DEFAULT,
+        logical_operator: LogicalOperators = LogicalOperators.AND,
+        id: UUIDFilterOption = None,
+        created: DatetimeFilterOption = None,
+        updated: DatetimeFilterOption = None,
+        model_id: UUIDFilterOption = None,
+        model_version_id: UUIDFilterOption = None,
+        from_stage: StringFilterOption = None,
+        to_stage: StringFilterOption = None,
+        replaced_model_version_id: UUIDFilterOption = None,
+        project: Optional[Union[str, UUID]] = None,
+        user: UUIDFilterOption = None,
+        hydrate: bool = False,
+    ) -> Page[ModelVersionStageTransitionResponse]:
+        """Get all model version stage transitions by filter.
+
+        Args:
+            sort_by: The column to sort by
+            page: The page of items
+            size: The maximum size of all pages
+            logical_operator: Which logical operator to use [and, or]
+            id: Use the id of stage transitions to filter by.
+            created: Use to filter by time of creation
+            updated: Use the last updated date for filtering
+            model_id: Use the model id for filtering
+            model_version_id: Use the model version id for filtering
+            from_stage: Use the stage before the transition for filtering
+            to_stage: Use the stage after the transition for filtering
+            replaced_model_version_id: Use the replaced model version id for
+                filtering
+            project: The project name/ID to filter by.
+            user: Filter by user name or ID.
+            hydrate: Flag deciding whether to hydrate the output model(s)
+                by including metadata fields in the response
+
+        Returns:
+            A page of all model version stage transitions.
+        """
+        return self.zen_store.list_model_version_stage_transitions(
+            ModelVersionStageTransitionFilter(
+                sort_by=sort_by,
+                logical_operator=logical_operator,
+                page=page,
+                size=size,
+                id=id,
+                created=created,
+                updated=updated,
+                model_id=model_id,
+                model_version_id=model_version_id,
+                from_stage=from_stage,
+                to_stage=to_stage,
+                replaced_model_version_id=replaced_model_version_id,
+                project=project or self.active_project.id,
                 user=user,
             ),
             hydrate=hydrate,

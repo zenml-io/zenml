@@ -85,6 +85,7 @@ from zenml.constants import (
     LOGS,
     MODEL_VERSION_ARTIFACTS,
     MODEL_VERSION_PIPELINE_RUNS,
+    MODEL_VERSION_STAGE_TRANSITIONS,
     MODEL_VERSIONS,
     MODELS,
     PIPELINE_BUILDS,
@@ -208,6 +209,8 @@ from zenml.models import (
     ModelVersionPipelineRunResponse,
     ModelVersionRequest,
     ModelVersionResponse,
+    ModelVersionStageTransitionFilter,
+    ModelVersionStageTransitionResponse,
     ModelVersionUpdate,
     OAuthDeviceFilter,
     OAuthDeviceResponse,
@@ -4505,6 +4508,32 @@ class RestZenStore(BaseZenStore):
         self._delete_resource(
             resource_id=model_version_pipeline_run_link_name_or_id,
             route=f"{MODEL_VERSIONS}/{model_version_id}{RUNS}",
+        )
+
+    # -------------------- Model Version Stage Transitions --------------------
+
+    def list_model_version_stage_transitions(
+        self,
+        model_version_stage_transition_filter_model: ModelVersionStageTransitionFilter,
+        hydrate: bool = False,
+    ) -> Page[ModelVersionStageTransitionResponse]:
+        """List all model version stage transitions matching the given filter criteria.
+
+        Args:
+            model_version_stage_transition_filter_model: All filter parameters
+                including pagination params.
+            hydrate: Flag deciding whether to hydrate the output model(s)
+                by including metadata fields in the response.
+
+        Returns:
+            A page of all model version stage transitions matching the filter
+            criteria.
+        """
+        return self._list_paginated_resources(
+            route=MODEL_VERSION_STAGE_TRANSITIONS,
+            response_model=ModelVersionStageTransitionResponse,
+            filter_model=model_version_stage_transition_filter_model,
+            params={"hydrate": hydrate},
         )
 
     # ---------------------------- Devices ----------------------------
