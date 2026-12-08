@@ -38,6 +38,7 @@ from zenml.model_deployers.base_model_deployer import (
     DEFAULT_DEPLOYMENT_START_STOP_TIMEOUT,
     BaseModelDeployerFlavor,
     get_model_version_id_if_exists,
+    get_pipeline_run_id_if_in_step,
 )
 from zenml.models.v2.misc.service import ServiceType
 from zenml.services import BaseService, ServiceConfig
@@ -181,6 +182,7 @@ class SagemakerModelDeployer(BaseModelDeployer):
             model_version_id=get_model_version_id_if_exists(
                 config.model_name, config.model_version
             ),
+            pipeline_run_id=get_pipeline_run_id_if_in_step(),
         )
         try:
             service = self.perform_deploy_model(
