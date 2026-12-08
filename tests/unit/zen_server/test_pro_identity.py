@@ -218,7 +218,7 @@ def test_unowned_server_refuses_sign_in_and_organization_scoped_work(
             "authorize",
             f"https://api.example.com/workspaces/{pro_server.workspace_id}"
             "/authorize",
-            None,
+            f"server_id={pro_server.workspace_id}",
         )
     ]
     assert pro_server.store.list_users(UserFilter()).total == users_before

@@ -767,18 +767,13 @@ def authenticate_external_user(
     user_info_url = config.external_user_info_url
     headers = {"Authorization": "Bearer " + external_access_token}
     headers.update(get_zenml_headers())
-    # The ZenML Pro URL names the workspace in its path.
-    params = (
-        None
-        if config.is_pro_server
-        else urlencode(dict(server_id=str(config.get_external_server_id())))
-    )
+    query_params = dict(server_id=str(config.get_external_server_id()))
 
     try:
         auth_response = requests.get(
             user_info_url,
             headers=headers,
-            params=params,
+            params=urlencode(query_params),
             timeout=EXTERNAL_AUTHENTICATOR_TIMEOUT,
         )
     except Exception as e:
@@ -1040,8 +1035,7 @@ def _ensure_pro_identity(reported: Optional[Any]) -> None:
             "The ZenML Pro API reported an invalid workspace identity."
         ) from None
 
-    store = zen_store()
-    workspace_id = store.get_pro_config().workspace_id
+    workspace_id = server_config().get_external_server_id()
     if identity.workspace_id != workspace_id:
         logger.error(
             f"The ZenML Pro API authorized workspace {identity.workspace_id} "
@@ -1051,7 +1045,7 @@ def _ensure_pro_identity(reported: Optional[Any]) -> None:
             "The ZenML Pro API authorized another workspace."
         )
 
-    store.learn_pro_identity(identity)
+    zen_store().learn_pro_identity(identity)
 
 
 def _refuse_local_credentials_without_owner() -> None:
