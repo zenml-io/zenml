@@ -550,6 +550,46 @@ def test_deploy_model_links_service_to_pipeline_run():
     )
 
 
+def test_deploy_model_links_previous_service():
+    """Tests that a deployment links the service that served the endpoint."""
+    model_deployer = _model_deployer()
+    config = SagemakerServiceConfig(model_name="model", image_uri="new-image")
+    active_service = _existing_service(model_deployer)
+    active_service.admin_state = ServiceState.ACTIVE
+    inactive_service = _existing_service(model_deployer, instance_type="old")
+    inactive_service.admin_state = ServiceState.INACTIVE
+
+    with (
+        patch.object(
+            SagemakerModelDeployer,
+            "find_model_server",
+            return_value=[inactive_service, active_service],
+        ),
+        patch.object(
+            SagemakerModelDeployer,
+            "perform_deploy_model",
+            return_value=_existing_service(model_deployer),
+        ),
+        patch.object(SagemakerModelDeployer, "_deactivate_other_services"),
+        patch(
+            "zenml.integrations.aws.model_deployers.sagemaker_model_deployer.Client"
+        ) as client,
+        patch(
+            "zenml.integrations.aws.model_deployers.sagemaker_model_deployer.get_model_version_id_if_exists",
+            return_value=None,
+        ),
+    ):
+        model_deployer.deploy_model(
+            config, service_type=SagemakerDeploymentService.SERVICE_TYPE
+        )
+
+    create_service = client.return_value.create_service
+    assert (
+        create_service.call_args.kwargs["previous_service_id"]
+        == active_service.uuid
+    )
+
+
 def test_upload_model_archive_layout(tmp_path):
     """Tests that the archive contains the directory contents at its root."""
     (tmp_path / "model.joblib").write_text("model")
