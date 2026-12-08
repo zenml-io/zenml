@@ -386,6 +386,44 @@ def test_deploy_model_returns_service_with_same_config():
     perform_deploy_model.assert_not_called()
 
 
+def test_deploy_model_links_service_to_pipeline_run():
+    """Tests that a deployment inside a step links the current run."""
+    model_deployer = _model_deployer()
+    config = SagemakerServiceConfig(model_name="model", image_uri="image")
+    step_context = MagicMock()
+
+    with (
+        patch.object(
+            SagemakerModelDeployer, "find_model_server", return_value=[]
+        ),
+        patch.object(
+            SagemakerModelDeployer,
+            "perform_deploy_model",
+            return_value=_existing_service(model_deployer),
+        ),
+        patch(
+            "zenml.integrations.aws.model_deployers.sagemaker_model_deployer.Client"
+        ) as client,
+        patch(
+            "zenml.integrations.aws.model_deployers.sagemaker_model_deployer.get_model_version_id_if_exists",
+            return_value=None,
+        ),
+        patch(
+            "zenml.steps.step_context.StepContext.get",
+            return_value=step_context,
+        ),
+    ):
+        model_deployer.deploy_model(
+            config, service_type=SagemakerDeploymentService.SERVICE_TYPE
+        )
+
+    create_service = client.return_value.create_service
+    assert (
+        create_service.call_args.kwargs["pipeline_run_id"]
+        == step_context.pipeline_run.id
+    )
+
+
 def test_upload_model_archive_layout(tmp_path):
     """Tests that the archive contains the directory contents at its root."""
     (tmp_path / "model.joblib").write_text("model")
