@@ -81,11 +81,14 @@ def sagemaker_deployment_pipeline():
     model_data_url, image_uri, environment = sagemaker_sklearn_packager_step(model)
     sagemaker_model_deployer_step(
         service_config=SagemakerServiceConfig(model_name="my-model"),
+        model=model,
         model_data_url=model_data_url,
         image_uri=image_uri,
         environment=environment,
     )
 ```
+
+The optional `model` input links the deployment to the model artifact in the ZenML dashboard. The step does not load the model.
 
 {% hint style="warning" %}
 The SageMaker scikit-learn images only exist for specific scikit-learn versions. The packaging step selects the image that matches the installed scikit-learn version and fails if no such image exists. Train the model with a scikit-learn version for which a SageMaker image exists.
