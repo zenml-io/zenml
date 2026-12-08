@@ -103,6 +103,8 @@ def agent_step(prompt: str) -> str:
 
 A string command runs as a `/bin/sh -c` command line, so pipes, `&&` and `$VAR` work. A list is quoted argument by argument. Commands run as the user `boxd` with passwordless `sudo`, starting in `/home/boxd`.
 
+The default image uses Ubuntu's system Python, which refuses a plain `pip install` outside a virtual environment. Set `sandbox_environment={"PIP_BREAK_SYSTEM_PACKAGES": "1"}` to let `pip install` put packages in the user's site directory, use `uv` (installed), or boot sessions `from_snapshot` with your packages already installed.
+
 Call `session.destroy()` when you're done: it deletes the machine. `session.close()` (and leaving a `with sandbox.create_session() as session:` block) only releases the handle, so you can `attach()` to the machine later. A machine that is kept but idle hibernates on its own after a while, so it stops using CPU and memory, and the next command wakes it.
 
 ### Snapshots, restore, and fork
