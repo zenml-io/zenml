@@ -278,7 +278,7 @@ def authenticate_credentials(
             logger.exception(error)
             raise CredentialsNotValid(error)
     elif access_token is not None:
-        _refuse_local_credentials_without_owner()
+        _refuse_local_credentials_without_organization()
         try:
             decoded_token = JWTToken.decode_token(
                 token=access_token,
@@ -1048,12 +1048,12 @@ def _ensure_pro_identity(reported: Optional[Any]) -> None:
     zen_store().learn_pro_identity(identity)
 
 
-def _refuse_local_credentials_without_owner() -> None:
-    """Refuse local API keys and tokens on a Pro server without an owner.
+def _refuse_local_credentials_without_organization() -> None:
+    """Refuse local credentials on a Pro server without an organization.
 
-    A server deployed without an organization has no owner until its first
-    sign-in through ZenML Pro, so no local credential may act on it yet, not
-    even one restored with its database.
+    A server deployed without an organization does not know its organization
+    until its first sign-in through ZenML Pro, so no local credential may act
+    on it yet, not even one restored with its database.
 
     Raises:
         CredentialsNotValid: If the server does not know its organization.
@@ -1096,7 +1096,7 @@ def authenticate_api_key(
             logger.exception(error)
             raise CredentialsNotValid(error)
 
-    _refuse_local_credentials_without_owner()
+    _refuse_local_credentials_without_organization()
 
     if server_config().auth_scheme == AuthScheme.EXTERNAL:
         warning = (

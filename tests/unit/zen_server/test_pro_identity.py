@@ -173,11 +173,11 @@ def stored_columns(store: SqlZenStore) -> Tuple[Any, ...]:
         )
 
 
-def test_unowned_server_refuses_sign_in_and_organization_scoped_work(
+def test_a_server_without_organization_refuses_sign_in_and_organization_scoped_work(
     pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Before a claim: no names, users refused, no organization-scoped call."""
-    # Generic settings cannot publish an old owner either.
+    # Generic settings cannot publish an old organization either.
     monkeypatch.setenv("ZENML_SERVER_DASHBOARD_URL", "https://stale.example")
     stale = {
         "account_id": str(uuid4()),
@@ -261,10 +261,10 @@ def test_incomplete_first_response_is_refused_and_a_retry_succeeds(
     assert usage[1]["metadata"]["workspace_id"] == str(pro_server.workspace_id)
 
 
-def test_a_database_restored_into_another_workspace_lends_it_no_owner(
+def test_a_database_restored_into_another_workspace_lends_it_no_organization(
     pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The old workspace's owner is never used; a sign-in learns the new one."""
+    """The old organization is never used; a sign-in learns the new one."""
     pro_server.pro_api.claim(uuid4(), "old-org", "old-ws")
     sign_in()
 
@@ -343,10 +343,10 @@ def test_a_changed_organization_of_the_workspace_is_stored_and_used(
     )
 
 
-def test_an_owned_process_keeps_its_organization_without_the_database(
+def test_a_process_keeps_its_organization_without_the_database(
     pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A process learns the owner another one stored, then keeps it."""
+    """A process learns the organization another one stored, then keeps it."""
     worker = SqlZenStore(
         config=pro_server.store.config, skip_default_registrations=True
     )
@@ -430,10 +430,10 @@ def test_a_rename_back_on_another_process_reaches_every_process(
         assert dashboard_redirect() == f"{DASHBOARD}/workspaces/ws"
 
 
-def test_local_credentials_are_refused_until_the_server_has_an_owner(
+def test_local_credentials_are_refused_until_the_server_knows_its_organization(
     pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A restored local API key or token needs an owner; static servers too."""
+    """A restored local API key or token needs an organization; static servers too."""
     account = pro_server.store.create_service_account(
         ServiceAccountInternalRequest(name="legacy-sa", active=True)
     )

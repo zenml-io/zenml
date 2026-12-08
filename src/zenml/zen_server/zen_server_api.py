@@ -193,8 +193,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         ):
             # Send a workspace status update to the Cloud API to indicate that the
             # ZenML server is running or to update the version and server URL.
-            # A server without an organization has no owner yet, and the Cloud
-            # API refuses its credentials until a workspace is assigned to it.
+            # The Cloud API refuses the credentials of a server that does not
+            # know its organization yet, until a workspace is assigned to it.
             send_pro_workspace_status_update()
 
         if logger.isEnabledFor(logging.DEBUG):

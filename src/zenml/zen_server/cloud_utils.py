@@ -362,8 +362,8 @@ def send_pro_workspace_status_update() -> None:
 def is_pro_api_reachable() -> bool:
     """Check that the ZenML Pro API answers its health check.
 
-    The health check needs no credentials, so a server that has no owner yet
-    can make it.
+    The health check needs no credentials, so a server that does not know its
+    organization yet can make it.
 
     Returns:
         Whether the ZenML Pro API answered that it is healthy, with a 2xx

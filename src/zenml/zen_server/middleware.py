@@ -425,15 +425,16 @@ async def record_requests(request: Request, call_next: Any) -> Any:
     return response
 
 
-def _can_serve_first_sign_in() -> bool:
-    """Check that a Pro server without an owner can reach the ZenML Pro API.
+def _check_pro_api_readiness() -> bool:
+    """Check that a Pro server without an organization can reach ZenML Pro.
 
-    Its first sign-in needs the ZenML Pro API. Every other server, and a Pro
-    server that knows its owner, is ready without the check.
+    A Pro server that does not know its organization yet needs the ZenML Pro
+    API to learn it. Every other server, and a Pro server that knows its
+    organization, is ready without the check.
 
     Returns:
-        False if the server has no owner and cannot reach the ZenML Pro API,
-        or cannot read whether it has an owner.
+        False if the server does not know its organization yet and cannot
+        reach the ZenML Pro API, or cannot read whether it knows it.
     """
     if not server_config().is_pro_server:
         return True
@@ -446,8 +447,8 @@ def _can_serve_first_sign_in() -> bool:
     return is_pro_api_reachable()
 
 
-async def _can_serve_first_sign_in_cached() -> bool:
-    """Check that the server can serve its first sign-in, at most once a second.
+async def _check_pro_api_readiness_cached() -> bool:
+    """Check the server's ZenML Pro API readiness, at most once a second.
 
     The probe needs no credentials. Probes wait for the check in progress and
     share its answer, so a burst of them makes at most one ZenML Pro API call.
@@ -462,7 +463,7 @@ async def _can_serve_first_sign_in_cached() -> bool:
             and monotonic() - pro_api_readiness[0] < PRO_API_READINESS_TTL
         ):
             return pro_api_readiness[1]
-        ready = await to_thread.run_sync(_can_serve_first_sign_in)
+        ready = await to_thread.run_sync(_check_pro_api_readiness)
         pro_api_readiness = (monotonic(), ready)
         return ready
 
@@ -471,7 +472,8 @@ async def health_middleware(request: Request, call_next: Any) -> Any:
     """Answer health and readiness probes before any other processing.
 
     A readiness probe with `check_pro_api=true` also checks that a ZenML
-    Pro server without an owner can serve its first sign-in.
+    Pro server that does not know its organization yet can reach the ZenML
+    Pro API.
 
     Args:
         request: The incoming request.
@@ -484,7 +486,7 @@ async def health_middleware(request: Request, call_next: Any) -> Any:
     if (
         path == READY
         and request.query_params.get("check_pro_api") == "true"
-        and not await _can_serve_first_sign_in_cached()
+        and not await _check_pro_api_readiness_cached()
     ):
         return PlainTextResponse("not ready", status_code=503)
     if path in [HEALTH, READY]:

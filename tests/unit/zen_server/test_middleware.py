@@ -35,7 +35,9 @@ PRO_API_CHECK = "check_pro_api=true"
 
 
 @pytest.fixture
-def unowned_pro_server(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+def pro_server_without_organization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> SimpleNamespace:
     """A Pro server without an organization, its Pro API down, time frozen."""
     for key, value in {
         "ZENML_SERVER_PRO_API_URL": "https://api.example.com",
@@ -99,11 +101,11 @@ def _probe_ready(query: str = PRO_API_CHECK, count: int = 1) -> List[int]:
     return asyncio.run(burst())
 
 
-def test_only_a_flagged_probe_of_an_unowned_pro_server_calls_the_pro_api(
-    unowned_pro_server: SimpleNamespace,
+def test_only_a_flagged_probe_of_a_pro_server_without_organization_calls_the_pro_api(
+    pro_server_without_organization: SimpleNamespace,
 ) -> None:
-    """Bare `/ready`, other servers and owned servers stay ready, locally."""
-    server = unowned_pro_server
+    """Bare `/ready` and servers that need no Pro API stay ready, locally."""
+    server = pro_server_without_organization
     assert _probe_ready(query="") == [200]
 
     server.config.is_pro_server = False
@@ -128,20 +130,22 @@ def test_only_a_flagged_probe_of_an_unowned_pro_server_calls_the_pro_api(
     "health_status, ready_status",
     [(204, 200), (503, 503), (304, 503), (302, 503), (None, 503)],
 )
-def test_an_unowned_pro_server_is_ready_on_a_direct_2xx_answer_only(
-    unowned_pro_server: SimpleNamespace, health_status: int, ready_status: int
+def test_a_pro_server_without_organization_is_ready_on_a_direct_2xx_answer_only(
+    pro_server_without_organization: SimpleNamespace,
+    health_status: int,
+    ready_status: int,
 ) -> None:
     """A redirect, a 304, an error or no answer from the Pro API is a 503."""
-    unowned_pro_server.health_status = health_status
+    pro_server_without_organization.health_status = health_status
 
     assert _probe_ready() == [ready_status]
 
 
 def test_a_burst_of_flagged_probes_makes_one_pro_api_call_per_second(
-    unowned_pro_server: SimpleNamespace,
+    pro_server_without_organization: SimpleNamespace,
 ) -> None:
     """Probes share the last answer for a second, then check again."""
-    server = unowned_pro_server
+    server = pro_server_without_organization
     assert _probe_ready(count=20) == [503] * 20
     assert server.health_calls == 1
 
