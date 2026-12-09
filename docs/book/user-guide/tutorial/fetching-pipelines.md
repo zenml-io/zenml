@@ -178,7 +178,7 @@ zenml pipeline runs compare <RUN_1> <RUN_2> --metrics accuracy,loss
 zenml pipeline runs compare --pipeline training_pipeline --last 5 --status completed -o csv > comparison.csv
 ```
 
-Pass `--all-params` to include parameters that stayed identical across the compared runs, or `-o json` / `-o yaml` / `-o tsv` to change the output format.
+Pass `--all-params` to include parameters that stayed identical across the compared runs, or `-o json` / `-o yaml` / `-o tsv` to change the output format. By default, `compare` flattens nested metadata dictionaries with dot notation (for example, `train::evaluation_metrics.accuracy`) and auto-selects numeric and boolean values; pass `--metrics` to filter keys or include string metadata.
 
 ## Step 3: Examining Run Information
 

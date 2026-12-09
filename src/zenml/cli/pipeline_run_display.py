@@ -52,14 +52,16 @@ from zenml.models import PipelineRunResponse, StepRunResponse, UserResponse
 from zenml.utils import pagination_utils
 
 DescribeOutputFormat = Literal["table", "json", "yaml"]
+PathTuple = Tuple[str, ...]
+MetricIdentity = Tuple[Optional[str], PathTuple]
 
 MAX_COMPARE_LAST_N = 100
 _STEP_BATCH_SIZE = 20
 _STEP_PAGE_SIZE = 100
-_MAX_AUTO_METRIC_STR_LEN = 120
 _MAX_TABLE_CELL_LEN = 80
 _WIDE_COMPARE_RUN_THRESHOLD = 8
 _MISSING = object()
+_NON_FINITE_FLOAT_TOKENS = frozenset({"NaN", "Infinity", "-Infinity"})
 
 
 def resolve_describe_format(
@@ -417,42 +419,46 @@ def build_run_comparison(
     flattening nested dicts with dot notation and omitting redundant step
     copies that mirror a pipeline parameter identically across all compared
     runs. Collects both run-level metadata (`<key>`) and step-level metadata
-    (`<step_name>::<key>`).
+    (`<step_name>::<key>`), flattening nested metadata dicts with dot notation
+    as well. Collision-safe keys are allocated once across all compared runs so
+    each column consistently represents the same parameter or metadata source.
 
     Args:
         runs: Hydrated pipeline runs in display order.
         steps_by_run: Mapping from run ID to its hydrated non-retried steps.
-        metric_filters: Optional list of bare or `step::key` metric names to
-            select. When omitted or empty, all scalar metadata keys are
-            included automatically.
+        metric_filters: Optional list of bare, nested, or `step::key` metric
+            selectors. When omitted or empty, numeric and boolean metadata keys
+            are included automatically (leaving strings and other types to
+            explicit `--metrics` selection).
         include_all_params: If True, include unchanged parameters alongside
             differing parameters.
 
     Returns:
         Tuple of `(comparison_payload, unmatched_metric_filters)`.
     """
-    per_run_pipeline_params: List[Dict[str, Any]] = []
-    per_run_step_params: List[List[Tuple[str, Dict[str, Any]]]] = []
-    per_run_metadata: List[Dict[str, Any]] = []
-    all_meta_keys: List[str] = []
-    seen_meta_keys: set[str] = set()
+    per_run_pipeline_params: List[Dict[PathTuple, Any]] = []
+    per_run_step_params: List[List[Tuple[str, Dict[PathTuple, Any]]]] = []
+    per_run_run_metadata: List[Dict[PathTuple, Any]] = []
+    per_run_step_metadata: List[List[Tuple[str, Dict[PathTuple, Any]]]] = []
 
     for run in runs:
         steps = sorted(steps_by_run.get(run.id, ()), key=_step_sort_key)
         pipeline_params, step_params = _extract_run_parameters(run, steps)
-        metadata = _collect_run_metadata(run, steps)
+        run_meta, step_meta = _extract_run_metadata(run, steps)
         per_run_pipeline_params.append(pipeline_params)
         per_run_step_params.append(step_params)
-        per_run_metadata.append(metadata)
-
-        for key in metadata:
-            if key not in seen_meta_keys:
-                seen_meta_keys.add(key)
-                all_meta_keys.append(key)
+        per_run_run_metadata.append(run_meta)
+        per_run_step_metadata.append(step_meta)
 
     per_run_params, all_param_keys = _merge_comparison_parameters(
         per_run_pipeline_params=per_run_pipeline_params,
         per_run_step_params=per_run_step_params,
+    )
+    per_run_metadata, all_meta_keys, meta_identities = (
+        _merge_comparison_metadata(
+            per_run_run_metadata=per_run_run_metadata,
+            per_run_step_metadata=per_run_step_metadata,
+        )
     )
 
     differing_param_keys = [
@@ -466,6 +472,7 @@ def build_run_comparison(
 
     selected_metric_keys, unmatched_filters = _select_metric_keys(
         all_meta_keys=all_meta_keys,
+        meta_identities=meta_identities,
         per_run_metadata=per_run_metadata,
         metric_filters=metric_filters,
     )
@@ -972,30 +979,59 @@ def _normalize_value(value: Any) -> Any:
     return str(value)
 
 
-def _set_unique_key(target: Dict[str, Any], key: str, value: Any) -> None:
-    """Insert a key into a dict without silently overwriting collisions.
+def _allocate_unique_key(used_keys: set[str], preferred: str) -> str:
+    """Allocate a unique key name without silently colliding with existing ones.
 
     Args:
-        target: Destination dictionary.
-        key: Preferred key name.
-        value: Value to store.
+        used_keys: Set of already-allocated keys (updated in place).
+        preferred: Preferred display key name.
+
+    Returns:
+        `preferred` if unused, otherwise `preferred (2)`, `preferred (3)`, etc.
     """
-    if key not in target:
-        target[key] = value
-        return
+    if preferred not in used_keys:
+        used_keys.add(preferred)
+        return preferred
     suffix = 2
-    candidate = f"{key} ({suffix})"
-    while candidate in target:
+    candidate = f"{preferred} ({suffix})"
+    while candidate in used_keys:
         suffix += 1
-        candidate = f"{key} ({suffix})"
-    target[candidate] = value
+        candidate = f"{preferred} ({suffix})"
+    used_keys.add(candidate)
+    return candidate
+
+
+def _flatten_to_paths(
+    mapping: Mapping[str, Any],
+    prefix: PathTuple = (),
+) -> Dict[PathTuple, Any]:
+    """Flatten nested dictionaries into structured key-path tuples.
+
+    Empty nested dictionaries are preserved as `{}` rather than dropped, and
+    preserving key paths as tuples keeps literal dotted keys distinct from
+    nested paths across compared runs.
+
+    Args:
+        mapping: Dictionary to flatten.
+        prefix: Optional parent path tuple.
+
+    Returns:
+        Mapping from key-path tuple to leaf value.
+    """
+    flattened: Dict[PathTuple, Any] = {}
+    for key, value in mapping.items():
+        path = (*prefix, str(key))
+        if isinstance(value, Mapping) and value:
+            flattened.update(_flatten_to_paths(value, prefix=path))
+        else:
+            flattened[path] = value
+    return flattened
 
 
 def _flatten_mapping(
     mapping: Mapping[str, Any],
-    prefix: str = "",
 ) -> Dict[str, Any]:
-    """Flatten nested dictionaries using dot-separated keys.
+    """Flatten nested dictionaries using dot-separated display keys.
 
     Empty nested dictionaries are preserved as `{}` rather than dropped,
     and literal dotted keys that collide with nested paths are disambiguated
@@ -1003,29 +1039,23 @@ def _flatten_mapping(
 
     Args:
         mapping: Dictionary to flatten.
-        prefix: Optional key prefix.
 
     Returns:
-        Flattened dictionary.
+        Flattened dictionary with collision-free string keys.
     """
     flattened: Dict[str, Any] = {}
-    for key, value in mapping.items():
-        full_key = f"{prefix}.{key}" if prefix else str(key)
-        if isinstance(value, Mapping) and value:
-            for child_key, child_value in _flatten_mapping(
-                value, prefix=full_key
-            ).items():
-                _set_unique_key(flattened, child_key, child_value)
-        else:
-            _set_unique_key(flattened, full_key, value)
+    used_keys: set[str] = set()
+    for path, value in _flatten_to_paths(mapping).items():
+        display_key = _allocate_unique_key(used_keys, ".".join(path))
+        flattened[display_key] = value
     return flattened
 
 
 def _extract_run_parameters(
     run: PipelineRunResponse,
     steps: Sequence[StepRunResponse],
-) -> Tuple[Dict[str, Any], List[Tuple[str, Dict[str, Any]]]]:
-    """Extract flattened pipeline and per-step parameters for a single run.
+) -> Tuple[Dict[PathTuple, Any], List[Tuple[str, Dict[PathTuple, Any]]]]:
+    """Extract path-flattened pipeline and per-step parameters for one run.
 
     Args:
         run: Hydrated pipeline run.
@@ -1034,23 +1064,50 @@ def _extract_run_parameters(
     Returns:
         Tuple of `(pipeline_params, [(step_name, step_params), ...])`.
     """
-    pipeline_params: Dict[str, Any] = {}
+    pipeline_params: Dict[PathTuple, Any] = {}
     raw_pipeline_params = _normalize_value(run.config.parameters or {})
     if isinstance(raw_pipeline_params, dict):
-        pipeline_params = _flatten_mapping(raw_pipeline_params)
+        pipeline_params = _flatten_to_paths(raw_pipeline_params)
 
-    step_params: List[Tuple[str, Dict[str, Any]]] = []
+    step_params: List[Tuple[str, Dict[PathTuple, Any]]] = []
     for step in steps:
         raw_step_params = _normalize_value(step.config.parameters or {})
         if isinstance(raw_step_params, dict) and raw_step_params:
-            step_params.append((step.name, _flatten_mapping(raw_step_params)))
+            step_params.append((step.name, _flatten_to_paths(raw_step_params)))
 
     return pipeline_params, step_params
 
 
+def _extract_run_metadata(
+    run: PipelineRunResponse,
+    steps: Sequence[StepRunResponse],
+) -> Tuple[Dict[PathTuple, Any], List[Tuple[str, Dict[PathTuple, Any]]]]:
+    """Extract path-flattened run-level and per-step metadata for one run.
+
+    Args:
+        run: Hydrated pipeline run.
+        steps: Sorted hydrated steps of the run.
+
+    Returns:
+        Tuple of `(run_metadata, [(step_name, step_metadata), ...])`.
+    """
+    run_meta: Dict[PathTuple, Any] = {}
+    raw_run_meta = _normalize_value(run.run_metadata or {})
+    if isinstance(raw_run_meta, dict):
+        run_meta = _flatten_to_paths(raw_run_meta)
+
+    step_meta: List[Tuple[str, Dict[PathTuple, Any]]] = []
+    for step in steps:
+        raw_step_meta = _normalize_value(step.run_metadata or {})
+        if isinstance(raw_step_meta, dict) and raw_step_meta:
+            step_meta.append((step.name, _flatten_to_paths(raw_step_meta)))
+
+    return run_meta, step_meta
+
+
 def _merge_comparison_parameters(
-    per_run_pipeline_params: Sequence[Dict[str, Any]],
-    per_run_step_params: Sequence[Sequence[Tuple[str, Dict[str, Any]]]],
+    per_run_pipeline_params: Sequence[Dict[PathTuple, Any]],
+    per_run_step_params: Sequence[Sequence[Tuple[str, Dict[PathTuple, Any]]]],
 ) -> Tuple[List[Dict[str, Any]], List[str]]:
     """Merge pipeline and step parameters while dropping forwarded duplicates.
 
@@ -1059,103 +1116,171 @@ def _merge_comparison_parameters(
     `step.config.parameters`. If `<step>.<key>` matches the pipeline parameter
     `<key>` across every compared run, omit the duplicate step entry; keep it
     whenever the step transforms or defines the parameter independently.
+    Collision-safe keys are allocated once across all compared runs so a
+    collision present in only one run never splits or mixes columns.
 
     Args:
-        per_run_pipeline_params: Flattened pipeline parameters per run.
-        per_run_step_params: Per-step flattened parameters per run.
+        per_run_pipeline_params: Path-flattened pipeline parameters per run.
+        per_run_step_params: Per-step path-flattened parameters per run.
 
     Returns:
         Tuple of `(merged_params_per_run, ordered_all_param_keys)`.
     """
-    # Collect all `(step_name, local_key)` pairs across all runs.
-    step_key_pairs: List[Tuple[str, str]] = []
-    seen_pairs: set[Tuple[str, str]] = set()
-    per_run_step_lookup: List[Dict[Tuple[str, str], Any]] = []
+    all_pipe_paths: List[PathTuple] = []
+    seen_pipe_paths: set[PathTuple] = set()
+    for pipe_params in per_run_pipeline_params:
+        for path in pipe_params:
+            if path not in seen_pipe_paths:
+                seen_pipe_paths.add(path)
+                all_pipe_paths.append(path)
+
+    step_key_pairs: List[Tuple[str, PathTuple]] = []
+    seen_pairs: set[Tuple[str, PathTuple]] = set()
+    per_run_step_lookup: List[Dict[Tuple[str, PathTuple], Any]] = []
 
     for step_list in per_run_step_params:
-        lookup: Dict[Tuple[str, str], Any] = {}
+        lookup: Dict[Tuple[str, PathTuple], Any] = {}
         for step_name, params in step_list:
-            for local_key, value in params.items():
-                pair = (step_name, local_key)
+            for path, value in params.items():
+                pair = (step_name, path)
                 lookup[pair] = value
                 if pair not in seen_pairs:
                     seen_pairs.add(pair)
                     step_key_pairs.append(pair)
         per_run_step_lookup.append(lookup)
 
-    kept_step_pairs: List[Tuple[str, str]] = []
-    for step_name, local_key in step_key_pairs:
-        has_pipeline_counterpart = any(
-            local_key in pipe_params for pipe_params in per_run_pipeline_params
-        )
-        if has_pipeline_counterpart and all(
+    kept_step_pairs: List[Tuple[str, PathTuple]] = []
+    for step_name, path in step_key_pairs:
+        if path in seen_pipe_paths and all(
             _values_equal(
-                lookup.get((step_name, local_key), _MISSING),
-                pipe_params.get(local_key, _MISSING),
+                lookup.get((step_name, path), _MISSING),
+                pipe_params.get(path, _MISSING),
             )
             for lookup, pipe_params in zip(
                 per_run_step_lookup, per_run_pipeline_params
             )
         ):
             continue
-        kept_step_pairs.append((step_name, local_key))
+        kept_step_pairs.append((step_name, path))
+
+    used_keys: set[str] = set()
+    pipe_key_map: Dict[PathTuple, str] = {
+        path: _allocate_unique_key(used_keys, ".".join(path))
+        for path in all_pipe_paths
+    }
+    step_key_map: Dict[Tuple[str, PathTuple], str] = {}
+    for step_name, path in kept_step_pairs:
+        dotted = ".".join(path)
+        preferred = f"{step_name}.{dotted}"
+        if preferred in used_keys:
+            preferred = f"step:{step_name}.{dotted}"
+        step_key_map[(step_name, path)] = _allocate_unique_key(
+            used_keys, preferred
+        )
+
+    all_keys = [pipe_key_map[p] for p in all_pipe_paths] + [
+        step_key_map[pair] for pair in kept_step_pairs
+    ]
 
     merged_per_run: List[Dict[str, Any]] = []
-    all_keys: List[str] = []
-    seen_keys: set[str] = set()
-
     for pipe_params, lookup in zip(
         per_run_pipeline_params, per_run_step_lookup
     ):
-        merged: Dict[str, Any] = dict(pipe_params)
-        for step_name, local_key in kept_step_pairs:
-            if (step_name, local_key) not in lookup:
-                continue
-            prefixed_key = f"{step_name}.{local_key}"
-            if prefixed_key in merged:
-                prefixed_key = f"step:{step_name}.{local_key}"
-            _set_unique_key(
-                merged, prefixed_key, lookup[(step_name, local_key)]
-            )
+        merged: Dict[str, Any] = {
+            pipe_key_map[path]: value for path, value in pipe_params.items()
+        }
+        for pair in kept_step_pairs:
+            if pair in lookup:
+                merged[step_key_map[pair]] = lookup[pair]
         merged_per_run.append(merged)
-        for key in merged:
-            if key not in seen_keys:
-                seen_keys.add(key)
-                all_keys.append(key)
 
     return merged_per_run, all_keys
 
 
-def _collect_run_metadata(
-    run: PipelineRunResponse,
-    steps: Sequence[StepRunResponse],
-) -> Dict[str, Any]:
-    """Collect run-level and step-level metadata for a single run.
+def _merge_comparison_metadata(
+    per_run_run_metadata: Sequence[Dict[PathTuple, Any]],
+    per_run_step_metadata: Sequence[
+        Sequence[Tuple[str, Dict[PathTuple, Any]]]
+    ],
+) -> Tuple[List[Dict[str, Any]], List[str], Dict[str, MetricIdentity]]:
+    """Merge run-level and step-level metadata consistently across runs.
 
-    Step metadata keys use ZenML's `<step_name>::<key>` convention. If a
-    run-level metadata key literally collides with a step-qualified key, the
-    step key is disambiguated instead of silently overwriting the run key.
+    Nested metadata dictionaries are flattened with dot notation, and step
+    metadata keys use ZenML's `<step_name>::<key>` convention. Keys are
+    allocated once across the entire comparison so a collision present in only
+    some runs never mixes run-level and step-level values. When a run-level key
+    literally matches a step-qualified `<step_name>::<key>` present in the
+    comparison, the step key keeps `<step_name>::<key>` and the run-level key
+    is prefixed with `run:`.
 
     Args:
-        run: Hydrated pipeline run.
-        steps: Sorted hydrated steps of the run.
+        per_run_run_metadata: Path-flattened run-level metadata per run.
+        per_run_step_metadata: Per-step path-flattened metadata per run.
 
     Returns:
-        Mapping from canonical metadata key to normalized value.
+        Tuple of `(merged_metadata_per_run, ordered_all_meta_keys,
+        display_key_to_identity)`.
     """
-    collected: Dict[str, Any] = {}
-    for key, value in (run.run_metadata or {}).items():
-        collected[str(key)] = _normalize_value(value)
+    all_run_paths: List[PathTuple] = []
+    seen_run_paths: set[PathTuple] = set()
+    for run_meta in per_run_run_metadata:
+        for path in run_meta:
+            if path not in seen_run_paths:
+                seen_run_paths.add(path)
+                all_run_paths.append(path)
 
-    for step in steps:
-        for key, value in (step.run_metadata or {}).items():
-            _set_unique_key(
-                collected,
-                f"{step.name}::{key}",
-                _normalize_value(value),
-            )
+    all_step_pairs: List[Tuple[str, PathTuple]] = []
+    seen_step_pairs: set[Tuple[str, PathTuple]] = set()
+    per_run_step_lookup: List[Dict[Tuple[str, PathTuple], Any]] = []
+    for step_list in per_run_step_metadata:
+        lookup: Dict[Tuple[str, PathTuple], Any] = {}
+        for step_name, meta in step_list:
+            for path, value in meta.items():
+                pair = (step_name, path)
+                lookup[pair] = value
+                if pair not in seen_step_pairs:
+                    seen_step_pairs.add(pair)
+                    all_step_pairs.append(pair)
+        per_run_step_lookup.append(lookup)
 
-    return collected
+    # Reserve step-qualified display names first so `<step>::<metric>` always
+    # points to that step's metric even if a run-level key literally matches.
+    used_keys: set[str] = set()
+    step_key_map: Dict[Tuple[str, PathTuple], str] = {}
+    for step_name, path in all_step_pairs:
+        preferred = f"{step_name}::{'.'.join(path)}"
+        step_key_map[(step_name, path)] = _allocate_unique_key(
+            used_keys, preferred
+        )
+
+    run_key_map: Dict[PathTuple, str] = {}
+    for path in all_run_paths:
+        preferred = ".".join(path)
+        if preferred in used_keys:
+            preferred = f"run:{preferred}"
+        run_key_map[path] = _allocate_unique_key(used_keys, preferred)
+
+    all_keys: List[str] = []
+    identities: Dict[str, MetricIdentity] = {}
+    for path in all_run_paths:
+        key = run_key_map[path]
+        all_keys.append(key)
+        identities[key] = (None, path)
+    for step_name, path in all_step_pairs:
+        key = step_key_map[(step_name, path)]
+        all_keys.append(key)
+        identities[key] = (step_name, path)
+
+    merged_per_run: List[Dict[str, Any]] = []
+    for run_meta, lookup in zip(per_run_run_metadata, per_run_step_lookup):
+        merged: Dict[str, Any] = {
+            run_key_map[path]: value for path, value in run_meta.items()
+        }
+        for pair, value in lookup.items():
+            merged[step_key_map[pair]] = value
+        merged_per_run.append(merged)
+
+    return merged_per_run, all_keys, identities
 
 
 def _values_equal(left: Any, right: Any) -> bool:
@@ -1204,21 +1329,83 @@ def _values_differ(values: Sequence[Any]) -> bool:
 def _is_auto_scalar_metric(value: Any) -> bool:
     """Check whether a metadata value fits in auto-selected comparison metrics.
 
+    Only numeric values (including normalized non-finite float tokens) and
+    booleans are auto-selected so orchestrator/tracker string metadata (such as
+    run IDs and URLs) does not clutter comparisons on remote stacks.
+
     Args:
         value: Normalized metadata value.
 
     Returns:
-        True for numbers, booleans, and compact single-line strings.
+        True for numbers, booleans, and non-finite float string tokens.
     """
     if isinstance(value, (bool, int, float)):
         return True
-    if isinstance(value, str):
-        return "\n" not in value and len(value) <= _MAX_AUTO_METRIC_STR_LEN
-    return False
+    return isinstance(value, str) and value in _NON_FINITE_FLOAT_TOKENS
+
+
+def _match_metric_selector(
+    selector: str,
+    all_meta_keys: Sequence[str],
+    meta_identities: Mapping[str, MetricIdentity],
+) -> List[str]:
+    """Resolve a `--metrics` selector against discovered metadata keys.
+
+    Supports exact canonical keys (`train::evaluation_metrics.accuracy`),
+    nested dict prefixes (`train::evaluation_metrics` or `evaluation_metrics`),
+    step-qualified selectors (`train::accuracy`), and bare leaf or dotted names
+    (`accuracy`, `evaluation_metrics.accuracy`).
+
+    Args:
+        selector: User-provided metric selector.
+        all_meta_keys: All discovered canonical metadata keys across runs.
+        meta_identities: Mapping from canonical key to `(step_name, path)`.
+
+    Returns:
+        Matching canonical metadata keys in discovery order.
+    """
+    if "::" in selector:
+        target_step, target_metric = selector.split("::", 1)
+        direct_matches: List[str] = []
+        suffix_matches: List[str] = []
+        for key in all_meta_keys:
+            step_name, path = meta_identities[key]
+            dotted = ".".join(path)
+            if (
+                key == selector
+                or key.startswith(f"{selector}.")
+                or (
+                    step_name == target_step
+                    and (
+                        dotted == target_metric
+                        or dotted.startswith(f"{target_metric}.")
+                    )
+                )
+            ):
+                direct_matches.append(key)
+            elif step_name == target_step and dotted.endswith(
+                f".{target_metric}"
+            ):
+                suffix_matches.append(key)
+        return direct_matches or suffix_matches
+
+    matches: List[str] = []
+    for key in all_meta_keys:
+        _, path = meta_identities[key]
+        dotted = ".".join(path)
+        if (
+            key == selector
+            or dotted == selector
+            or dotted.endswith(f".{selector}")
+            or dotted.startswith(f"{selector}.")
+        ):
+            matches.append(key)
+    return matches
 
 
 def _select_metric_keys(
     all_meta_keys: Sequence[str],
+    meta_identities: Mapping[str, MetricIdentity],
     per_run_metadata: Sequence[Mapping[str, Any]],
     metric_filters: Optional[Sequence[str]],
 ) -> Tuple[List[str], List[str]]:
@@ -1226,8 +1413,9 @@ def _select_metric_keys(
 
     Args:
         all_meta_keys: All discovered canonical metadata keys across runs.
+        meta_identities: Mapping from canonical key to `(step_name, path)`.
         per_run_metadata: Per-run metadata dictionaries.
-        metric_filters: Optional requested bare or qualified metric keys.
+        metric_filters: Optional requested bare, nested, or qualified keys.
 
     Returns:
         Tuple of `(selected_keys, unmatched_filters)`.
@@ -1238,14 +1426,11 @@ def _select_metric_keys(
         unmatched: List[str] = []
 
         for selector in metric_filters:
-            if "::" in selector:
-                matches = [k for k in all_meta_keys if k == selector]
-            else:
-                matches = [
-                    k
-                    for k in all_meta_keys
-                    if k == selector or k.endswith(f"::{selector}")
-                ]
+            matches = _match_metric_selector(
+                selector=selector,
+                all_meta_keys=all_meta_keys,
+                meta_identities=meta_identities,
+            )
             if not matches:
                 unmatched.append(selector)
                 continue

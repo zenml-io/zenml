@@ -304,17 +304,26 @@ def test_build_run_comparison_diffs_deduplicates_and_matches_metrics() -> None:
         "train.flag",
     ]
     assert comparison["metric_keys"] == [
-        "run_note",
+        "blob.a",
         "train::loss",
         "evaluate::accuracy",
         "evaluate::loss",
     ]
+    assert comparison["runs"][0]["metrics"]["blob.a"] == 1
+    assert comparison["runs"][1]["metrics"]["blob.a"] == 2
 
-    # Bare metric matches both steps that logged `loss`; unmatched is reported.
+    # Bare metric matches both steps that logged `loss`; explicit filter also
+    # opts into string metadata (`run_note`); unmatched is reported.
     filtered, unmatched = pipeline_run_display.build_run_comparison(
         runs=[run1, run2],  # type: ignore[list-item]
         steps_by_run={run1.id: steps1, run2.id: steps2},  # type: ignore[dict-item]
-        metric_filters=["accuracy", "loss", "train::loss", "does_not_exist"],
+        metric_filters=[
+            "accuracy",
+            "loss",
+            "train::loss",
+            "run_note",
+            "does_not_exist",
+        ],
         include_all_params=True,
     )
     assert unmatched == ["does_not_exist"]
@@ -322,7 +331,9 @@ def test_build_run_comparison_diffs_deduplicates_and_matches_metrics() -> None:
         "evaluate::accuracy",
         "train::loss",
         "evaluate::loss",
+        "run_note",
     ]
+    assert filtered["runs"][0]["metrics"]["run_note"] == "baseline"
     assert "seed" in filtered["parameter_keys"]
     assert "train.epochs" in filtered["parameter_keys"]
     assert "train.lr" not in filtered["parameter_keys"]
@@ -359,8 +370,182 @@ def test_build_run_comparison_handles_key_collisions_and_nan() -> None:
     # literal `cfg.x.y` change is preserved instead of overwritten by nested `cfg.x.y`.
     assert comparison["differing_parameter_keys"] == ["a", "cfg.x.y"]
     # Both run-level `eval::acc` and step-level `eval::acc` survive collision.
-    assert len(comparison["metric_keys"]) == 2
+    assert comparison["metric_keys"] == ["run:eval::acc", "eval::acc"]
     assert json.loads(json.dumps(comparison, allow_nan=False))
+
+
+def test_build_run_comparison_flattens_nested_metadata_and_skips_strings() -> (
+    None
+):
+    run1 = _make_run(
+        name="remote-1",
+        index=1,
+        run_metadata={
+            "orchestrator_run_id": "k8s-job-111",
+            "orchestrator_url": Uri("https://k8s.example/jobs/111"),
+        },
+    )
+    run2 = _make_run(
+        name="remote-2",
+        index=2,
+        run_metadata={
+            "orchestrator_run_id": "k8s-job-222",
+            "orchestrator_url": Uri("https://k8s.example/jobs/222"),
+        },
+    )
+    steps1 = [
+        _make_step(
+            run1.id,
+            "train",
+            run_metadata={
+                "evaluation_metrics": {
+                    "accuracy": 0.85,
+                    "f1": 0.80,
+                    "label": "baseline",
+                },
+                "converged": True,
+                "loss": 0.25,
+                "mlflow_run_id": "mlflow-aaa",
+                "experiment_tracker_url": Uri("https://mlflow.example/aaa"),
+            },
+        )
+    ]
+    steps2 = [
+        _make_step(
+            run2.id,
+            "train",
+            run_metadata={
+                "evaluation_metrics": {
+                    "accuracy": 0.92,
+                    "f1": 0.89,
+                    "label": "tuned",
+                },
+                "converged": False,
+                "loss": float("nan"),
+                "mlflow_run_id": "mlflow-bbb",
+                "experiment_tracker_url": Uri("https://mlflow.example/bbb"),
+            },
+        )
+    ]
+
+    comparison, unmatched = pipeline_run_display.build_run_comparison(
+        runs=[run1, run2],  # type: ignore[list-item]
+        steps_by_run={run1.id: steps1, run2.id: steps2},  # type: ignore[dict-item]
+    )
+    assert unmatched == []
+    # Only numbers, bools, and non-finite float tokens are auto-selected;
+    # orchestrator/tracker strings and nested string labels are omitted.
+    assert comparison["metric_keys"] == [
+        "train::evaluation_metrics.accuracy",
+        "train::evaluation_metrics.f1",
+        "train::converged",
+        "train::loss",
+    ]
+    assert comparison["runs"][0]["metrics"][
+        "train::evaluation_metrics.accuracy"
+    ] == pytest.approx(0.85)
+    assert comparison["runs"][1]["metrics"]["train::loss"] == "NaN"
+
+    # Bare leaf selector, dotted selector, group prefix, and explicit strings.
+    for selector in (
+        "accuracy",
+        "evaluation_metrics.accuracy",
+        "train::evaluation_metrics.accuracy",
+        "train::accuracy",
+    ):
+        filtered, unmatched = pipeline_run_display.build_run_comparison(
+            runs=[run1, run2],  # type: ignore[list-item]
+            steps_by_run={run1.id: steps1, run2.id: steps2},  # type: ignore[dict-item]
+            metric_filters=[selector],
+        )
+        assert unmatched == []
+        assert filtered["metric_keys"] == [
+            "train::evaluation_metrics.accuracy"
+        ]
+
+    group_filtered, unmatched = pipeline_run_display.build_run_comparison(
+        runs=[run1, run2],  # type: ignore[list-item]
+        steps_by_run={run1.id: steps1, run2.id: steps2},  # type: ignore[dict-item]
+        metric_filters=["evaluation_metrics", "orchestrator_run_id"],
+    )
+    assert unmatched == []
+    assert group_filtered["metric_keys"] == [
+        "train::evaluation_metrics.accuracy",
+        "train::evaluation_metrics.f1",
+        "train::evaluation_metrics.label",
+        "orchestrator_run_id",
+    ]
+    assert (
+        group_filtered["runs"][0]["metrics"]["orchestrator_run_id"]
+        == "k8s-job-111"
+    )
+
+
+def test_build_run_comparison_asymmetric_key_collisions_stay_consistent() -> (
+    None
+):
+    run1 = _make_run(
+        name="r1",
+        index=1,
+        parameters={
+            "train": {"lr": 0.1},
+            "cfg": {"x.y": 1, "x": {"y": 10}},
+        },
+        run_metadata={"eval::accuracy": 0.5},
+    )
+    run2 = _make_run(
+        name="r2",
+        index=2,
+        parameters={"cfg": {"x": {"y": 20}}},
+        run_metadata={},
+    )
+    steps1 = [
+        _make_step(run1.id, "train", parameters={"lr": 0.2}),
+        _make_step(run1.id, "eval", run_metadata={"accuracy": 0.8}),
+    ]
+    steps2 = [
+        _make_step(run2.id, "train", parameters={"lr": 0.1}),
+        _make_step(run2.id, "eval", run_metadata={"accuracy": 0.9}),
+    ]
+
+    comparison, unmatched = pipeline_run_display.build_run_comparison(
+        runs=[run1, run2],  # type: ignore[list-item]
+        steps_by_run={run1.id: steps1, run2.id: steps2},  # type: ignore[dict-item]
+    )
+    assert unmatched == []
+    # Pipeline `train.lr` and step `step:train.lr` stay separate across runs.
+    assert comparison["differing_parameter_keys"] == [
+        "train.lr",
+        "cfg.x.y",
+        "cfg.x.y (2)",
+        "step:train.lr",
+    ]
+    assert comparison["runs"][0]["parameters"]["train.lr"] == 0.1
+    assert "train.lr" not in comparison["runs"][1]["parameters"]
+    assert comparison["runs"][0]["parameters"]["step:train.lr"] == 0.2
+    assert comparison["runs"][1]["parameters"]["step:train.lr"] == 0.1
+    assert comparison["runs"][0]["parameters"]["cfg.x.y (2)"] == 10
+    assert comparison["runs"][1]["parameters"]["cfg.x.y (2)"] == 20
+
+    # Run-level `eval::accuracy` never mixes with step-level `eval::accuracy`.
+    assert comparison["metric_keys"] == [
+        "run:eval::accuracy",
+        "eval::accuracy",
+    ]
+    assert comparison["runs"][0]["metrics"]["run:eval::accuracy"] == 0.5
+    assert "run:eval::accuracy" not in comparison["runs"][1]["metrics"]
+    assert comparison["runs"][0]["metrics"]["eval::accuracy"] == 0.8
+    assert comparison["runs"][1]["metrics"]["eval::accuracy"] == 0.9
+
+    selected, unmatched = pipeline_run_display.build_run_comparison(
+        runs=[run1, run2],  # type: ignore[list-item]
+        steps_by_run={run1.id: steps1, run2.id: steps2},  # type: ignore[dict-item]
+        metric_filters=["eval::accuracy"],
+    )
+    assert unmatched == []
+    assert selected["metric_keys"] == ["eval::accuracy"]
+    assert selected["runs"][0]["metrics"]["eval::accuracy"] == 0.8
+    assert selected["runs"][1]["metrics"]["eval::accuracy"] == 0.9
 
 
 def test_build_comparison_flat_rows_avoids_column_collisions() -> None:
@@ -369,7 +554,11 @@ def test_build_comparison_flat_rows_avoids_column_collisions() -> None:
         index=1,
         status=ExecutionStatus.COMPLETED,
         parameters={"status": "override_param"},
-        run_metadata={"name": "metric_name", "nested": {"x": 1}},
+        run_metadata={
+            "name": "metric_name",
+            "nested": {"x": 1},
+            "scores": [1, 2],
+        },
     )
     run2 = _make_run(
         name="r2",
@@ -382,7 +571,7 @@ def test_build_comparison_flat_rows_avoids_column_collisions() -> None:
     comparison, _ = pipeline_run_display.build_run_comparison(
         runs=[run1, run2],  # type: ignore[list-item]
         steps_by_run={run1.id: [], run2.id: []},
-        metric_filters=["name", "nested"],
+        metric_filters=["name", "nested", "scores"],
     )
     rows = pipeline_run_display.build_comparison_flat_rows(comparison)
 
@@ -391,8 +580,10 @@ def test_build_comparison_flat_rows_avoids_column_collisions() -> None:
     assert rows[0]["param.status"] == "override_param"
     assert rows[0]["name"] == "r1"
     assert rows[0]["metric.name"] == "metric_name"
-    assert rows[0]["metric.nested"] == '{"x":1}'
-    assert rows[1]["metric.nested"] == ""
+    assert rows[0]["metric.nested.x"] == 1
+    assert rows[1]["metric.nested.x"] == ""
+    assert rows[0]["metric.scores"] == "[1,2]"
+    assert rows[1]["metric.scores"] == ""
 
 
 def test_fetch_steps_for_runs_batches_paginates_and_hydrates() -> None:
@@ -537,6 +728,7 @@ def test_render_tables_emit_to_clean_output_and_escape_markup(
     comparison, _ = pipeline_run_display.build_run_comparison(
         runs=[run1, run2],  # type: ignore[list-item]
         steps_by_run={run1.id: [step1], run2.id: []},  # type: ignore[dict-item]
+        metric_filters=["note"],
     )
     pipeline_run_display.render_run_comparison(
         comparison, output_format="table"

@@ -1009,8 +1009,10 @@ def describe_pipeline_run(
     type=str,
     multiple=True,
     help="Metadata keys to compare (comma-separated or repeated). Accepts "
-    "bare keys (e.g. `accuracy`) or step-qualified keys (e.g. "
-    "`evaluate::accuracy`).",
+    "bare/nested keys (e.g. `accuracy`, `evaluation_metrics.accuracy`) or "
+    "step-qualified keys (e.g. `evaluate::accuracy`). When omitted, only "
+    "numeric and boolean metadata keys are auto-selected; use `--metrics` to "
+    "include strings or other values.",
 )
 @click.option(
     "--all-params",
