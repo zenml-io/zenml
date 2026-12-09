@@ -21,10 +21,13 @@ import sys
 import threading
 from collections.abc import Generator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib import metadata
 from pathlib import Path
 from typing import Any
 
 import pytest
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 
 from zenml.config.server_config import (
     SUPPORTED_STANDARD_OTEL_ENV_VARS,
@@ -32,6 +35,16 @@ from zenml.config.server_config import (
 )
 
 _INCOMING_TRACE_ID = "0af7651916cd43dd8448eb211c80319c"
+# The OpenTelemetry packages ZenML installs for its server. The telemetry test
+# only runs when they and the OpenTelemetry packages they pin fit together.
+_SERVER_OTEL_DISTRIBUTIONS = (
+    "opentelemetry-sdk",
+    "opentelemetry-exporter-otlp-proto-http",
+    "opentelemetry-instrumentation-fastapi",
+    "opentelemetry-instrumentation-logging",
+    "opentelemetry-instrumentation-requests",
+    "opentelemetry-instrumentation-sqlalchemy",
+)
 
 
 @pytest.fixture(autouse=True)
@@ -202,6 +215,12 @@ def test_otel_exports_server_telemetry(tmp_path: Path) -> None:
         "opentelemetry.instrumentation.sqlalchemy",
     ):
         pytest.importorskip(module)
+    unmet = _unmet_otel_requirements()
+    if unmet:
+        pytest.skip(
+            "The installed OpenTelemetry packages don't fit together: "
+            + "; ".join(unmet)
+        )
 
     report_path = tmp_path / "report.json"
     # Inherited OTel settings such as `OTEL_SDK_DISABLED` or
@@ -242,6 +261,48 @@ def test_otel_exports_server_telemetry(tmp_path: Path) -> None:
         "exported": ["/v1/logs", "/v1/metrics", "/v1/traces"],
         "warnings": [],
     }
+
+
+def _unmet_otel_requirements() -> list[str]:
+    """List OpenTelemetry pins the installed server OTel packages don't meet.
+
+    ZenML's own pins keep these packages in step, but a later install that
+    leaves out the `otel` extra can still move one of them. CI's Python 3.10
+    and 3.11 integration environment does: the TensorFlow integration needs
+    protobuf < 5, so that install pulls `opentelemetry-proto` back to 1.27
+    under the 1.45 exporter, which then can't encode logs.
+
+    Returns:
+        One description per unmet requirement.
+    """
+    unmet = []
+    pending = [canonicalize_name(name) for name in _SERVER_OTEL_DISTRIBUTIONS]
+    checked = set()
+    while pending:
+        name = pending.pop()
+        if name in checked:
+            continue
+        checked.add(name)
+        for line in metadata.requires(name) or []:
+            requirement = Requirement(line)
+            dependency = canonicalize_name(requirement.name)
+            if not dependency.startswith("opentelemetry-"):
+                continue
+            if requirement.marker and not requirement.marker.evaluate(
+                {"extra": ""}
+            ):
+                continue
+            try:
+                installed = metadata.version(dependency)
+            except metadata.PackageNotFoundError:
+                unmet.append(f"{name} requires {requirement}, not installed")
+                continue
+            if not requirement.specifier.contains(installed, prereleases=True):
+                unmet.append(
+                    f"{name} requires {requirement}, found {installed}"
+                )
+            pending.append(dependency)
+    return unmet
 
 
 def _probe_server_telemetry(report_path: Path) -> None:
