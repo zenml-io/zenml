@@ -17,6 +17,7 @@ import contextlib
 from abc import ABC, abstractmethod
 from typing import (
     Any,
+    Callable,
     ClassVar,
     Dict,
     Generator,
@@ -165,9 +166,6 @@ class BaseModelDeployer(StackComponent, ABC):
             artifact_version_id: The ID of the artifact version that the
                 service serves.
 
-        Raises:
-            RuntimeError: if the model deployment fails.
-
         Returns:
             The deployment Service object.
         """
@@ -184,59 +182,84 @@ class BaseModelDeployer(StackComponent, ABC):
                     f"Existing model server found for {config.name or config.model_name} with the exact same configuration. Returning the existing service named {services[0].config.service_name}."
                 )
                 return services[0]
-        else:
-            # Find existing model server
-            services = self.find_model_server(
-                pipeline_name=config.pipeline_name,
-                pipeline_step_name=config.pipeline_step_name,
-                model_name=config.model_name,
-                service_type=service_type,
+
+        def deploy(previous_service_id: Optional[UUID] = None) -> BaseService:
+            logger.info(
+                f"Deploying model server for {config.model_name} with the following configuration: {config.model_dump()}"
             )
-            if len(services) > 0:
-                logger.info(
-                    f"Existing model server found for {config.pipeline_name} and {config.pipeline_step_name}, since continuous deployment mode is enabled, replacing the existing service named {services[0].config.service_name}."
-                )
-                service = services[0]
-                self.delete_model_server(service.uuid)
-        logger.info(
-            f"Deploying model server for {config.model_name} with the following configuration: {config.model_dump()}"
-        )
-        service_response = client.create_service(
-            config=config,
-            service_type=service_type,
-            model_version_id=get_model_version_id_if_exists(
-                config.model_name, config.model_version
-            ),
-            pipeline_run_id=get_pipeline_run_id_if_in_step(),
-            artifact_version_id=artifact_version_id,
-            model_deployer_id=self.id,
-        )
-        try:
-            service = self.perform_deploy_model(
-                id=service_response.id,
+            service_response = client.create_service(
                 config=config,
-                timeout=timeout,
+                service_type=service_type,
+                model_version_id=get_model_version_id_if_exists(
+                    config.model_name, config.model_version
+                ),
+                pipeline_run_id=get_pipeline_run_id_if_in_step(),
+                artifact_version_id=artifact_version_id,
+                model_deployer_id=self.id,
+                previous_service_id=previous_service_id,
             )
-        except Exception as e:
-            client.delete_service(service_response.id)
-            raise RuntimeError(
-                f"Failed to deploy model server for {config.model_name}: {e}"
-            ) from e
-        # Update the service in store
-        client.update_service(
-            id=service.uuid,
-            name=service.config.service_name,
-            service_source=service.model_dump().get("type"),
-            admin_state=service.admin_state,
-            status=service.status.model_dump(),
-            endpoint=service.endpoint.model_dump()
-            if service.endpoint
-            else None,
-            # labels=service.config.get_service_labels()  # TODO: fix labels in services and config
-            prediction_url=service.get_prediction_url(),
-            health_check_url=service.get_healthcheck_url(),
+            try:
+                service = self.perform_deploy_model(
+                    id=service_response.id,
+                    config=config,
+                    timeout=timeout,
+                    continuous_deployment_mode=continuous_deployment_mode,
+                )
+            except Exception as e:
+                client.delete_service(service_response.id)
+                raise RuntimeError(
+                    f"Failed to deploy model server for {config.model_name}: {e}"
+                ) from e
+            # Update the service in store
+            client.update_service(
+                id=service.uuid,
+                name=service.config.service_name,
+                service_source=service.model_dump().get("type"),
+                admin_state=service.admin_state,
+                status=service.status.model_dump(),
+                endpoint=service.endpoint.model_dump()
+                if service.endpoint
+                else None,
+                # labels=service.config.get_service_labels()  # TODO: fix labels in services and config
+                prediction_url=service.get_prediction_url(),
+                health_check_url=service.get_healthcheck_url(),
+            )
+            return service
+
+        if not continuous_deployment_mode:
+            return deploy()
+
+        services = self.find_model_server(
+            pipeline_name=config.pipeline_name,
+            pipeline_step_name=config.pipeline_step_name,
+            model_name=config.model_name,
+            service_type=service_type,
         )
-        return service
+        return self.replace_model_servers(services, deploy)
+
+    def replace_model_servers(
+        self,
+        services: List[BaseService],
+        deploy: Callable[[Optional[UUID]], BaseService],
+    ) -> BaseService:
+        """Replace existing model servers in continuous deployment mode.
+
+        Args:
+            services: Existing model servers of the same pipeline, step and
+                model.
+            deploy: Deploys the new model server. Takes the ID of the model
+                server it replaces.
+
+        Returns:
+            The new model server.
+        """
+        if services:
+            logger.info(
+                f"Existing model server found for {services[0].config.pipeline_name} and {services[0].config.pipeline_step_name}, since continuous deployment mode is enabled, replacing the existing service named {services[0].config.service_name}."
+            )
+            self.delete_model_server(services[0].uuid)
+
+        return deploy(None)
 
     @abstractmethod
     def perform_deploy_model(
@@ -244,6 +267,7 @@ class BaseModelDeployer(StackComponent, ABC):
         id: UUID,
         config: ServiceConfig,
         timeout: int = DEFAULT_DEPLOYMENT_START_STOP_TIMEOUT,
+        continuous_deployment_mode: bool = False,
     ) -> BaseService:
         """Abstract method to deploy a model.
 
@@ -265,6 +289,8 @@ class BaseModelDeployer(StackComponent, ABC):
                 name, the model name, the model uri, the model type etc.
             timeout: The maximum time in seconds to wait for the model server
                 to start serving the model.
+            continuous_deployment_mode: Whether the model is deployed in
+                continuous deployment mode.
 
         Returns:
             The deployment Service object.
