@@ -195,7 +195,7 @@ class BaseModelDeployer(StackComponent, ABC):
                 )
                 service = services[0]
                 self.delete_model_server(service.uuid)
-        config.model_deployer_id = self.id
+        config = config.model_copy(update={"model_deployer_id": self.id})
         logger.info(
             f"Deploying model server for {config.model_name} with the following configuration: {config.model_dump()}"
         )
