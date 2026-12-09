@@ -34,7 +34,6 @@ import json
 import os
 import socket
 from contextlib import contextmanager
-from datetime import datetime, timezone
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -1397,14 +1396,13 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
     ) -> Tuple[Optional[k8s_client.V1Job], Dict[str, k8s_client.V1Job]]:
         """Get the orchestrator job and step jobs of the current attempt.
 
-        Resuming a run or retrying a step creates a new job with the same run
-        ID label and annotations as the job of the previous attempt, so an
-        older job must not decide the status of the run or step. Step jobs
-        labeled with a step run ID belong to the current attempt only if that
-        is the ID of the current step run: a retried step run exists before
-        its job does, and meanwhile the newest job of the step is the one of
-        the previous attempt. For all other jobs, the newest one belongs to
-        the current attempt.
+        Resuming a run or retrying a step creates a new job, and the jobs of
+        earlier attempts remain. All orchestrator jobs of a run carry the same
+        labels, so the newest one belongs to the current attempt. Dynamic step
+        jobs are labeled with the ID of their step run, so only the job of the
+        current step run counts, even while a retried step run has no job yet.
+        Static step jobs have no such label, but each static step has a single
+        job.
 
         Args:
             jobs: The jobs of a pipeline run.
@@ -1414,25 +1412,16 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
             The orchestrator job, and the step jobs by name for the steps in
             `steps`.
         """
-        orchestrator_job = None
+        orchestrator_jobs: List[k8s_client.V1Job] = []
         step_jobs: Dict[str, k8s_client.V1Job] = {}
-        oldest = datetime.min.replace(tzinfo=timezone.utc)
-        # Oldest first, so the job of a later attempt replaces earlier ones.
-        for job in sorted(
-            jobs,
-            key=lambda job: (
-                (job.metadata and job.metadata.creation_timestamp) or oldest
-            ),
-        ):
-            if not job.metadata:
-                continue
-            annotations = job.metadata.annotations or {}
+        for job in jobs:
+            annotations = (job.metadata and job.metadata.annotations) or {}
             if ORCHESTRATOR_ANNOTATION_KEY in annotations:
-                orchestrator_job = job
+                orchestrator_jobs.append(job)
                 continue
 
             step_name = annotations.get(STEP_NAME_ANNOTATION_KEY)
-            if not step_name or step_name not in steps:
+            if step_name not in steps:
                 continue
             step_run_id = (job.metadata.labels or {}).get("step_run_id")
             if step_run_id in (
@@ -1440,6 +1429,12 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
                 kube_utils.sanitize_label_value(str(steps[step_name].id)),
             ):
                 step_jobs[step_name] = job
+
+        orchestrator_job = max(
+            orchestrator_jobs,
+            key=lambda job: job.metadata.creation_timestamp,
+            default=None,
+        )
         return orchestrator_job, step_jobs
 
     def _map_job_status_to_execution_status(

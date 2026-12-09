@@ -247,6 +247,19 @@ def _job(
     )
 
 
+def _fetch_status(mocker, jobs, steps):
+    """Helper function to fetch the status of a running run with given jobs."""
+    _patch_k8s_clients(mocker)
+    mocker.patch(
+        "zenml.integrations.kubernetes.orchestrators.kubernetes_orchestrator.kube_utils.list_jobs",
+        return_value=k8s_client.V1JobList(items=jobs),
+    )
+    run = mocker.Mock(status=ExecutionStatus.RUNNING, steps=steps)
+    return _get_kubernetes_orchestrator().fetch_status(
+        run=run, include_steps=True
+    )
+
+
 @pytest.mark.parametrize("reverse_job_order", [False, True])
 @pytest.mark.parametrize(
     "old_condition,new_condition,expected_status",
@@ -257,88 +270,71 @@ def _job(
         ("Complete", "Failed", ExecutionStatus.FAILED),
     ],
 )
-def test_fetch_status_uses_newest_jobs(
+def test_fetch_status_uses_newest_orchestrator_job(
     mocker, old_condition, new_condition, expected_status, reverse_job_order
 ):
-    """Test that only the newest job of a run or step decides its status.
-
-    Resuming a run creates a new orchestrator job and retrying a step creates
-    a new step job, while the jobs of the previous attempt remain.
-    """
-    _patch_k8s_clients(mocker)
-    orchestrator_annotations = {ORCHESTRATOR_ANNOTATION_KEY: "orchestrator"}
-    step_annotations = {STEP_NAME_ANNOTATION_KEY: "trainer"}
+    """Test that a resumed run only takes its status from its newest job."""
+    annotations = {ORCHESTRATOR_ANNOTATION_KEY: "orchestrator"}
     jobs = [
-        _job(orchestrator_annotations, 0, old_condition),
-        _job(step_annotations, 1, old_condition),
-        _job(orchestrator_annotations, 10, new_condition),
-        _job(step_annotations, 11, new_condition),
+        _job(annotations, 0, old_condition),
+        _job(annotations, 10, new_condition),
     ]
     if reverse_job_order:
         jobs.reverse()
-    mocker.patch(
-        "zenml.integrations.kubernetes.orchestrators.kubernetes_orchestrator.kube_utils.list_jobs",
-        return_value=k8s_client.V1JobList(items=jobs),
-    )
-    run = mocker.Mock(status=ExecutionStatus.RUNNING)
-    run.steps = {"trainer": mocker.Mock(status=ExecutionStatus.RUNNING)}
 
-    pipeline_status, step_statuses = (
-        _get_kubernetes_orchestrator().fetch_status(
-            run=run, include_steps=True
-        )
-    )
+    pipeline_status, _ = _fetch_status(mocker, jobs, steps={})
 
     assert pipeline_status == expected_status
-    assert step_statuses == (
-        {"trainer": expected_status} if expected_status else {}
-    )
 
 
+@pytest.mark.parametrize("reverse_job_order", [False, True])
 @pytest.mark.parametrize(
-    "current_job_condition,expected_step_statuses",
+    "has_current_job,current_job_condition,expected_step_statuses",
     [
-        (None, {}),
-        ("Complete", {"trainer": ExecutionStatus.COMPLETED}),
+        (True, None, {}),
+        (True, "Complete", {"trainer": ExecutionStatus.COMPLETED}),
+        (False, None, {}),
     ],
 )
-def test_fetch_status_matches_step_jobs_by_step_run_id(
-    mocker, current_job_condition, expected_step_statuses
+def test_fetch_status_uses_job_of_current_step_run(
+    mocker,
+    has_current_job,
+    current_job_condition,
+    expected_step_statuses,
+    reverse_job_order,
 ):
-    """Test that a step run only takes its status from its own job.
+    """Test that a retried step only takes its status from its own job.
 
-    A retried step run exists before its job is created, and meanwhile the
-    newest job of the step is the failed job of the previous attempt.
+    The failed job of the previous attempt remains, and the retried step run
+    exists before its own job is created.
     """
-    _patch_k8s_clients(mocker)
     step_run = mocker.Mock(id=uuid4(), status=ExecutionStatus.RUNNING)
-    step_annotations = {STEP_NAME_ANNOTATION_KEY: "trainer"}
+    annotations = {STEP_NAME_ANNOTATION_KEY: "trainer"}
     jobs = [
-        _job(
-            step_annotations,
-            0,
-            "Failed",
-            labels={"step_run_id": str(uuid4())},
-        )
+        _job(annotations, 0, "Failed", labels={"step_run_id": str(uuid4())})
     ]
-    if current_job_condition:
+    if has_current_job:
         jobs.append(
             _job(
-                step_annotations,
+                annotations,
                 10,
                 current_job_condition,
                 labels={"step_run_id": str(step_run.id)},
             )
         )
-    mocker.patch(
-        "zenml.integrations.kubernetes.orchestrators.kubernetes_orchestrator.kube_utils.list_jobs",
-        return_value=k8s_client.V1JobList(items=jobs),
-    )
-    run = mocker.Mock(status=ExecutionStatus.RUNNING)
-    run.steps = {"trainer": step_run}
+    if reverse_job_order:
+        jobs.reverse()
 
-    _, step_statuses = _get_kubernetes_orchestrator().fetch_status(
-        run=run, include_steps=True
-    )
+    _, step_statuses = _fetch_status(mocker, jobs, steps={"trainer": step_run})
 
     assert step_statuses == expected_step_statuses
+
+
+def test_fetch_status_uses_step_job_without_step_run_id(mocker):
+    """Test that a static step job, which has no step run ID label, counts."""
+    step_run = mocker.Mock(id=uuid4(), status=ExecutionStatus.RUNNING)
+    jobs = [_job({STEP_NAME_ANNOTATION_KEY: "trainer"}, 0, "Complete")]
+
+    _, step_statuses = _fetch_status(mocker, jobs, steps={"trainer": step_run})
+
+    assert step_statuses == {"trainer": ExecutionStatus.COMPLETED}
