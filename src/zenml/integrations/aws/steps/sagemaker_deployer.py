@@ -62,8 +62,9 @@ def sagemaker_model_deployer_step(
         output_schema: JSON schema of the response body. Overrides the value
             of the service configuration.
         deploy_decision: whether to deploy the model or not
-        continuous_deployment_mode: Whether to always deploy a new service and
-            delete the other services of the endpoint.
+        continuous_deployment_mode: Whether to deploy to the SageMaker
+            endpoint shared by the services of the model and stop the services
+            it replaces.
         timeout: the timeout in seconds to wait for the deployment to start
 
     Returns:
@@ -78,9 +79,14 @@ def sagemaker_model_deployer_step(
     pipeline_name = context.pipeline.name
     step_name = context.step_run.name
 
+    settings = model_deployer.get_deployment_settings()
     update: Dict[str, Any] = {
         "pipeline_name": pipeline_name,
         "pipeline_step_name": step_name,
+        "instance_type": service_config.instance_type
+        or settings.instance_type,
+        "initial_instance_count": service_config.initial_instance_count
+        or settings.initial_instance_count,
     }
     if model_data_url:
         update["model_data_url"] = model_data_url

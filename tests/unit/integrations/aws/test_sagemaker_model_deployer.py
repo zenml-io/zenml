@@ -367,146 +367,59 @@ def _existing_service(
     )
 
 
-def test_deploy_model_keeps_services_of_the_endpoint():
-    """Tests that a deployment keeps the other services of the endpoint."""
-    model_deployer = _model_deployer()
-    config = SagemakerServiceConfig(
-        model_name="model", image_uri="image", model_data_url="s3://new"
-    )
-    existing_service = _existing_service(
-        model_deployer, model_data_url="s3://old"
-    )
-    new_service = _existing_service(model_deployer)
-
+def _perform_deploy_model(
+    model_deployer: SagemakerModelDeployer, **kwargs: Any
+) -> SagemakerDeploymentService:
     with (
-        patch.object(
-            SagemakerModelDeployer,
-            "find_model_server",
-            return_value=[existing_service],
-        ),
-        patch.object(
-            SagemakerModelDeployer,
-            "perform_deploy_model",
-            return_value=new_service,
-        ),
-        patch.object(
-            SagemakerModelDeployer, "_deactivate_other_services"
-        ) as deactivate_other_services,
-        patch(
-            "zenml.integrations.aws.model_deployers.sagemaker_model_deployer.Client"
-        ) as client,
-        patch(
-            "zenml.integrations.aws.model_deployers.sagemaker_model_deployer.get_model_version_id_if_exists",
-            return_value=None,
-        ),
-    ):
-        service = model_deployer.deploy_model(
-            config, service_type=SagemakerDeploymentService.SERVICE_TYPE
-        )
-
-    assert service is new_service
-    deactivate_other_services.assert_called_once_with(new_service)
-    client.return_value.delete_service.assert_not_called()
-
-
-def test_deploy_model_starts_service_with_same_config():
-    """Tests that a deployment with the config of an existing service starts that service."""
-    model_deployer = _model_deployer()
-    existing_service = _existing_service(model_deployer)
-    config = SagemakerServiceConfig(model_name="model", image_uri="image")
-
-    with (
-        patch.object(
-            SagemakerModelDeployer,
-            "find_model_server",
-            return_value=[existing_service],
-        ),
-        patch.object(
-            SagemakerModelDeployer, "perform_deploy_model"
-        ) as perform_deploy_model,
-        patch.object(
-            SagemakerModelDeployer,
-            "perform_start_model",
-            return_value=existing_service,
-        ) as perform_start_model,
+        patch.object(SagemakerDeploymentService, "start"),
         patch(
             "zenml.integrations.aws.model_deployers.sagemaker_model_deployer.Client"
         ),
     ):
-        service = model_deployer.deploy_model(
-            config, service_type=SagemakerDeploymentService.SERVICE_TYPE
+        return model_deployer.perform_deploy_model(
+            id=uuid4(),
+            config=SagemakerServiceConfig(
+                model_name="model", image_uri="image"
+            ),
+            **kwargs,
         )
 
-    assert service is existing_service
-    perform_start_model.assert_called_once()
-    perform_deploy_model.assert_not_called()
+
+def test_perform_deploy_model_uses_endpoint_of_service():
+    """Tests that a deployment uses a SageMaker endpoint of its own."""
+    service = _perform_deploy_model(_model_deployer())
+
+    assert service.endpoint_name == service.resource_name
 
 
-def test_deploy_model_continuous_mode_deletes_other_services():
-    """Tests that a continuous deployment replaces the other services of the endpoint."""
-    model_deployer = _model_deployer()
-    existing_service = _existing_service(model_deployer)
-    new_service = _existing_service(model_deployer)
-    config = SagemakerServiceConfig(model_name="model", image_uri="image")
-
-    with (
-        patch.object(
-            SagemakerModelDeployer,
-            "find_model_server",
-            return_value=[existing_service],
-        ),
-        patch.object(
-            SagemakerModelDeployer,
-            "perform_deploy_model",
-            return_value=new_service,
-        ) as perform_deploy_model,
-        patch.object(
-            SagemakerModelDeployer, "perform_start_model"
-        ) as perform_start_model,
-        patch.object(
-            SagemakerModelDeployer, "perform_delete_model"
-        ) as perform_delete_model,
-        patch.object(
-            SagemakerModelDeployer, "_deactivate_other_services"
-        ) as deactivate_other_services,
-        patch(
-            "zenml.integrations.aws.model_deployers.sagemaker_model_deployer.Client"
-        ) as client,
-        patch(
-            "zenml.integrations.aws.model_deployers.sagemaker_model_deployer.get_model_version_id_if_exists",
-            return_value=None,
-        ),
-    ):
-        service = model_deployer.deploy_model(
-            config,
-            service_type=SagemakerDeploymentService.SERVICE_TYPE,
-            continuous_deployment_mode=True,
-        )
-
-    assert service is new_service
-    perform_deploy_model.assert_called_once()
-    perform_start_model.assert_not_called()
-    deactivate_other_services.assert_not_called()
-    perform_delete_model.assert_called_once()
-    assert perform_delete_model.call_args.args[0] is existing_service
-    client.return_value.delete_service.assert_called_once_with(
-        existing_service.uuid
+def test_perform_deploy_model_continuous_mode_uses_shared_endpoint():
+    """Tests that a continuous deployment uses the shared SageMaker endpoint."""
+    service = _perform_deploy_model(
+        _model_deployer(), continuous_deployment_mode=True
     )
 
+    assert service.endpoint_name == service.config.endpoint_name
 
-def test_deploy_model_failure_deletes_service():
-    """Tests that a failed deployment deletes the new service and its resources."""
+
+def test_endpoint_name_is_restored_from_service_endpoint():
+    """Tests that the SageMaker endpoint name survives serialization."""
+    service = _perform_deploy_model(_model_deployer())
+
+    restored_service = SagemakerDeploymentService.from_dict(
+        service.model_dump()
+    )
+
+    assert restored_service.endpoint_name == service.endpoint_name
+
+
+def test_perform_deploy_model_failure_deletes_service_resources():
+    """Tests that a failed deployment deletes the SageMaker resources."""
     model_deployer = _model_deployer()
-    config = SagemakerServiceConfig(model_name="model", image_uri="image")
-    service_id = uuid4()
 
     with (
         patch.object(
-            SagemakerModelDeployer, "find_model_server", return_value=[]
-        ),
-        patch.object(
-            SagemakerModelDeployer,
-            "perform_deploy_model",
+            SagemakerDeploymentService,
+            "start",
             side_effect=RuntimeError("failed"),
         ),
         patch.object(
@@ -514,20 +427,47 @@ def test_deploy_model_failure_deletes_service():
         ) as perform_delete_model,
         patch(
             "zenml.integrations.aws.model_deployers.sagemaker_model_deployer.Client"
-        ) as client,
-        patch(
-            "zenml.integrations.aws.model_deployers.sagemaker_model_deployer.get_model_version_id_if_exists",
-            return_value=None,
         ),
         pytest.raises(RuntimeError),
     ):
-        client.return_value.create_service.return_value.id = service_id
-        model_deployer.deploy_model(
-            config, service_type=SagemakerDeploymentService.SERVICE_TYPE
+        model_deployer.perform_deploy_model(
+            id=uuid4(),
+            config=SagemakerServiceConfig(
+                model_name="model", image_uri="image"
+            ),
         )
 
-    assert perform_delete_model.call_args.args[0].uuid == service_id
-    client.return_value.delete_service.assert_called_once_with(service_id)
+    perform_delete_model.assert_called_once()
+
+
+def test_replace_model_servers_stops_replaced_services():
+    """Tests that a continuous deployment stops the services it replaces."""
+    model_deployer = _model_deployer()
+    stopped_service = MagicMock(is_running=False)
+    running_service = MagicMock(is_running=True)
+    new_service = MagicMock()
+    deploy = MagicMock(return_value=new_service)
+
+    with (
+        patch.object(
+            SagemakerModelDeployer, "perform_stop_model"
+        ) as perform_stop_model,
+        patch(
+            "zenml.integrations.aws.model_deployers.sagemaker_model_deployer.Client"
+        ) as client,
+    ):
+        service = model_deployer.replace_model_servers(
+            [stopped_service, running_service], deploy
+        )
+
+    assert service is new_service
+    deploy.assert_called_once_with(running_service.uuid)
+    assert [call.args[0] for call in perform_stop_model.call_args_list] == [
+        stopped_service,
+        running_service,
+    ]
+    assert client.return_value.update_service.call_count == 2
+    client.return_value.delete_service.assert_not_called()
 
 
 def test_deactivate_other_services():
@@ -556,155 +496,6 @@ def test_deactivate_other_services():
     update_service = client.return_value.update_service
     update_service.assert_called_once()
     assert update_service.call_args.kwargs["id"] == other_service.uuid
-
-
-def test_deploy_model_links_service_to_pipeline_run():
-    """Tests that a deployment inside a step links the current run and artifact."""
-    model_deployer = _model_deployer()
-    config = SagemakerServiceConfig(model_name="model", image_uri="image")
-    step_context = MagicMock()
-    artifact_version_id = uuid4()
-
-    with (
-        patch.object(
-            SagemakerModelDeployer, "find_model_server", return_value=[]
-        ),
-        patch.object(
-            SagemakerModelDeployer,
-            "perform_deploy_model",
-            return_value=_existing_service(model_deployer),
-        ),
-        patch(
-            "zenml.integrations.aws.model_deployers.sagemaker_model_deployer.Client"
-        ) as client,
-        patch(
-            "zenml.integrations.aws.model_deployers.sagemaker_model_deployer.get_model_version_id_if_exists",
-            return_value=None,
-        ),
-        patch(
-            "zenml.steps.step_context.StepContext.get",
-            return_value=step_context,
-        ),
-    ):
-        model_deployer.deploy_model(
-            config,
-            service_type=SagemakerDeploymentService.SERVICE_TYPE,
-            artifact_version_id=artifact_version_id,
-        )
-
-    create_service = client.return_value.create_service
-    assert (
-        create_service.call_args.kwargs["pipeline_run_id"]
-        == step_context.pipeline_run.id
-    )
-    assert create_service.call_args.kwargs["model_deployer_id"] == (
-        model_deployer.id
-    )
-    assert (
-        create_service.call_args.kwargs["artifact_version_id"]
-        == artifact_version_id
-    )
-
-
-def test_deploy_model_links_previous_service():
-    """Tests that a deployment links the service that served the endpoint."""
-    model_deployer = _model_deployer()
-    config = SagemakerServiceConfig(model_name="model", image_uri="new-image")
-    active_service = _existing_service(model_deployer)
-    active_service.admin_state = ServiceState.ACTIVE
-    inactive_service = _existing_service(model_deployer, instance_type="old")
-    inactive_service.admin_state = ServiceState.INACTIVE
-
-    with (
-        patch.object(
-            SagemakerModelDeployer,
-            "find_model_server",
-            return_value=[inactive_service, active_service],
-        ),
-        patch.object(
-            SagemakerModelDeployer,
-            "perform_deploy_model",
-            return_value=_existing_service(model_deployer),
-        ),
-        patch.object(SagemakerModelDeployer, "_deactivate_other_services"),
-        patch(
-            "zenml.integrations.aws.model_deployers.sagemaker_model_deployer.Client"
-        ) as client,
-        patch(
-            "zenml.integrations.aws.model_deployers.sagemaker_model_deployer.get_model_version_id_if_exists",
-            return_value=None,
-        ),
-    ):
-        model_deployer.deploy_model(
-            config, service_type=SagemakerDeploymentService.SERVICE_TYPE
-        )
-
-    create_service = client.return_value.create_service
-    assert (
-        create_service.call_args.kwargs["previous_service_id"]
-        == active_service.uuid
-    )
-
-
-def _deployed_config(
-    model_deployer: SagemakerModelDeployer, config: SagemakerServiceConfig
-) -> SagemakerServiceConfig:
-    with (
-        patch.object(
-            SagemakerModelDeployer, "find_model_server", return_value=[]
-        ),
-        patch.object(
-            SagemakerModelDeployer,
-            "perform_deploy_model",
-            return_value=_existing_service(model_deployer),
-        ),
-        patch.object(SagemakerModelDeployer, "_deactivate_other_services"),
-        patch(
-            "zenml.integrations.aws.model_deployers.sagemaker_model_deployer.Client"
-        ) as client,
-        patch(
-            "zenml.integrations.aws.model_deployers.sagemaker_model_deployer.get_model_version_id_if_exists",
-            return_value=None,
-        ),
-    ):
-        model_deployer.deploy_model(
-            config, service_type=SagemakerDeploymentService.SERVICE_TYPE
-        )
-
-    return client.return_value.create_service.call_args.kwargs["config"]
-
-
-def test_deploy_model_uses_deployer_instance_defaults():
-    """Tests that unset instance settings default to the deployer config."""
-    model_deployer = _model_deployer(
-        instance_type="ml.t2.medium", initial_instance_count=2
-    )
-
-    deployed_config = _deployed_config(
-        model_deployer,
-        SagemakerServiceConfig(model_name="model", image_uri="image"),
-    )
-
-    assert deployed_config.instance_type == "ml.t2.medium"
-    assert deployed_config.initial_instance_count == 2
-
-
-def test_deploy_model_keeps_service_instance_settings():
-    """Tests that instance settings of the service config take precedence."""
-    model_deployer = _model_deployer(instance_type="ml.t2.medium")
-
-    deployed_config = _deployed_config(
-        model_deployer,
-        SagemakerServiceConfig(
-            model_name="model",
-            image_uri="image",
-            instance_type="ml.m5.xlarge",
-            initial_instance_count=3,
-        ),
-    )
-
-    assert deployed_config.instance_type == "ml.m5.xlarge"
-    assert deployed_config.initial_instance_count == 3
 
 
 def test_upload_model_archive_layout(tmp_path):
@@ -987,6 +778,56 @@ def test_model_deployer_step_passes_continuous_deployment_mode():
     assert model_deployer.deploy_model.call_args.kwargs[
         "continuous_deployment_mode"
     ]
+
+
+def _step_deployed_config(
+    model_deployer: SagemakerModelDeployer, config: SagemakerServiceConfig
+) -> SagemakerServiceConfig:
+    deployer = MagicMock()
+    deployer.get_deployment_settings.return_value = model_deployer.config
+
+    with (
+        patch.object(
+            SagemakerModelDeployer,
+            "get_active_model_deployer",
+            return_value=deployer,
+        ),
+        patch.object(sagemaker_deployer, "get_step_context"),
+    ):
+        sagemaker_deployer.sagemaker_model_deployer_step.entrypoint(
+            service_config=config
+        )
+
+    return deployer.deploy_model.call_args.args[0]
+
+
+def test_model_deployer_step_uses_deployer_instance_defaults():
+    """Tests that unset instance settings default to the deployer config."""
+    deployed_config = _step_deployed_config(
+        _model_deployer(
+            instance_type="ml.t2.medium", initial_instance_count=2
+        ),
+        SagemakerServiceConfig(model_name="model", image_uri="image"),
+    )
+
+    assert deployed_config.instance_type == "ml.t2.medium"
+    assert deployed_config.initial_instance_count == 2
+
+
+def test_model_deployer_step_keeps_service_instance_settings():
+    """Tests that instance settings of the service config take precedence."""
+    deployed_config = _step_deployed_config(
+        _model_deployer(instance_type="ml.t2.medium"),
+        SagemakerServiceConfig(
+            model_name="model",
+            image_uri="image",
+            instance_type="ml.m5.xlarge",
+            initial_instance_count=3,
+        ),
+    )
+
+    assert deployed_config.instance_type == "ml.m5.xlarge"
+    assert deployed_config.initial_instance_count == 3
 
 
 def test_get_mlflow_input_schema():

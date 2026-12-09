@@ -40,6 +40,11 @@ from zenml.services.service import (
     BaseDeploymentService,
     DeploymentServiceConfig,
 )
+from zenml.services.service_endpoint import (
+    BaseServiceEndpoint,
+    ServiceEndpointConfig,
+    ServiceEndpointStatus,
+)
 
 if TYPE_CHECKING:
     from zenml.integrations.aws.model_deployers import SagemakerModelDeployer
@@ -119,6 +124,22 @@ class SagemakerDeploymentService(BaseDeploymentService):
         """
         super().__init__(config=config, **attrs)
 
+    @staticmethod
+    def create_endpoint(endpoint_name: str) -> BaseServiceEndpoint:
+        """Create the service endpoint of a SageMaker endpoint.
+
+        Args:
+            endpoint_name: Name of the SageMaker endpoint.
+
+        Returns:
+            The service endpoint.
+        """
+        return BaseServiceEndpoint(
+            admin_state=ServiceState.ACTIVE,
+            config=ServiceEndpointConfig(name=endpoint_name),
+            status=ServiceEndpointStatus(),
+        )
+
     @property
     def endpoint_name(self) -> str:
         """Name of the SageMaker endpoint.
@@ -126,6 +147,8 @@ class SagemakerDeploymentService(BaseDeploymentService):
         Returns:
             The endpoint name.
         """
+        if self.endpoint:
+            return self.endpoint.config.name
         return self.config.endpoint_name
 
     @property
@@ -135,7 +158,9 @@ class SagemakerDeploymentService(BaseDeploymentService):
         Returns:
             The resource name.
         """
-        return f"{self.endpoint_name}-{str(self.uuid)[:UUID_SLICE_LENGTH]}"
+        return (
+            f"{self.config.endpoint_name}-{str(self.uuid)[:UUID_SLICE_LENGTH]}"
+        )
 
     @property
     def model_deployer(self) -> "SagemakerModelDeployer":
