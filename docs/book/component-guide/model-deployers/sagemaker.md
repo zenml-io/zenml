@@ -73,7 +73,7 @@ Use the `sagemaker_model_deployer_step` to deploy a model. It takes a `Sagemaker
 * `initial_instance_count`: the number of endpoint instances. Defaults to the setting of the model deployer.
 * `environment`: environment variables of the serving container.
 
-Each model has one endpoint per model deployer. Its name is derived from the `zenml-` prefix, the model name and the first 8 characters of the model deployer ID, so the prediction URL stays the same across deployments. Every deployment is a separate model server with its own SageMaker model and endpoint configuration. Deploying switches the endpoint to the new model server without downtime, and the previous model servers of the endpoint stay as inactive history. Deploying an earlier configuration again switches the endpoint back to its existing model server.
+Each model has one endpoint. Its name is derived from the `zenml-` prefix and the model name, so the prediction URL stays the same across deployments. Every deployment is a separate model server with its own SageMaker model and endpoint configuration. Deploying switches the endpoint to the new model server without downtime, and the previous model servers of the endpoint stay as inactive history. Deploying an earlier configuration again switches the endpoint back to its existing model server.
 
 ### Deploying a scikit-learn model
 

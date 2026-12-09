@@ -78,12 +78,9 @@ def sagemaker_model_deployer_step(
     update: Dict[str, Any] = {
         "pipeline_name": pipeline_name,
         "pipeline_step_name": step_name,
-        "model_deployer_id": model_deployer.id,
     }
     if model_data_url:
         update["model_data_url"] = model_data_url
-    if artifact_version_id:
-        update["artifact_version_id"] = artifact_version_id
     if image_uri:
         update["image_uri"] = image_uri
     if environment:
@@ -119,6 +116,7 @@ def sagemaker_model_deployer_step(
             service_config,
             replace=True,
             timeout=timeout,
+            artifact_version_id=artifact_version_id,
             service_type=SagemakerDeploymentService.SERVICE_TYPE,
         ),
     )
