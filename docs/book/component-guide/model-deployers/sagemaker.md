@@ -77,7 +77,7 @@ Each model has one endpoint per model deployer. Its name is derived from the `ze
 
 ### Deploying a scikit-learn model
 
-The `sagemaker_sklearn_packager_step` packages a scikit-learn model for the [SageMaker scikit-learn image](https://docs.aws.amazon.com/sagemaker/latest/dg/sklearn.html), uploads the archive to S3 and returns the archive URI, the matching image URI and the environment variables the image requires:
+The `sagemaker_sklearn_packager_step` packages a scikit-learn model for the [SageMaker scikit-learn image](https://docs.aws.amazon.com/sagemaker/latest/dg/sklearn.html), uploads the archive to S3 and returns the archive URI, the matching image URI, the environment variables the image requires and the JSON schemas of the request and response bodies:
 
 ```python
 from zenml import pipeline
@@ -95,14 +95,20 @@ docker_settings = DockerSettings(required_integrations=[AWS, SKLEARN])
 @pipeline(settings={"docker": docker_settings})
 def sagemaker_deployment_pipeline():
     model = train_model()
-    model_data_url, image_uri, environment = sagemaker_sklearn_packager_step(model)
+    model_data_url, image_uri, environment, input_schema, output_schema = (
+        sagemaker_sklearn_packager_step(model)
+    )
     sagemaker_model_deployer_step(
         service_config=SagemakerServiceConfig(model_name="my-model"),
         model_data_url=model_data_url,
         image_uri=image_uri,
         environment=environment,
+        input_schema=input_schema,
+        output_schema=output_schema,
     )
 ```
+
+The endpoint accepts a JSON array of feature rows and returns a JSON array of predictions. The input and output schemas are stored on the model server.
 
 Pass the ID of the model artifact version as `artifact_version_id` to link the deployment to it in the ZenML dashboard.
 
@@ -117,14 +123,16 @@ The `sagemaker_xgboost_packager_step` packages an XGBoost `Booster` or scikit-le
 ```python
 from zenml.integrations.aws.steps import sagemaker_xgboost_packager_step
 
-model_data_url, image_uri, environment = sagemaker_xgboost_packager_step(model)
+model_data_url, image_uri, environment, input_schema, output_schema = (
+    sagemaker_xgboost_packager_step(model)
+)
 ```
 
 The endpoint accepts and returns JSON. Scikit-learn estimators return their `predict` output, a `Booster` returns the raw predictions of the booster. As with scikit-learn, the packaging step fails if no SageMaker image exists for the installed XGBoost version.
 
 ### Deploying a model from the MLflow model registry
 
-The `sagemaker_mlflow_packager_step` packages a version of a model in the [MLflow model registry](../model-registries/mlflow.md) of your stack and returns the archive URI, the URI of the MLflow serving image and the environment variables the image requires:
+The `sagemaker_mlflow_packager_step` packages a version of a model in the [MLflow model registry](../model-registries/mlflow.md) of your stack and returns the archive URI, the URI of the MLflow serving image, the environment variables the image requires and the JSON schemas of the request and response bodies:
 
 ```python
 from zenml import pipeline
@@ -137,16 +145,20 @@ from zenml.integrations.aws.steps import (
 
 @pipeline
 def sagemaker_mlflow_deployment_pipeline():
-    model_data_url, image_uri, environment = sagemaker_mlflow_packager_step(
-        model_name="my-model", model_version="1"
+    model_data_url, image_uri, environment, input_schema, output_schema = (
+        sagemaker_mlflow_packager_step(model_name="my-model", model_version="1")
     )
     sagemaker_model_deployer_step(
         service_config=SagemakerServiceConfig(model_name="my-model"),
         model_data_url=model_data_url,
         image_uri=image_uri,
         environment=environment,
+        input_schema=input_schema,
+        output_schema=output_schema,
     )
 ```
+
+The schemas are only available if the MLflow model has a column-based signature.
 
 The MLflow serving image must exist in the ECR repository `mlflow-pyfunc` of your AWS account, tagged with your MLflow version. Build and push it with:
 

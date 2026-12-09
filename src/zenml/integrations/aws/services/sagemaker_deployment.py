@@ -37,7 +37,10 @@ from zenml.enums import ServiceState, StackComponentType
 from zenml.logger import get_logger
 from zenml.models.v2.misc.service import ServiceType
 from zenml.services import ServiceStatus
-from zenml.services.service import BaseDeploymentService, ServiceConfig
+from zenml.services.service import (
+    BaseDeploymentService,
+    DeploymentServiceConfig,
+)
 from zenml.stack import StackComponent
 
 if TYPE_CHECKING:
@@ -53,7 +56,7 @@ LOG_POLL_INTERVAL = 5
 ERROR_ENDPOINT_STATUSES = {"Failed", "OutOfService", "UpdateRollbackFailed"}
 
 
-class SagemakerServiceConfig(ServiceConfig):
+class SagemakerServiceConfig(DeploymentServiceConfig):
     """SageMaker service configuration.
 
     Attributes:

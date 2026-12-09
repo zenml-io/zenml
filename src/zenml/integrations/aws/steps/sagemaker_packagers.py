@@ -15,7 +15,7 @@
 
 import os
 import tempfile
-from typing import Any, Dict, Tuple, cast
+from typing import TYPE_CHECKING, Any, Dict, Optional, Tuple, cast
 
 from typing_extensions import Annotated
 
@@ -24,6 +24,9 @@ from zenml.client import Client
 from zenml.integrations.aws.model_deployers.sagemaker_model_deployer import (
     SagemakerModelDeployer,
 )
+
+if TYPE_CHECKING:
+    from mlflow.types import Schema
 
 INFERENCE_SCRIPT_ENVIRONMENT = {
     "SAGEMAKER_PROGRAM": "inference.py",
@@ -38,6 +41,22 @@ import joblib
 def model_fn(model_dir):
     return joblib.load(os.path.join(model_dir, "{SKLEARN_MODEL_FILENAME}"))
 """
+ARRAY_OUTPUT_SCHEMA: Dict[str, Any] = {"type": "array"}
+MLFLOW_OUTPUT_SCHEMA: Dict[str, Any] = {
+    "type": "object",
+    "properties": {"predictions": {"type": "array"}},
+    "required": ["predictions"],
+}
+MLFLOW_JSON_SCHEMA_TYPES = {
+    "boolean": "boolean",
+    "integer": "integer",
+    "long": "integer",
+    "float": "number",
+    "double": "number",
+    "string": "string",
+    "binary": "string",
+    "datetime": "string",
+}
 XGBOOST_MODEL_FILENAME = "xgboost-model.json"
 XGBOOST_INFERENCE_SCRIPT = f"""import json
 import os
@@ -65,6 +84,62 @@ def predict_fn(data, model):
 def output_fn(prediction, accept):
     return json.dumps(prediction.tolist())
 """
+
+
+def get_array_input_schema(num_features: Optional[int]) -> Dict[str, Any]:
+    """Get the input schema of an endpoint that accepts rows of features.
+
+    Args:
+        num_features: Number of features of each row.
+
+    Returns:
+        JSON schema of the request body.
+    """
+    row_schema: Dict[str, Any] = {"type": "array", "items": {"type": "number"}}
+    if num_features is not None:
+        row_schema["minItems"] = num_features
+        row_schema["maxItems"] = num_features
+
+    return {"type": "array", "items": row_schema}
+
+
+def get_mlflow_input_schema(schema: "Schema") -> Optional[Dict[str, Any]]:
+    """Get the input schema of an MLflow serving endpoint.
+
+    Args:
+        schema: Column-based input schema of the MLflow model signature.
+
+    Returns:
+        JSON schema of the request body, or None if a column has no name.
+    """
+    from mlflow.types import DataType
+
+    properties: Dict[str, Any] = {}
+    required = []
+    for column in schema.inputs:
+        if not column.name:
+            return None
+
+        properties[column.name] = {}
+        if isinstance(column.type, DataType):
+            properties[column.name]["type"] = MLFLOW_JSON_SCHEMA_TYPES[
+                column.type.name
+            ]
+        if column.required:
+            required.append(column.name)
+
+    record_schema = {
+        "type": "object",
+        "properties": properties,
+        "required": required,
+    }
+    return {
+        "type": "object",
+        "properties": {
+            "dataframe_records": {"type": "array", "items": record_schema}
+        },
+        "required": ["dataframe_records"],
+    }
 
 
 def get_image_uri(framework: str, framework_version: str, region: str) -> str:
@@ -139,6 +214,8 @@ def sagemaker_sklearn_packager_step(
     Annotated[str, "model_data_url"],
     Annotated[str, "image_uri"],
     Annotated[Dict[str, str], "environment"],
+    Annotated[Optional[Dict[str, Any]], "input_schema"],
+    Annotated[Optional[Dict[str, Any]], "output_schema"],
 ]:
     """Package a scikit-learn model for the SageMaker scikit-learn image.
 
@@ -146,8 +223,9 @@ def sagemaker_sklearn_packager_step(
         model: The scikit-learn model.
 
     Returns:
-        S3 URI of the model archive, URI of the serving image and
-        environment variables of the serving container.
+        S3 URI of the model archive, URI of the serving image, environment
+        variables of the serving container and JSON schemas of the request
+        and response bodies.
     """
     import joblib  # type: ignore[import-untyped,unused-ignore]
     import sklearn
@@ -170,7 +248,16 @@ def sagemaker_sklearn_packager_step(
         framework_version=sklearn.__version__,
         region=model_deployer.get_boto_session().region_name,
     )
-    return model_data_url, image_uri, dict(INFERENCE_SCRIPT_ENVIRONMENT)
+    input_schema = get_array_input_schema(
+        getattr(model, "n_features_in_", None)
+    )
+    return (
+        model_data_url,
+        image_uri,
+        dict(INFERENCE_SCRIPT_ENVIRONMENT),
+        input_schema,
+        ARRAY_OUTPUT_SCHEMA,
+    )
 
 
 @step
@@ -180,6 +267,8 @@ def sagemaker_xgboost_packager_step(
     Annotated[str, "model_data_url"],
     Annotated[str, "image_uri"],
     Annotated[Dict[str, str], "environment"],
+    Annotated[Optional[Dict[str, Any]], "input_schema"],
+    Annotated[Optional[Dict[str, Any]], "output_schema"],
 ]:
     """Package an XGBoost model for the SageMaker XGBoost image.
 
@@ -190,8 +279,9 @@ def sagemaker_xgboost_packager_step(
         TypeError: If the model is not an XGBoost model.
 
     Returns:
-        S3 URI of the model archive, URI of the serving image and
-        environment variables of the serving container.
+        S3 URI of the model archive, URI of the serving image, environment
+        variables of the serving container and JSON schemas of the request
+        and response bodies.
     """
     import xgboost
 
@@ -219,7 +309,19 @@ def sagemaker_xgboost_packager_step(
         framework_version=xgboost.__version__,
         region=model_deployer.get_boto_session().region_name,
     )
-    return model_data_url, image_uri, dict(INFERENCE_SCRIPT_ENVIRONMENT)
+    num_features: Optional[int] = (
+        model.num_features()
+        if isinstance(model, xgboost.Booster)
+        else getattr(model, "n_features_in_", None)
+    )
+
+    return (
+        model_data_url,
+        image_uri,
+        dict(INFERENCE_SCRIPT_ENVIRONMENT),
+        get_array_input_schema(num_features),
+        ARRAY_OUTPUT_SCHEMA,
+    )
 
 
 @step
@@ -230,6 +332,8 @@ def sagemaker_mlflow_packager_step(
     Annotated[str, "model_data_url"],
     Annotated[str, "image_uri"],
     Annotated[Dict[str, str], "environment"],
+    Annotated[Optional[Dict[str, Any]], "input_schema"],
+    Annotated[Optional[Dict[str, Any]], "output_schema"],
 ]:
     """Package a model of the MLflow model registry for the MLflow pyfunc image.
 
@@ -241,12 +345,14 @@ def sagemaker_mlflow_packager_step(
         RuntimeError: If the active stack has no MLflow model registry.
 
     Returns:
-        S3 URI of the model archive, URI of the serving image and
-        environment variables of the serving container.
+        S3 URI of the model archive, URI of the serving image, environment
+        variables of the serving container and JSON schemas of the request
+        and response bodies.
     """
     import mlflow
     from mlflow.artifacts import download_artifacts
     from mlflow.environment_variables import MLFLOW_DEPLOYMENT_FLAVOR_NAME
+    from mlflow.models import Model
     from mlflow.models.container import SERVING_ENVIRONMENT
     from mlflow.sagemaker import (
         DEFAULT_IMAGE_NAME,
@@ -276,6 +382,7 @@ def sagemaker_mlflow_packager_step(
             dst_path=directory,
         )
         model_data_url = model_deployer.upload_model_archive(model_directory)
+        signature = Model.load(model_directory).signature
 
     repository = (
         model_deployer.get_boto_session()
@@ -289,4 +396,11 @@ def sagemaker_mlflow_packager_step(
         MLFLOW_DEPLOYMENT_FLAVOR_NAME.name: "python_function",
         SERVING_ENVIRONMENT: SAGEMAKER_SERVING_ENVIRONMENT,
     }
-    return model_data_url, image_uri, environment
+
+    input_schema = None
+    output_schema = None
+    if signature and not signature.inputs.is_tensor_spec():
+        input_schema = get_mlflow_input_schema(signature.inputs)
+        output_schema = MLFLOW_OUTPUT_SCHEMA
+
+    return model_data_url, image_uri, environment, input_schema, output_schema

@@ -39,6 +39,8 @@ def sagemaker_model_deployer_step(
     model_data_url: Optional[str] = None,
     image_uri: Optional[str] = None,
     environment: Optional[Dict[str, str]] = None,
+    input_schema: Optional[Dict[str, Any]] = None,
+    output_schema: Optional[Dict[str, Any]] = None,
     deploy_decision: bool = True,
     timeout: int = DEFAULT_DEPLOYMENT_START_STOP_TIMEOUT,
 ) -> SagemakerDeploymentService:
@@ -54,6 +56,10 @@ def sagemaker_model_deployer_step(
             service configuration.
         environment: Environment variables of the serving container. Merged
             into the environment of the service configuration.
+        input_schema: JSON schema of the request body. Overrides the value of
+            the service configuration.
+        output_schema: JSON schema of the response body. Overrides the value
+            of the service configuration.
         deploy_decision: whether to deploy the model or not
         timeout: the timeout in seconds to wait for the deployment to start
 
@@ -85,6 +91,10 @@ def sagemaker_model_deployer_step(
             **service_config.environment,
             **environment,
         }
+    if input_schema:
+        update["input_schema"] = input_schema
+    if output_schema:
+        update["output_schema"] = output_schema
     service_config = service_config.model_copy(update=update)
 
     if not deploy_decision and (

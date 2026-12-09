@@ -15,7 +15,7 @@
 import json
 import os
 import tarfile
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
@@ -714,10 +714,14 @@ def test_sklearn_packager_step_archive_contents():
             return_value="image",
         ),
     ):
-        model_data_url, image_uri, environment = (
-            sagemaker_packagers.sagemaker_sklearn_packager_step.entrypoint(
-                LinearRegression()
-            )
+        (
+            model_data_url,
+            image_uri,
+            environment,
+            input_schema,
+            output_schema,
+        ) = sagemaker_packagers.sagemaker_sklearn_packager_step.entrypoint(
+            LinearRegression().fit([[1.0, 2.0], [3.0, 4.0]], [1.0, 2.0])
         )
 
     assert model_data_url == "s3://bucket/model.tar.gz"
@@ -730,6 +734,16 @@ def test_sklearn_packager_step_archive_contents():
         os.path.join("code", "inference.py"),
         "model.joblib",
     ]
+    assert input_schema == {
+        "type": "array",
+        "items": {
+            "type": "array",
+            "items": {"type": "number"},
+            "minItems": 2,
+            "maxItems": 2,
+        },
+    }
+    assert output_schema == {"type": "array"}
 
 
 def test_get_image_uri_matches_framework_version():
@@ -753,7 +767,7 @@ def test_get_image_uri_unsupported_version():
         )
 
 
-def _package_xgboost_model(model: Any) -> List[Any]:
+def _package_xgboost_model(model: Any) -> Tuple[List[Any], Dict[str, Any]]:
     """Package an XGBoost model and predict with its inference script."""
     import importlib.util
 
@@ -786,10 +800,14 @@ def _package_xgboost_model(model: Any) -> List[Any]:
             sagemaker_packagers, "get_image_uri", return_value="image"
         ),
     ):
-        model_data_url, image_uri, environment = (
-            sagemaker_packagers.sagemaker_xgboost_packager_step.entrypoint(
-                model
-            )
+        (
+            model_data_url,
+            image_uri,
+            environment,
+            input_schema,
+            output_schema,
+        ) = sagemaker_packagers.sagemaker_xgboost_packager_step.entrypoint(
+            model
         )
 
     assert model_data_url == "s3://bucket/model.tar.gz"
@@ -798,7 +816,8 @@ def _package_xgboost_model(model: Any) -> List[Any]:
         "SAGEMAKER_PROGRAM": "inference.py",
         "SAGEMAKER_SUBMIT_DIRECTORY": "/opt/ml/model/code",
     }
-    return predictions
+    assert output_schema == {"type": "array"}
+    return predictions, input_schema
 
 
 def test_xgboost_packager_step_sklearn_estimator():
@@ -809,7 +828,10 @@ def test_xgboost_packager_step_sklearn_estimator():
     X, y = load_iris(return_X_y=True)
     model = xgboost.XGBClassifier(n_estimators=2).fit(X, y)
 
-    assert _package_xgboost_model(model) == [[0]]
+    predictions, input_schema = _package_xgboost_model(model)
+
+    assert predictions == [[0]]
+    assert input_schema["items"]["maxItems"] == 4
 
 
 def test_xgboost_packager_step_booster():
@@ -824,8 +846,9 @@ def test_xgboost_packager_step_booster():
         num_boost_round=2,
     )
 
-    predictions = _package_xgboost_model(booster)
+    predictions, input_schema = _package_xgboost_model(booster)
 
+    assert input_schema["items"]["maxItems"] == 4
     assert len(predictions[0]) == 1
     assert len(predictions[0][0]) == 3
 
@@ -862,3 +885,60 @@ def test_model_deployer_step_links_model_artifact():
 
     deployed_config = model_deployer.deploy_model.call_args.args[0]
     assert deployed_config.artifact_version_id == artifact_version_id
+
+
+def test_model_deployer_step_sets_schemas():
+    """Tests that the deployer step sets the input and output schemas."""
+    model_deployer = MagicMock()
+    input_schema = {"type": "array"}
+    output_schema = {"type": "array", "items": {"type": "number"}}
+
+    with (
+        patch.object(
+            SagemakerModelDeployer,
+            "get_active_model_deployer",
+            return_value=model_deployer,
+        ),
+        patch.object(sagemaker_deployer, "get_step_context"),
+    ):
+        sagemaker_deployer.sagemaker_model_deployer_step.entrypoint(
+            service_config=SagemakerServiceConfig(model_name="model"),
+            model_data_url="s3://bucket/model.tar.gz",
+            image_uri="image",
+            input_schema=input_schema,
+            output_schema=output_schema,
+        )
+
+    deployed_config = model_deployer.deploy_model.call_args.args[0]
+    assert deployed_config.input_schema == input_schema
+    assert deployed_config.output_schema == output_schema
+
+
+def test_get_mlflow_input_schema():
+    """Tests the input schema of an MLflow column-based signature."""
+    from mlflow.types import ColSpec, DataType, Schema
+
+    schema = Schema(
+        [
+            ColSpec(DataType.double, "x"),
+            ColSpec(DataType.string, "y", required=False),
+        ]
+    )
+
+    assert sagemaker_packagers.get_mlflow_input_schema(schema) == {
+        "type": "object",
+        "properties": {
+            "dataframe_records": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "x": {"type": "number"},
+                        "y": {"type": "string"},
+                    },
+                    "required": ["x"],
+                },
+            }
+        },
+        "required": ["dataframe_records"],
+    }
