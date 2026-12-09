@@ -141,13 +141,13 @@ def mlflow_model_deployer_step(
 
     # Check whether to deploy a new service
     if model_uri and deploy_decision:
-        predictor_cfg.artifact_version_id = model.id
         new_service = cast(
             MLFlowDeploymentService,
             model_deployer.deploy_model(
                 replace=True,
                 config=predictor_cfg,
                 timeout=timeout,
+                artifact_version_id=model.id,
                 service_type=MLFlowDeploymentService.SERVICE_TYPE,
             ),
         )

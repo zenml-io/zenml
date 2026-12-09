@@ -130,6 +130,7 @@ class BaseModelDeployer(StackComponent, ABC):
         replace: bool = False,
         continuous_deployment_mode: bool = False,
         timeout: int = DEFAULT_DEPLOYMENT_START_STOP_TIMEOUT,
+        artifact_version_id: Optional[UUID] = None,
     ) -> BaseService:
         """Deploy a model.
 
@@ -161,6 +162,8 @@ class BaseModelDeployer(StackComponent, ABC):
                 to start serving the model.
             service_type: The type of the service to deploy. If not provided,
                 the default service type of the model deployer will be used.
+            artifact_version_id: The ID of the artifact version that the
+                service serves.
 
         Raises:
             RuntimeError: if the model deployment fails.
@@ -195,7 +198,6 @@ class BaseModelDeployer(StackComponent, ABC):
                 )
                 service = services[0]
                 self.delete_model_server(service.uuid)
-        config = config.model_copy(update={"model_deployer_id": self.id})
         logger.info(
             f"Deploying model server for {config.model_name} with the following configuration: {config.model_dump()}"
         )
@@ -206,6 +208,8 @@ class BaseModelDeployer(StackComponent, ABC):
                 config.model_name, config.model_version
             ),
             pipeline_run_id=get_pipeline_run_id_if_in_step(),
+            artifact_version_id=artifact_version_id,
+            model_deployer_id=self.id,
         )
         try:
             service = self.perform_deploy_model(

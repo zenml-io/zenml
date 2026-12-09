@@ -723,8 +723,6 @@ config = {
     "model_name": "",
     "model_version": "",
     "service_name": "zenml-test_service",
-    "artifact_version_id": None,
-    "model_deployer_id": None,
 }
 labels = {"label1": "value1", "label2": "value2"}
 status = {

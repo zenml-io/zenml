@@ -313,10 +313,7 @@ def test_service_artifact_version(sql_store: SqlZenStore) -> None:
             name="service",
             project=project_id,
             service_type=_service_type(),
-            config={
-                "service_name": "service",
-                "artifact_version_id": artifact_version_id,
-            },
+            config={"service_name": "service"},
             artifact_version_id=artifact_version_id,
         )
     )

@@ -1730,6 +1730,8 @@ class Client(metaclass=ClientMetaClass):
         service_type: ServiceType,
         model_version_id: Optional[UUID] = None,
         pipeline_run_id: Optional[UUID] = None,
+        artifact_version_id: Optional[UUID] = None,
+        model_deployer_id: Optional[UUID] = None,
         previous_service_id: Optional[UUID] = None,
     ) -> ServiceResponse:
         """Registers a service.
@@ -1740,6 +1742,10 @@ class Client(metaclass=ClientMetaClass):
             model_version_id: The ID of the model version to associate with the
                 service.
             pipeline_run_id: The ID of the pipeline run to associate with the
+                service.
+            artifact_version_id: The ID of the artifact version that the
+                service serves.
+            model_deployer_id: The ID of the model deployer that deployed the
                 service.
             previous_service_id: The ID of the service that the service
                 replaces.
@@ -1754,8 +1760,8 @@ class Client(metaclass=ClientMetaClass):
             project=self.active_project.id,
             model_version_id=model_version_id,
             pipeline_run_id=pipeline_run_id,
-            artifact_version_id=config.artifact_version_id,
-            model_deployer_id=config.model_deployer_id,
+            artifact_version_id=artifact_version_id,
+            model_deployer_id=model_deployer_id,
             previous_service_id=previous_service_id,
         )
         # Register the service

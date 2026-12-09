@@ -24,18 +24,18 @@ from zenml.services import DeploymentServiceConfig, ServiceConfig
 
 
 @pytest.mark.parametrize(
-    "field, in_config",
+    "field",
     [
-        ("pipeline_run_id", False),
-        ("model_deployer_id", True),
-        ("previous_service_id", False),
+        "pipeline_run_id",
+        "artifact_version_id",
+        "model_deployer_id",
+        "previous_service_id",
     ],
 )
 def test_create_service_forwards_ids(
     clean_client: Client,
     mocker: MockerFixture,
     field: str,
-    in_config: bool,
 ) -> None:
     """Tests that service IDs are sent to the store.
 
@@ -43,21 +43,18 @@ def test_create_service_forwards_ids(
         clean_client: Client backed by an isolated SQLite database.
         mocker: Fixture for observing the store create request.
         field: Service request field to check.
-        in_config: Whether the ID is set on the service config.
     """
     create_service = mocker.patch.object(
         type(clean_client.zen_store), "create_service"
     )
     resource_id = uuid4()
-    config_kwargs = {field: resource_id} if in_config else {}
-    call_kwargs = {} if in_config else {field: resource_id}
 
     clean_client.create_service(
-        config=ServiceConfig(name="service", **config_kwargs),
+        config=ServiceConfig(name="service"),
         service_type=ServiceType(
             type="model-serving", flavor="test", name="test"
         ),
-        **call_kwargs,
+        **{field: resource_id},
     )
 
     service_request = create_service.call_args.args[-1]
