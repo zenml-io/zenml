@@ -73,7 +73,6 @@ def _service(
     config = SagemakerServiceConfig(
         model_name="model",
         image_uri="image",
-        model_deployer_id=uuid4(),
         **config_kwargs,
     )
     service = SagemakerDeploymentService(uuid=uuid4(), config=config)
@@ -96,9 +95,6 @@ def test_endpoint_name_is_valid_sagemaker_name():
     service = _service(MagicMock(), name="my_model.v2" * 10)
 
     assert len(service.endpoint_name) <= 54
-    assert service.endpoint_name.endswith(
-        str(service.config.model_deployer_id)[:8]
-    )
     assert all(c.isalnum() or c == "-" for c in service.endpoint_name)
 
 
@@ -363,7 +359,6 @@ def _existing_service(
             **{
                 "model_name": model_name,
                 "image_uri": "image",
-                "model_deployer_id": model_deployer.id,
                 "instance_type": "ml.m5.large",
                 "initial_instance_count": 1,
                 **config_kwargs,
@@ -393,7 +388,7 @@ def test_deploy_model_keeps_services_of_the_endpoint():
             SagemakerModelDeployer,
             "perform_deploy_model",
             return_value=new_service,
-        ) as perform_deploy_model,
+        ),
         patch.object(
             SagemakerModelDeployer, "_deactivate_other_services"
         ) as deactivate_other_services,
@@ -409,9 +404,6 @@ def test_deploy_model_keeps_services_of_the_endpoint():
             config, service_type=SagemakerDeploymentService.SERVICE_TYPE
         )
 
-    deployed_config = perform_deploy_model.call_args.kwargs["config"]
-    assert deployed_config.model_deployer_id == model_deployer.id
-    assert config.model_deployer_id is None
     assert service is new_service
     deactivate_other_services.assert_called_once_with(new_service)
     client.return_value.delete_service.assert_not_called()
@@ -515,10 +507,11 @@ def test_deactivate_other_services():
 
 
 def test_deploy_model_links_service_to_pipeline_run():
-    """Tests that a deployment inside a step links the current run."""
+    """Tests that a deployment inside a step links the current run and artifact."""
     model_deployer = _model_deployer()
     config = SagemakerServiceConfig(model_name="model", image_uri="image")
     step_context = MagicMock()
+    artifact_version_id = uuid4()
 
     with (
         patch.object(
@@ -542,7 +535,9 @@ def test_deploy_model_links_service_to_pipeline_run():
         ),
     ):
         model_deployer.deploy_model(
-            config, service_type=SagemakerDeploymentService.SERVICE_TYPE
+            config,
+            service_type=SagemakerDeploymentService.SERVICE_TYPE,
+            artifact_version_id=artifact_version_id,
         )
 
     create_service = client.return_value.create_service
@@ -550,8 +545,12 @@ def test_deploy_model_links_service_to_pipeline_run():
         create_service.call_args.kwargs["pipeline_run_id"]
         == step_context.pipeline_run.id
     )
-    assert create_service.call_args.kwargs["config"].model_deployer_id == (
+    assert create_service.call_args.kwargs["model_deployer_id"] == (
         model_deployer.id
+    )
+    assert (
+        create_service.call_args.kwargs["artifact_version_id"]
+        == artifact_version_id
     )
 
 
@@ -883,8 +882,10 @@ def test_model_deployer_step_links_model_artifact():
             image_uri="image",
         )
 
-    deployed_config = model_deployer.deploy_model.call_args.args[0]
-    assert deployed_config.artifact_version_id == artifact_version_id
+    assert (
+        model_deployer.deploy_model.call_args.kwargs["artifact_version_id"]
+        == artifact_version_id
+    )
 
 
 def test_model_deployer_step_sets_schemas():

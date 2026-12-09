@@ -32,8 +32,7 @@ import boto3
 from botocore.exceptions import ClientError
 from pydantic import Field, PrivateAttr
 
-from zenml.client import Client
-from zenml.enums import ServiceState, StackComponentType
+from zenml.enums import ServiceState
 from zenml.logger import get_logger
 from zenml.models.v2.misc.service import ServiceType
 from zenml.services import ServiceStatus
@@ -41,7 +40,6 @@ from zenml.services.service import (
     BaseDeploymentService,
     DeploymentServiceConfig,
 )
-from zenml.stack import StackComponent
 
 if TYPE_CHECKING:
     from zenml.integrations.aws.model_deployers import SagemakerModelDeployer
@@ -79,22 +77,11 @@ class SagemakerServiceConfig(DeploymentServiceConfig):
     def endpoint_name(self) -> str:
         """Name of the SageMaker endpoint.
 
-        Raises:
-            RuntimeError: If the config has no model deployer ID.
-
         Returns:
             The endpoint name.
         """
-        if not self.model_deployer_id:
-            raise RuntimeError(
-                "Service config is missing the model deployer ID."
-            )
-
-        suffix = str(self.model_deployer_id)[:UUID_SLICE_LENGTH]
-        prefix = re.sub(r"[^a-zA-Z0-9-]", "-", self.service_name)
-        prefix = prefix[: MAX_ENDPOINT_NAME_LENGTH - len(suffix) - 1]
-        prefix = prefix.strip("-")
-        return f"{prefix}-{suffix}" if prefix else suffix
+        name = re.sub(r"[^a-zA-Z0-9-]", "-", self.service_name)
+        return name[:MAX_ENDPOINT_NAME_LENGTH].strip("-")
 
 
 class SagemakerServiceStatus(ServiceStatus):
@@ -154,10 +141,6 @@ class SagemakerDeploymentService(BaseDeploymentService):
     def model_deployer(self) -> "SagemakerModelDeployer":
         """Model deployer that manages this service.
 
-        Raises:
-            RuntimeError: If the service config has no model deployer ID or
-                the component is not a SageMaker model deployer.
-
         Returns:
             The model deployer.
         """
@@ -166,22 +149,10 @@ class SagemakerDeploymentService(BaseDeploymentService):
         )
 
         if self._model_deployer is None:
-            if not self.config.model_deployer_id:
-                raise RuntimeError(
-                    "Service config is missing the model deployer ID."
-                )
-
-            component_model = Client().get_stack_component(
-                StackComponentType.MODEL_DEPLOYER,
-                name_id_or_prefix=self.config.model_deployer_id,
+            self._model_deployer = cast(
+                SagemakerModelDeployer,
+                SagemakerModelDeployer.get_active_model_deployer(),
             )
-            model_deployer = StackComponent.from_model(component_model)
-            if not isinstance(model_deployer, SagemakerModelDeployer):
-                raise RuntimeError(
-                    f"Model deployer `{self.config.model_deployer_id}` is "
-                    "not a SageMaker model deployer."
-                )
-            self._model_deployer = model_deployer
 
         return self._model_deployer
 

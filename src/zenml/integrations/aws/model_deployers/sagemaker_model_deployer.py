@@ -202,6 +202,7 @@ class SagemakerModelDeployer(BaseModelDeployer):
         replace: bool = False,
         continuous_deployment_mode: bool = False,
         timeout: int = DEFAULT_DEPLOYMENT_START_STOP_TIMEOUT,
+        artifact_version_id: Optional[UUID] = None,
     ) -> BaseService:
         """Deploy a model by switching its SageMaker endpoint to a new or an existing service.
 
@@ -214,6 +215,8 @@ class SagemakerModelDeployer(BaseModelDeployer):
                 to the deployed service.
             timeout: The maximum time in seconds to wait for the model server
                 to start serving the model.
+            artifact_version_id: The ID of the artifact version that the
+                service serves.
 
         Raises:
             RuntimeError: If the deployment fails.
@@ -225,7 +228,6 @@ class SagemakerModelDeployer(BaseModelDeployer):
         settings = self._get_deployment_settings()
         config = config.model_copy(
             update={
-                "model_deployer_id": self.id,
                 "instance_type": config.instance_type
                 or settings.instance_type,
                 "initial_instance_count": config.initial_instance_count
@@ -264,6 +266,8 @@ class SagemakerModelDeployer(BaseModelDeployer):
                 config.model_name, config.model_version
             ),
             pipeline_run_id=get_pipeline_run_id_if_in_step(),
+            artifact_version_id=artifact_version_id,
+            model_deployer_id=self.id,
             previous_service_id=previous_service_id,
         )
         try:
