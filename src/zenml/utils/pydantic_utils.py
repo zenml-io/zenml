@@ -15,6 +15,8 @@
 
 import inspect
 import json
+import threading
+import weakref
 from collections import deque
 from json.decoder import JSONDecodeError
 from types import GeneratorType
@@ -24,6 +26,7 @@ from typing import (
     Dict,
     Mapping,
     Optional,
+    Tuple,
     Type,
     TypeVar,
     Union,
@@ -342,6 +345,77 @@ class YAMLSerializationMixin(BaseModel):
         return cls.model_validate(dict_)
 
 
+_ConfigCacheKey = Tuple[Tuple[str, Any], ...]
+_ValidatedCallable = Callable[..., Tuple[Tuple[Any, ...], Dict[str, Any]]]
+_FunctionValidationCacheEntry = Tuple[
+    inspect.Signature,
+    Optional[str],
+    Dict[Optional[_ConfigCacheKey], _ValidatedCallable],
+]
+
+_VALIDATE_FUNCTION_ARGS_LOCK = threading.RLock()
+_VALIDATE_FUNCTION_ARGS_CACHE: weakref.WeakKeyDictionary[
+    Callable[..., Any], _FunctionValidationCacheEntry
+] = weakref.WeakKeyDictionary()
+
+
+def _make_config_cache_key(
+    config: Optional[ConfigDict],
+) -> Optional[Tuple[Tuple[str, Any], ...]]:
+    """Build a hashable cache key for an optional Pydantic ConfigDict.
+
+    Args:
+        config: Optional Pydantic configuration dictionary.
+
+    Returns:
+        A sorted tuple of config items if hashable, otherwise None.
+    """
+    if config is None:
+        return ()
+    try:
+        key = tuple(sorted(config.items()))
+        hash(key)
+        return key
+    except TypeError:
+        return None
+
+
+def _build_validated_callable(
+    signature: inspect.Signature,
+    config: Optional[ConfigDict],
+) -> Callable[..., Tuple[Tuple[Any, ...], Dict[str, Any]]]:
+    """Compile a stateless Pydantic validate_call wrapper for a signature.
+
+    Args:
+        signature: Resolved function signature.
+        config: Optional Pydantic configuration dictionary.
+
+    Returns:
+        A callable that validates arguments and returns `(args, kwargs)`.
+    """
+
+    def _capture(
+        *args: Any, **kwargs: Any
+    ) -> Tuple[Tuple[Any, ...], Dict[str, Any]]:
+        return args, kwargs
+
+    # Rebuild annotations from the resolved signature so Pydantic uses resolved
+    # types rather than PEP 563 / `from __future__ import annotations` strings.
+    _capture.__signature__ = signature  # type: ignore[attr-defined]
+    _capture.__annotations__ = {
+        name: parameter.annotation
+        for name, parameter in signature.parameters.items()
+        if parameter.annotation is not inspect.Parameter.empty
+    }
+    if signature.return_annotation is not inspect.Signature.empty:
+        _capture.__annotations__["return"] = signature.return_annotation
+
+    return cast(
+        Callable[..., Tuple[Tuple[Any, ...], Dict[str, Any]]],
+        validate_call(config=config, validate_return=False)(_capture),
+    )
+
+
 def validate_function_args(
     __func: Callable[..., Any],
     __config: Optional[ConfigDict],
@@ -367,55 +441,67 @@ def validate_function_args(
     """
     from zenml.steps.utils import get_resolved_signature
 
-    signature = get_resolved_signature(__func)
+    config_key = _make_config_cache_key(__config)
+    signature: Optional[inspect.Signature] = None
+    variadic_keyword_parameter: Optional[str] = None
+    validated_function: Optional[
+        Callable[..., Tuple[Tuple[Any, ...], Dict[str, Any]]]
+    ] = None
 
-    validated_args = ()
-    validated_kwargs = {}
+    with _VALIDATE_FUNCTION_ARGS_LOCK:
+        try:
+            cached_entry = _VALIDATE_FUNCTION_ARGS_CACHE.get(__func)
+        except TypeError:
+            cached_entry = None
 
-    def f(*args: Any, **kwargs: Dict[Any, Any]) -> None:
-        nonlocal validated_args
-        nonlocal validated_kwargs
+        if cached_entry is not None:
+            signature, variadic_keyword_parameter, validators = cached_entry
+            if config_key is not None:
+                validated_function = validators.get(config_key)
 
-        validated_args = args
-        validated_kwargs = kwargs
+    if signature is None:
+        signature = get_resolved_signature(__func)
+        variadic_keyword_parameter = next(
+            (
+                parameter.name
+                for parameter in signature.parameters.values()
+                if parameter.kind is inspect.Parameter.VAR_KEYWORD
+            ),
+            None,
+        )
 
-    # We create a dummy function with the original function signature to run
-    # pydantic validation without actually running the function code. We
-    # rebuild the annotations dict from the resolved signature so that we use
-    # the resolved type annotations, not any
-    # PEP 563 / `from __future__ import annotations` strings.
-    f.__signature__ = signature  # type: ignore[attr-defined]
-    f.__annotations__ = {
-        name: parameter.annotation
-        for name, parameter in signature.parameters.items()
-        if parameter.annotation is not inspect.Parameter.empty
-    }
-    if signature.return_annotation is not inspect.Signature.empty:
-        f.__annotations__["return"] = signature.return_annotation
-
-    validated_function = validate_call(config=__config, validate_return=False)(
-        f
-    )
+    if validated_function is None:
+        validated_function = _build_validated_callable(signature, __config)
+        with _VALIDATE_FUNCTION_ARGS_LOCK:
+            try:
+                cached_entry = _VALIDATE_FUNCTION_ARGS_CACHE.get(__func)
+                if cached_entry is None:
+                    new_validators: Dict[
+                        Optional[_ConfigCacheKey], _ValidatedCallable
+                    ] = {}
+                    if config_key is not None:
+                        new_validators[config_key] = validated_function
+                    _VALIDATE_FUNCTION_ARGS_CACHE[__func] = (
+                        signature,
+                        variadic_keyword_parameter,
+                        new_validators,
+                    )
+                elif config_key is not None:
+                    cached_entry[2].setdefault(config_key, validated_function)
+            except TypeError:
+                pass
 
     # This raises a pydantic.ValidationError in case the arguments are not valid
-    validated_function(*args, **kwargs)
+    validated_args, validated_kwargs = validated_function(*args, **kwargs)
 
     bound_arguments = dict(
         signature.bind(*validated_args, **validated_kwargs).arguments
     )
 
-    variadic_keyword_parameter = next(
-        (
-            parameter.name
-            for parameter in signature.parameters.values()
-            if parameter.kind is inspect.Parameter.VAR_KEYWORD
-        ),
-        None,
-    )
     if variadic_keyword_parameter and isinstance(
         bound_arguments.get(variadic_keyword_parameter), dict
     ):
-        # If the function defines a variadic keyword parameter, we expand the
+        # If the function defines a variadic keyword parameter, we expand them
         # and include them flat in the return dictionary.
         variadic_keyword_arguments = bound_arguments.pop(
             variadic_keyword_parameter

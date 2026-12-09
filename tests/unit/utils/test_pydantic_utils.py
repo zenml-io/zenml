@@ -12,10 +12,13 @@
 #  or implied. See the License for the specific language governing
 #  permissions and limitations under the License.
 
+import gc
 import inspect
+from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, Optional
 
-from pydantic import BaseModel
+import pytest
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from zenml.utils import pydantic_utils
 
@@ -202,3 +205,100 @@ def test_create_parameter_model_uses_aliases_for_private_parameter_names():
 
     assert validated.model_dump() == {"_a": 1}
     assert "_a" in schema["properties"]
+
+
+def test_validate_function_args_caches_signature_and_validator(monkeypatch):
+    """Tests that repeated calls reuse the cached signature and validator."""
+    from zenml.steps import utils as step_utils
+
+    resolve_calls = 0
+    original_get_resolved_signature = step_utils.get_resolved_signature
+
+    def counting_get_resolved_signature(func):
+        nonlocal resolve_calls
+        resolve_calls += 1
+        return original_get_resolved_signature(func)
+
+    monkeypatch.setattr(
+        step_utils, "get_resolved_signature", counting_get_resolved_signature
+    )
+
+    def f(a: int, b: str = "x") -> None:
+        pass
+
+    config = ConfigDict(arbitrary_types_allowed=True)
+    first = pydantic_utils.validate_function_args(f, config, "1", b="hello")
+    second = pydantic_utils.validate_function_args(f, config, 2)
+
+    assert first == {"a": 1, "b": "hello"}
+    assert second == {"a": 2, "b": "x"}
+    assert first is not second
+    assert resolve_calls == 1
+
+    with pytest.raises(ValidationError):
+        pydantic_utils.validate_function_args(f, config, "not-an-int")
+
+
+def test_validate_function_args_separates_configs_and_fallbacks():
+    """Tests distinct ConfigDicts, unhashable configs, and non-weakrefs."""
+
+    def f(a: int) -> None:
+        pass
+
+    assert pydantic_utils.validate_function_args(
+        f, ConfigDict(strict=False), "42"
+    ) == {"a": 42}
+    with pytest.raises(ValidationError):
+        pydantic_utils.validate_function_args(
+            f, ConfigDict(strict=True), "42"
+        )
+
+    unhashable_config = ConfigDict(plugin_settings={"nested": [1, 2]})
+    assert pydantic_utils.validate_function_args(f, unhashable_config, "7") == {
+        "a": 7
+    }
+
+    class NonWeakrefableCallable:
+        __slots__ = ()
+
+        def __call__(self, a: int) -> None:
+            pass
+
+    callable_obj = NonWeakrefableCallable()
+    assert pydantic_utils.validate_function_args(callable_obj, None, "9") == {
+        "a": 9
+    }
+
+
+def test_validate_function_args_thread_safe_and_gc_friendly():
+    """Tests concurrent validation and WeakKeyDictionary garbage collection."""
+
+    def f(a: int, b: int = 0) -> None:
+        pass
+
+    def worker(i: int) -> Dict[str, int]:
+        return pydantic_utils.validate_function_args(
+            f, None, str(i), b=str(i + 1)
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        results = list(executor.map(worker, range(64)))
+
+    assert results == [{"a": i, "b": i + 1} for i in range(64)]
+
+    def make_temp_fn():
+        def temp(x: int) -> None:
+            pass
+
+        return temp
+
+    temp_fn = make_temp_fn()
+    pydantic_utils.validate_function_args(temp_fn, None, "5")
+    assert temp_fn in pydantic_utils._VALIDATE_FUNCTION_ARGS_CACHE
+
+    del temp_fn
+    gc.collect()
+    assert all(
+        getattr(fn, "__name__", None) != "temp"
+        for fn in pydantic_utils._VALIDATE_FUNCTION_ARGS_CACHE.keys()
+    )
