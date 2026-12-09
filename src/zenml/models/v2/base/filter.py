@@ -317,10 +317,16 @@ class StrFilter(Filter):
 
         # Handle pattern matching operations
         if self.operation == GenericFilterOps.CONTAINS:
-            return column.like(f"%{self.value}%")
+            return column.contains(self.value, autoescape=True)
 
         if self.operation == GenericFilterOps.NOT_CONTAINS:
-            return column.not_like(f"%{self.value}%")
+            escaped = (
+                str(self.value)
+                .replace("/", "//")
+                .replace("%", "/%")
+                .replace("_", "/_")
+            )
+            return column.not_like(f"%{escaped}%", escape="/")
 
         if self.operation == GenericFilterOps.STARTSWITH:
             return self._handle_startswith(column, is_json_encoded)
@@ -450,11 +456,11 @@ class StrFilter(Filter):
 
         if is_json_encoded:
             return or_(
-                column.startswith(self.value),
-                column.startswith(f'"{self.value}'),
+                column.startswith(self.value, autoescape=True),
+                column.startswith(f'"{self.value}', autoescape=True),
             )
         else:
-            return column.startswith(self.value)
+            return column.startswith(self.value, autoescape=True)
 
     def _handle_endswith(self, column: Any, is_json_encoded: bool) -> Any:
         """Handle the ENDSWITH operation.
@@ -470,10 +476,11 @@ class StrFilter(Filter):
 
         if is_json_encoded:
             return or_(
-                column.endswith(self.value), column.endswith(f'{self.value}"')
+                column.endswith(self.value, autoescape=True),
+                column.endswith(f'{self.value}"', autoescape=True),
             )
         else:
-            return column.endswith(self.value)
+            return column.endswith(self.value, autoescape=True)
 
     def _handle_not_equals(self, column: Any, is_json_encoded: bool) -> Any:
         """Handle the NOT_EQUALS operation.
