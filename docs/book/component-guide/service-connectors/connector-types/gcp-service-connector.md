@@ -164,11 +164,15 @@ This is the quickest and easiest way to authenticate to GCP services. However, t
 * when used with the default local ZenML deployment or a local ZenML server, the credentials are those set up on your machine (i.e. by running `gcloud auth application-default login` or setting the `GOOGLE_APPLICATION_CREDENTIALS` environment variable to point to a service account key JSON file).
 * when connected to a ZenML server, this method only works if the ZenML server is deployed in GCP and will use the service account attached to the GCP resource where the ZenML server is running (e.g. a GKE cluster). The service account permissions may need to be adjusted to allow listing and accessing/describing the GCP resources that the connector is configured to access.
 
-Note that the discovered credentials inherit the full set of permissions of the local GCP CLI credentials or service account attached to the ZenML server GCP workload. Depending on the extent of those permissions, this authentication method might not be suitable for production use, as it can lead to accidental privilege escalation. Instead, it is recommended to use [the Service Account Key](gcp-service-connector.md#gcp-service-account) or [Service Account Impersonation](gcp-service-connector.md#gcp-service-account-impersonation) authentication methods to restrict the permissions that are granted to the connector clients.
+Set the optional `target_principal` to a Google service account email to give each connector its own identity using short-lived credentials. If the ZenML server uses Workload Identity, this setup requires no service account keys.
+
+Without a target principal, the discovered credentials inherit the full set of permissions of the local GCP CLI credentials or service account attached to the ZenML server GCP workload. Depending on the extent of those permissions, this authentication method might not be suitable for production use, as it can lead to accidental privilege escalation. Instead, it is recommended to use [the Service Account Key](gcp-service-connector.md#gcp-service-account) or [Service Account Impersonation](gcp-service-connector.md#gcp-service-account-impersonation) authentication methods to restrict the permissions that are granted to the connector clients.
 
 To find out more about Application Default Credentials, [see the GCP ADC documentation](https://cloud.google.com/docs/authentication/provide-credentials-adc).
 
-A GCP project is required and the connector may only be used to access GCP resources in the specified project. When used remotely in a GCP workload, the configured project has to be the same as the project of the attached service account.
+Implicit connectors require a `project_id`. Set it to the GCP project that contains the resources you want to access. For GKE, use the project that contains the target cluster. Grant the required permissions in that project to the service account specified by `target_principal`, or to the identity from Application Default Credentials if you omit `target_principal`.
+
+With `--auto-configure`, ZenML fills in `project_id` from the local Application Default Credentials environment when it can detect a project. Register the connector explicitly with `--project_id` if you need to specify a different project or set `target_principal`.
 
 <details>
 
@@ -260,6 +264,25 @@ Service connector 'gcp-implicit' of type 'gcp' with id '0c49a7fe-5e87-41b9-adbe-
 {% endcode %}
 
 </details>
+
+#### Use a separate service account for each GKE connector
+
+{% hint style="warning" %}
+For team isolation on a shared ZenML server, use [ZenML Pro RBAC](https://docs.zenml.io/pro/access-management/roles) and restrict connector creation, ownership, and updates to trusted administrators. Anyone who can create or update an implicit connector can select any service account the server is allowed to impersonate.
+{% endhint %}
+
+1. Enable the IAM Service Account Credentials API and grant the identity providing the ZenML server's ADC the [Service Account Token Creator role](https://docs.cloud.google.com/iam/docs/service-account-permissions#impersonating-a-service-account) on each target service account.
+2. Grant each target account the IAM permissions to discover and connect to the GKE cluster, for example `roles/container.clusterViewer`. In each team's namespace, use a Kubernetes `RoleBinding` with the target service account email as a `User` subject to grant the permissions needed to run pipelines. [GKE role-based access control](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/role-based-access-control)
+3. Register a separate connector for each team. Link it to the team's Kubernetes orchestrator and set the orchestrator's `kubernetes_namespace`. Give each team permission to use its own connector and orchestrator.
+
+```sh
+zenml service-connector register team-a-gke \
+    --type gcp --auth-method implicit --project_id=my-project \
+    --resource-type kubernetes-cluster --resource-id=shared-gke \
+    --target_principal=team-a-runner@my-project.iam.gserviceaccount.com
+```
+
+Keep connectors that issue tokens for the server identity restricted to trusted administrators. Those tokens can also be used to impersonate any service account the server is allowed to impersonate.
 
 ### GCP User Account
 
