@@ -1221,8 +1221,6 @@ class SqlZenStore(BaseZenStore):
     _cached_onboarding_state: Optional[Set[str]] = None
     _default_user: Optional[UserResponse] = None
     _resource_pools: Optional[ResourcePoolsSQLStoreInterface] = None
-    _env_pro_config: Optional[ServerProConfiguration] = None
-    _pro_organization_id: Optional[UUID] = None
 
     @property
     def secrets_store(self) -> "BaseSecretsStore":
@@ -1982,18 +1980,11 @@ class SqlZenStore(BaseZenStore):
     def get_pro_organization_id(self) -> Optional[UUID]:
         """Get the ZenML Pro organization this server belongs to.
 
-        The process keeps a learned organization in memory once a read finds
-        it, and this method then returns it without reading the database
-        again. Only a later `get_pro_config` call or `learn_pro_identity` in
-        this process refreshes it.
-
         Returns:
             The organization from the environment or the learned one, or None
             if this server has not learned it yet.
         """
-        return (
-            self._pro_organization_id or self.get_pro_config().organization_id
-        )
+        return self.get_pro_config().organization_id
 
     def get_pro_config(self) -> ServerProConfiguration:
         """Get the ZenML Pro configuration of this server.
@@ -2006,43 +1997,17 @@ class SqlZenStore(BaseZenStore):
             The ZenML Pro configuration, with the learned identity if the
             environment has none.
         """
-        pro_config = self._get_env_pro_config()
-        identity = self._get_learned_pro_identity()
-        if identity is None:
-            return pro_config
-        return pro_config.model_copy(update=identity.model_dump())
-
-    def _get_env_pro_config(self) -> ServerProConfiguration:
-        """Get the ZenML Pro configuration from the environment.
-
-        The environment does not change while the process runs, so it is
-        parsed once.
-
-        Returns:
-            The ZenML Pro configuration from the environment.
-        """
-        if self._env_pro_config is None:
-            self._env_pro_config = ServerProConfiguration.get_server_config()
-        return self._env_pro_config
-
-    def _get_learned_pro_identity(self) -> Optional[ProWorkspaceIdentity]:
-        """Get the ZenML Pro identity this server learned.
-
-        Returns:
-            The stored identity, or None if this server does not learn its
-            identity or has not learned it yet.
-        """
-        pro_config = self._get_env_pro_config()
+        pro_config = ServerProConfiguration.get_server_config()
         if pro_config.organization_id is not None:
-            return None
+            return pro_config
 
         with Session(self.engine) as session:
             identity = self._get_server_settings(
                 session=session
             ).get_pro_identity(workspace_id=pro_config.workspace_id)
-        if identity is not None:
-            self._pro_organization_id = identity.organization_id
-        return identity
+        if identity is None:
+            return pro_config
+        return pro_config.model_copy(update=identity.model_dump())
 
     def learn_pro_identity(self, identity: ProWorkspaceIdentity) -> None:
         """Store the ZenML Pro identity reported for this server's workspace.
@@ -2054,13 +2019,17 @@ class SqlZenStore(BaseZenStore):
         Args:
             identity: The identity the ZenML Pro API reported.
         """
-        pro_config = self._get_env_pro_config()
+        pro_config = ServerProConfiguration.get_server_config()
         if pro_config.organization_id is not None:
-            return
-        if self._get_learned_pro_identity() == identity:
             return
 
         with Session(self.engine) as session:
+            settings = self._get_server_settings(session=session)
+            if (
+                settings.get_pro_identity(workspace_id=pro_config.workspace_id)
+                == identity
+            ):
+                return
             session.execute(
                 update(ServerSettingsSchema).values(
                     pro_workspace_id=pro_config.workspace_id,
@@ -2071,8 +2040,6 @@ class SqlZenStore(BaseZenStore):
                 )
             )
             session.commit()
-
-        self._pro_organization_id = identity.organization_id
 
     def get_server_settings(
         self, hydrate: bool = True

@@ -17,6 +17,7 @@ from zenml.exceptions import (
     SubscriptionUpgradeRequiredError,
 )
 from zenml.logger import get_logger
+from zenml.login.pro.workspace.models import WorkspaceRead
 from zenml.models import ProWorkspaceIdentity
 from zenml.utils.time_utils import utc_now
 from zenml.zen_server.utils import (
@@ -431,7 +432,8 @@ def learn_pro_identity_from_status_update() -> None:
 
     The Cloud API answers the update with the workspace and its organization.
     It refuses the credentials of a server whose workspace has no
-    organization yet, and that server starts without one.
+    organization yet, and that server starts without one. Any other answer
+    that is not this server's workspace fails the start.
 
     Raises:
         ProAPICredentialsRefusedError: If the Cloud API refuses the
@@ -450,17 +452,16 @@ def learn_pro_identity_from_status_update() -> None:
         return
 
     try:
-        workspace = response.json()
-        if workspace is None:
-            return
-        reported = {
-            "workspace_id": workspace["id"],
-            "workspace_name": workspace["name"],
-            "organization_id": workspace["organization"]["id"],
-            "organization_name": workspace["organization"]["name"],
-        }
-    except (ValueError, KeyError, TypeError):
+        workspace = WorkspaceRead.model_validate(response.json())
+    except ValueError:
         reported = None
+    else:
+        reported = {
+            "workspace_id": workspace.id,
+            "workspace_name": workspace.name,
+            "organization_id": workspace.organization_id,
+            "organization_name": workspace.organization_name,
+        }
     store.learn_pro_identity(validate_pro_workspace_identity(reported))
 
 

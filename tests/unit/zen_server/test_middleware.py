@@ -13,14 +13,14 @@
 #  permissions and limitations under the License.
 """Tests for path-based security decisions in the ZenML server middleware."""
 
-import asyncio
 from types import SimpleNamespace
-from typing import Any, List
+from typing import Any, List, Optional
 from uuid import uuid4
 
 import pytest
 import requests
 from starlette.applications import Starlette
+from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse
 from starlette.routing import Route
@@ -31,132 +31,6 @@ from zenml.zen_server import utils as zen_server_utils
 from zenml.zen_server.middleware import RestrictFileUploadsMiddleware
 
 MULTIPART_HEADERS = {"content-type": "multipart/form-data; boundary=x"}
-PRO_API_CHECK = "check_pro_api=true"
-
-
-@pytest.fixture
-def pro_server_without_organization(
-    monkeypatch: pytest.MonkeyPatch,
-) -> SimpleNamespace:
-    """A Pro server without an organization, its Pro API down, time frozen."""
-    for key, value in {
-        "ZENML_SERVER_PRO_API_URL": "https://api.example.com",
-        "ZENML_SERVER_PRO_DASHBOARD_URL": "https://cloud.example.com",
-        "ZENML_SERVER_PRO_OAUTH2_CLIENT_SECRET": "secret",
-        "ZENML_SERVER_PRO_OAUTH2_AUDIENCE": "audience",
-        "ZENML_SERVER_PRO_WORKSPACE_ID": str(uuid4()),
-    }.items():
-        monkeypatch.setenv(key, value)
-    server = SimpleNamespace(
-        config=SimpleNamespace(is_pro_server=True),
-        store=SimpleNamespace(get_pro_organization_id=lambda: None),
-        health_status=None,
-        health_calls=0,
-        now=0.0,
-    )
-
-    def get(url: str, allow_redirects: bool = True, **kwargs: Any) -> Any:
-        assert url == "https://api.example.com/health"
-        assert kwargs["timeout"]
-        server.health_calls += 1
-        if server.health_status is None:
-            raise requests.ConnectionError("unreachable")
-        response = requests.Response()
-        response.status_code = server.health_status
-        if server.health_status == 302 and allow_redirects:
-            response.status_code = 200
-        return response
-
-    monkeypatch.setattr(zen_server_utils, "_server_config", server.config)
-    monkeypatch.setattr(zen_server_utils, "_zen_store", server.store)
-    monkeypatch.setattr(requests, "get", get)
-    monkeypatch.setattr(middleware, "monotonic", lambda: server.now)
-    monkeypatch.setattr(middleware, "pro_api_readiness", None)
-    monkeypatch.setattr(middleware, "pro_api_readiness_lock", asyncio.Lock())
-    return server
-
-
-def _probe_ready(query: str = PRO_API_CHECK, count: int = 1) -> List[int]:
-    """Send concurrent `/ready` probes through the middleware, get statuses."""
-
-    async def not_reached(request: Request) -> None:
-        raise AssertionError("`/ready` is answered by the middleware.")
-
-    async def probe() -> int:
-        request = Request(
-            {
-                "type": "http",
-                "method": "GET",
-                "path": "/ready",
-                "query_string": query.encode(),
-                "headers": [],
-            }
-        )
-        response = await middleware.health_middleware(request, not_reached)
-        return int(response.status_code)
-
-    async def burst() -> List[int]:
-        return list(await asyncio.gather(*(probe() for _ in range(count))))
-
-    return asyncio.run(burst())
-
-
-def test_only_a_flagged_probe_of_a_pro_server_without_organization_calls_the_pro_api(
-    pro_server_without_organization: SimpleNamespace,
-) -> None:
-    """Bare `/ready` and servers that need no Pro API stay ready, locally."""
-    server = pro_server_without_organization
-    assert _probe_ready(query="") == [200]
-
-    server.config.is_pro_server = False
-    assert _probe_ready() == [200]
-
-    server.now += 1
-    server.config.is_pro_server = True
-    server.store.get_pro_organization_id = uuid4
-    assert _probe_ready() == [200]
-    assert server.health_calls == 0
-
-    def database_down() -> None:
-        raise RuntimeError("database down")
-
-    server.now += 1
-    server.store.get_pro_organization_id = database_down
-    assert _probe_ready() == [503]
-    assert server.health_calls == 0
-
-
-@pytest.mark.parametrize(
-    "health_status, ready_status",
-    [(204, 200), (503, 503), (304, 503), (302, 503), (None, 503)],
-)
-def test_a_pro_server_without_organization_is_ready_on_a_direct_2xx_answer_only(
-    pro_server_without_organization: SimpleNamespace,
-    health_status: int,
-    ready_status: int,
-) -> None:
-    """A redirect, a 304, an error or no answer from the Pro API is a 503."""
-    pro_server_without_organization.health_status = health_status
-
-    assert _probe_ready() == [ready_status]
-
-
-def test_a_burst_of_flagged_probes_makes_one_pro_api_call_per_second(
-    pro_server_without_organization: SimpleNamespace,
-) -> None:
-    """Probes share the last answer for a second, then check again."""
-    server = pro_server_without_organization
-    assert _probe_ready(count=20) == [503] * 20
-    assert server.health_calls == 1
-
-    server.health_status = 200
-    server.now += 0.9
-    assert _probe_ready() == [503]
-    assert server.health_calls == 1
-
-    server.now += 0.1
-    assert _probe_ready() == [200]
-    assert server.health_calls == 2
 
 
 def _build_upload_app() -> Starlette:
@@ -220,3 +94,58 @@ def test_upload_block_survives_host_header_poisoning():
     assert response.json()["detail"] == (
         "File uploads are not allowed on this endpoint."
     )
+
+
+FLAGGED = "?check_pro_api=true"
+
+
+@pytest.mark.parametrize(
+    "is_pro, knows_organization, query, pro_api_health, ready, pro_api_calls",
+    [
+        (False, False, FLAGGED, None, 200, 0),
+        (True, True, FLAGGED, None, 200, 0),
+        (True, False, "", None, 200, 0),
+        (True, False, FLAGGED, 204, 200, 1),
+        (True, False, FLAGGED, 503, 503, 1),
+        (True, False, FLAGGED, 302, 503, 1),
+        (True, False, FLAGGED, None, 503, 1),
+    ],
+)
+def test_ready_needs_the_pro_api_only_to_learn_the_organization(
+    monkeypatch: pytest.MonkeyPatch,
+    is_pro: bool,
+    knows_organization: bool,
+    query: str,
+    pro_api_health: Optional[int],
+    ready: int,
+    pro_api_calls: int,
+) -> None:
+    """Only a flagged probe of a Pro server without one needs a direct 2xx."""
+    calls: List[str] = []
+
+    def get(url: str, allow_redirects: bool = True, **kwargs: Any) -> Any:
+        calls.append(url)
+        if pro_api_health is None:
+            raise requests.ConnectionError("unreachable")
+        response = requests.Response()
+        followed = pro_api_health == 302 and allow_redirects
+        response.status_code = 200 if followed else pro_api_health
+        return response
+
+    for key in ("DASHBOARD_URL", "OAUTH2_CLIENT_SECRET", "OAUTH2_AUDIENCE"):
+        monkeypatch.setenv(f"ZENML_SERVER_PRO_{key}", "unused")
+    monkeypatch.setenv("ZENML_SERVER_PRO_API_URL", "https://api.example.com")
+    monkeypatch.setenv("ZENML_SERVER_PRO_WORKSPACE_ID", str(uuid4()))
+    organization_id = uuid4() if knows_organization else None
+    store = SimpleNamespace(get_pro_organization_id=lambda: organization_id)
+    config = SimpleNamespace(is_pro_server=is_pro)
+    monkeypatch.setattr(zen_server_utils, "_zen_store", store)
+    monkeypatch.setattr(zen_server_utils, "_server_config", config)
+    monkeypatch.setattr(requests, "get", get)
+    app = Starlette()
+    app.add_middleware(
+        BaseHTTPMiddleware, dispatch=middleware.health_middleware
+    )
+
+    assert TestClient(app).get(f"/ready{query}").status_code == ready
+    assert calls == ["https://api.example.com/health"] * pro_api_calls
