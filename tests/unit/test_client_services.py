@@ -19,7 +19,7 @@ from pytest_mock import MockerFixture
 
 from zenml.client import Client
 from zenml.models.v2.misc.service import ServiceType
-from zenml.services import ServiceConfig
+from zenml.services import DeploymentServiceConfig, ServiceConfig
 
 
 def test_create_service_forwards_pipeline_run_id(
@@ -99,3 +99,30 @@ def test_create_service_forwards_previous_service_id(
 
     service_request = create_service.call_args.args[-1]
     assert service_request.previous_service_id == previous_service_id
+
+
+def test_create_service_stores_deployment_schemas(
+    clean_client: Client,
+) -> None:
+    """Tests that deployment input and output schemas are stored.
+
+    Args:
+        clean_client: Client backed by an isolated SQLite database.
+    """
+    input_schema = {"type": "object", "properties": {"x": {"type": "number"}}}
+    output_schema = {"type": "integer"}
+
+    service = clean_client.create_service(
+        config=DeploymentServiceConfig(
+            name="service",
+            input_schema=input_schema,
+            output_schema=output_schema,
+        ),
+        service_type=ServiceType(
+            type="model-serving", flavor="test", name="test"
+        ),
+    )
+
+    config = clean_client.get_service(service.id).config
+    assert config["input_schema"] == input_schema
+    assert config["output_schema"] == output_schema

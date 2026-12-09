@@ -36,7 +36,10 @@ from zenml.services import (
     LocalDaemonServiceEndpointConfig,
     ServiceEndpointProtocol,
 )
-from zenml.services.service import BaseDeploymentService
+from zenml.services.service import (
+    BaseDeploymentService,
+    DeploymentServiceConfig,
+)
 
 if TYPE_CHECKING:
     from zenml.integrations.bentoml.model_deployers.bentoml_model_deployer import (  # noqa
@@ -103,7 +106,9 @@ class SSLBentoMLParametersConfig(BaseModel):
     ssl_ciphers: Optional[str] = None
 
 
-class BentoMLLocalDeploymentConfig(LocalDaemonServiceConfig):
+class BentoMLLocalDeploymentConfig(
+    LocalDaemonServiceConfig, DeploymentServiceConfig
+):
     """BentoML model deployment configuration.
 
     Attributes:
