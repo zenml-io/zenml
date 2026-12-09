@@ -392,6 +392,7 @@ EXTERNAL_AUTHENTICATOR_TIMEOUT = 10  # seconds
 # ZenML Pro API allows a readiness probe of a workspace server. A slower answer
 # fails that probe, so the workspace is safely treated as not ready.
 PRO_API_HEALTH_TIMEOUT = (0.5, 1)
+PRO_API_READINESS_TTL = 1  # seconds
 DEFAULT_ZENML_SERVER_MAX_DEVICE_AUTH_ATTEMPTS = 3
 DEFAULT_ZENML_SERVER_DEVICE_AUTH_TIMEOUT = 60 * 5  # 5 minutes
 DEFAULT_ZENML_SERVER_DEVICE_AUTH_POLLING = 5  # seconds

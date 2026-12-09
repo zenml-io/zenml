@@ -13,14 +13,14 @@
 #  permissions and limitations under the License.
 """Tests for path-based security decisions in the ZenML server middleware."""
 
+import asyncio
 from types import SimpleNamespace
-from typing import Any, List, Optional
-from uuid import uuid4
+from typing import Any, Callable, List, Optional
+from uuid import UUID, uuid4
 
 import pytest
 import requests
 from starlette.applications import Starlette
-from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import PlainTextResponse
 from starlette.routing import Route
@@ -96,56 +96,107 @@ def test_upload_block_survives_host_header_poisoning():
     )
 
 
-FLAGGED = "?check_pro_api=true"
+FLAGGED = "check_pro_api=true"
 
 
-@pytest.mark.parametrize(
-    "is_pro, knows_organization, query, pro_api_health, ready, pro_api_calls",
-    [
-        (False, False, FLAGGED, None, 200, 0),
-        (True, True, FLAGGED, None, 200, 0),
-        (True, False, "", None, 200, 0),
-        (True, False, FLAGGED, 204, 200, 1),
-        (True, False, FLAGGED, 503, 503, 1),
-        (True, False, FLAGGED, 302, 503, 1),
-        (True, False, FLAGGED, None, 503, 1),
-    ],
-)
-def test_ready_needs_the_pro_api_only_to_learn_the_organization(
-    monkeypatch: pytest.MonkeyPatch,
-    is_pro: bool,
-    knows_organization: bool,
-    query: str,
-    pro_api_health: Optional[int],
-    ready: int,
-    pro_api_calls: int,
-) -> None:
-    """Only a flagged probe of a Pro server without one needs a direct 2xx."""
-    calls: List[str] = []
+@pytest.fixture
+def server(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """A Pro server without an organization, its Pro API down, time frozen."""
+    server = SimpleNamespace(
+        config=SimpleNamespace(is_pro_server=True),
+        store=SimpleNamespace(get_pro_organization_id=lambda: None),
+        pro_api_health=None,
+        pro_api_calls=[],
+        now=0.0,
+    )
 
     def get(url: str, allow_redirects: bool = True, **kwargs: Any) -> Any:
-        calls.append(url)
-        if pro_api_health is None:
+        server.pro_api_calls.append(url)
+        if server.pro_api_health is None:
             raise requests.ConnectionError("unreachable")
         response = requests.Response()
-        followed = pro_api_health == 302 and allow_redirects
-        response.status_code = 200 if followed else pro_api_health
+        followed = server.pro_api_health == 302 and allow_redirects
+        response.status_code = 200 if followed else server.pro_api_health
         return response
 
     for key in ("DASHBOARD_URL", "OAUTH2_CLIENT_SECRET", "OAUTH2_AUDIENCE"):
         monkeypatch.setenv(f"ZENML_SERVER_PRO_{key}", "unused")
     monkeypatch.setenv("ZENML_SERVER_PRO_API_URL", "https://api.example.com")
     monkeypatch.setenv("ZENML_SERVER_PRO_WORKSPACE_ID", str(uuid4()))
-    organization_id = uuid4() if knows_organization else None
-    store = SimpleNamespace(get_pro_organization_id=lambda: organization_id)
-    config = SimpleNamespace(is_pro_server=is_pro)
-    monkeypatch.setattr(zen_server_utils, "_zen_store", store)
-    monkeypatch.setattr(zen_server_utils, "_server_config", config)
+    monkeypatch.setattr(zen_server_utils, "_zen_store", server.store)
+    monkeypatch.setattr(zen_server_utils, "_server_config", server.config)
     monkeypatch.setattr(requests, "get", get)
-    app = Starlette()
-    app.add_middleware(
-        BaseHTTPMiddleware, dispatch=middleware.health_middleware
+    monkeypatch.setattr(middleware, "monotonic", lambda: server.now)
+    monkeypatch.setattr(middleware, "pro_api_readiness", None)
+    monkeypatch.setattr(middleware, "pro_api_readiness_lock", asyncio.Lock())
+    return server
+
+
+def _probe_ready(query: str = FLAGGED, count: int = 1) -> List[int]:
+    """Send concurrent `/ready` probes through the middleware, get statuses."""
+
+    async def not_reached(request: Request) -> None:
+        raise AssertionError("`/ready` is answered by the middleware.")
+
+    async def probe() -> int:
+        scope = {"type": "http", "method": "GET", "path": "/ready"}
+        request = Request({**scope, "query_string": query.encode()})
+        response = await middleware.health_middleware(request, not_reached)
+        return int(response.status_code)
+
+    async def burst() -> List[int]:
+        return list(await asyncio.gather(*(probe() for _ in range(count))))
+
+    return asyncio.run(burst())
+
+
+def _database_down() -> None:
+    raise RuntimeError("database down")
+
+
+@pytest.mark.parametrize(
+    "is_pro, read_organization, query, pro_api_health, ready, pro_api_calls",
+    [
+        (False, lambda: None, FLAGGED, None, 200, 0),
+        (True, uuid4, FLAGGED, None, 200, 0),
+        (True, lambda: None, "", None, 200, 0),
+        (True, _database_down, FLAGGED, 204, 503, 0),
+        (True, lambda: None, FLAGGED, 204, 200, 1),
+        (True, lambda: None, FLAGGED, 503, 503, 1),
+        (True, lambda: None, FLAGGED, 302, 503, 1),
+        (True, lambda: None, FLAGGED, None, 503, 1),
+    ],
+)
+def test_ready_needs_the_pro_api_only_to_learn_the_organization(
+    server: SimpleNamespace,
+    is_pro: bool,
+    read_organization: Callable[[], Optional[UUID]],
+    query: str,
+    pro_api_health: Optional[int],
+    ready: int,
+    pro_api_calls: int,
+) -> None:
+    """Only a flagged probe of a Pro server without one needs a direct 2xx."""
+    server.config.is_pro_server = is_pro
+    server.store.get_pro_organization_id = read_organization
+    server.pro_api_health = pro_api_health
+
+    assert _probe_ready(query) == [ready]
+    assert server.pro_api_calls == (
+        ["https://api.example.com/health"] * pro_api_calls
     )
 
-    assert TestClient(app).get(f"/ready{query}").status_code == ready
-    assert calls == ["https://api.example.com/health"] * pro_api_calls
+
+def test_flagged_probes_share_one_pro_api_answer_for_a_second(
+    server: SimpleNamespace,
+) -> None:
+    """A burst makes one ZenML Pro API call; the next second makes another."""
+    assert _probe_ready(count=20) == [503] * 20
+    assert len(server.pro_api_calls) == 1
+
+    server.pro_api_health = 204
+    server.now += 0.9
+    assert _probe_ready() == [503]
+    server.now += 0.1
+    assert _probe_ready() == [200]
+    assert len(server.pro_api_calls) == 2
