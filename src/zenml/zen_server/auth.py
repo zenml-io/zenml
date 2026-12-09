@@ -705,11 +705,19 @@ def authenticate_device(client_id: UUID, device_code: str) -> AuthContext:
             error_description=error,
         )
 
-    # The device is valid, so we can return the user associated with it.
-    # This is the one and only time we return an AuthContext authorized by
-    # a device code in order to be exchanged for an access token. Subsequent
-    # requests to the API will be authenticated using the access token.
-    #
+    # The device is valid, so check that the associated user is still active
+    # before transitioning the device to ACTIVE and issuing a JWT.
+    if device_model.user is None or not device_model.user.active:
+        error = (
+            f"Authentication error: account for device with client ID "
+            f"{client_id} is not active"
+        )
+        logger.error(error)
+        raise OAuthError(
+            error="access_denied",
+            error_description=error,
+        )
+
     # Update the device state to ACTIVE and set an expiration date for it
     # past which it can no longer be used for authentication. The expiration
     # date also determines the expiration date of the access token issued

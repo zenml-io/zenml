@@ -157,7 +157,9 @@ def update_authorized_device(
             belong to the current user.
     """
     device = zen_store().get_authorized_device(device_id=device_id)
-    if not device.user_id or device.user_id != auth_context.user.id:
+    if not device.user_id or (
+        device.user_id != auth_context.user.id and not auth_context.user.is_admin
+    ):
         raise KeyError(
             f"Unable to get device with ID {device_id}: No device with "
             "this ID found."
@@ -295,7 +297,9 @@ def delete_authorized_device(
             belong to the current user.
     """
     device = zen_store().get_authorized_device(device_id=device_id)
-    if not device.user_id or device.user_id != auth_context.user.id:
+    if not device.user_id or (
+        device.user_id != auth_context.user.id and not auth_context.user.is_admin
+    ):
         raise KeyError(
             f"Unable to get device with ID {device_id}: No device with "
             "this ID found."
