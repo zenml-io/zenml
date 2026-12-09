@@ -42,6 +42,7 @@ def sagemaker_model_deployer_step(
     input_schema: Optional[Dict[str, Any]] = None,
     output_schema: Optional[Dict[str, Any]] = None,
     deploy_decision: bool = True,
+    continuous_deployment_mode: bool = False,
     timeout: int = DEFAULT_DEPLOYMENT_START_STOP_TIMEOUT,
 ) -> SagemakerDeploymentService:
     """SageMaker model deployer pipeline step.
@@ -61,6 +62,8 @@ def sagemaker_model_deployer_step(
         output_schema: JSON schema of the response body. Overrides the value
             of the service configuration.
         deploy_decision: whether to deploy the model or not
+        continuous_deployment_mode: Whether to always deploy a new service and
+            delete the other services of the endpoint.
         timeout: the timeout in seconds to wait for the deployment to start
 
     Returns:
@@ -115,6 +118,7 @@ def sagemaker_model_deployer_step(
         model_deployer.deploy_model(
             service_config,
             replace=True,
+            continuous_deployment_mode=continuous_deployment_mode,
             timeout=timeout,
             artifact_version_id=artifact_version_id,
             service_type=SagemakerDeploymentService.SERVICE_TYPE,

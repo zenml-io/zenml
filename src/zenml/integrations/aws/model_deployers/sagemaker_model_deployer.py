@@ -195,6 +195,25 @@ class SagemakerModelDeployer(BaseModelDeployer):
                 status=other_service.status.model_dump(),
             )
 
+    def _delete_other_services(
+        self, service: SagemakerDeploymentService, timeout: int
+    ) -> None:
+        """Delete the other services of the endpoint of a service.
+
+        Args:
+            service: The service that the endpoint uses.
+            timeout: Timeout in seconds to wait for the services to stop.
+        """
+        client = Client()
+        for other_service in self._find_endpoint_services(
+            service.endpoint_name, service.SERVICE_TYPE
+        ):
+            if other_service.uuid == service.uuid:
+                continue
+
+            self.perform_delete_model(other_service, timeout)
+            client.delete_service(other_service.uuid)
+
     def deploy_model(
         self,
         config: ServiceConfig,
@@ -211,8 +230,8 @@ class SagemakerModelDeployer(BaseModelDeployer):
             service_type: The type of the service to deploy.
             replace: Unused, the endpoint always switches to the deployed
                 service.
-            continuous_deployment_mode: Unused, the endpoint always switches
-                to the deployed service.
+            continuous_deployment_mode: Whether to always deploy a new
+                service and delete the other services of the endpoint.
             timeout: The maximum time in seconds to wait for the model server
                 to start serving the model.
             artifact_version_id: The ID of the artifact version that the
@@ -242,9 +261,11 @@ class SagemakerModelDeployer(BaseModelDeployer):
             if existing_service.admin_state == ServiceState.ACTIVE:
                 previous_service_id = existing_service.uuid
 
-            if existing_service.config.model_dump(
-                exclude={"name"}
-            ) == config.model_dump(exclude={"name"}):
+            if (
+                not continuous_deployment_mode
+                and existing_service.config.model_dump(exclude={"name"})
+                == config.model_dump(exclude={"name"})
+            ):
                 logger.info(
                     f"Existing model server found for {config.model_name} "
                     f"with the exact same configuration. Switching the "
@@ -298,9 +319,11 @@ class SagemakerModelDeployer(BaseModelDeployer):
             prediction_url=service.get_prediction_url(),
             health_check_url=service.get_healthcheck_url(),
         )
-        self._deactivate_other_services(
-            cast(SagemakerDeploymentService, service)
-        )
+        service = cast(SagemakerDeploymentService, service)
+        if continuous_deployment_mode:
+            self._delete_other_services(service, timeout)
+        else:
+            self._deactivate_other_services(service)
         return service
 
     def perform_deploy_model(

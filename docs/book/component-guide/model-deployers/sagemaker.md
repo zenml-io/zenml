@@ -75,6 +75,8 @@ Use the `sagemaker_model_deployer_step` to deploy a model. It takes a `Sagemaker
 
 Each model has one endpoint. Its name is derived from the `zenml-` prefix and the model name, so the prediction URL stays the same across deployments. Every deployment is a separate model server with its own SageMaker model and endpoint configuration. Deploying switches the endpoint to the new model server without downtime, and the previous model servers of the endpoint stay as inactive history. Deploying an earlier configuration again switches the endpoint back to its existing model server.
 
+With `continuous_deployment_mode=True`, every deployment creates a new model server and deletes the other model servers of the endpoint after the switch.
+
 ### Deploying a scikit-learn model
 
 The `sagemaker_sklearn_packager_step` packages a scikit-learn model for the [SageMaker scikit-learn image](https://docs.aws.amazon.com/sagemaker/latest/dg/sklearn.html), uploads the archive to S3 and returns the archive URI, the matching image URI, the environment variables the image requires and the JSON schemas of the request and response bodies:
