@@ -722,14 +722,15 @@ class MLFlowModelRegistry(BaseModelRegistry):
                 == stage
             ):
                 continue
+            creation_timestamp = (
+                int(mlflow_model_version.creation_timestamp) / 1e3
+            )
             if created_after and not (
-                mlflow_model_version.creation_timestamp
-                >= created_after.timestamp()
+                creation_timestamp >= created_after.timestamp()
             ):
                 continue
             if created_before and not (
-                mlflow_model_version.creation_timestamp
-                <= created_before.timestamp()
+                creation_timestamp <= created_before.timestamp()
             ):
                 continue
             try:

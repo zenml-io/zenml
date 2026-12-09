@@ -14,6 +14,7 @@
 
 """Unit tests for the MLflow model registry."""
 
+from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
 from mlflow.entities.model_registry import ModelVersion as MLflowModelVersion
@@ -52,3 +53,45 @@ def test_register_model_version_without_mlflow_stage() -> None:
         )
 
     assert registered_model_version.stage == ModelVersionStage.NONE
+
+
+def test_list_model_versions_creation_timestamp_filtering() -> None:
+    """Filter MLflow model versions using millisecond creation timestamps."""
+    v1 = MLflowModelVersion(
+        name="my-model",
+        version="1",
+        creation_timestamp=1_000_000_000_000,
+        current_stage=None,
+        source="models:/my-model/1",
+    )
+    v2 = MLflowModelVersion(
+        name="my-model",
+        version="2",
+        creation_timestamp=2_000_000_000_000,
+        current_stage=None,
+        source="models:/my-model/2",
+    )
+    v3 = MLflowModelVersion(
+        name="my-model",
+        version="3",
+        creation_timestamp=3_000_000_000_000,
+        current_stage=None,
+        source="models:/my-model/3",
+    )
+    mlflow_client = MagicMock()
+    mlflow_client.search_model_versions.return_value = [v1, v2, v3]
+    model_registry = object.__new__(MLFlowModelRegistry)
+    model_registry._client = mlflow_client
+
+    with patch.object(
+        model_registry,
+        "_cast_mlflow_version_to_model_version",
+        side_effect=lambda mlflow_model_version: mlflow_model_version,
+    ):
+        versions = model_registry.list_model_versions(
+            name="my-model",
+            created_after=datetime.fromtimestamp(1_500_000_000, tz=timezone.utc),
+            created_before=datetime.fromtimestamp(2_500_000_000, tz=timezone.utc),
+        )
+
+    assert [v.version for v in versions] == ["2"]
