@@ -66,7 +66,7 @@ jobs:
       - name: Test migrations across versions
         run: bash scripts/test-migrations.sh mariadb latest
   publish-python-package:
-    # This previously used the publish_to_pypi.yml workflow, but PyPI
+    # Kept inline instead of in a reusable workflow because PyPI
     # doesn't support trusted publishing with reusable workflows yet.
     # See https://github.com/pypi/warehouse/issues/11096
     if: github.repository == 'zenml-io/zenml'
@@ -96,7 +96,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
-          version: 0.8.14
+          version: 0.13.9
           enable-cache: false
       - name: Include latest dashboard
         env:

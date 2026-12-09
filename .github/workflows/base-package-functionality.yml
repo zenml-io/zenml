@@ -107,7 +107,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
-          version: 0.8.14
+          version: 0.13.9
       - name: Build server image
         run: |
           docker build -t zenml-server-dev -f docker/zenml-server-dev.Dockerfile .
