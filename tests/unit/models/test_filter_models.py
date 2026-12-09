@@ -467,3 +467,47 @@ def test_multiple_filters_for_same_numeric_field() -> None:
         GenericFilterOps.LT,
     ]
     assert [f.value for f in filters] == [1, 10]
+
+
+def test_str_filter_escapes_sql_like_wildcards() -> None:
+    """Test that StrFilter escapes SQL LIKE wildcards (% and _) in pattern ops."""
+    from sqlalchemy import (
+        Column,
+        MetaData,
+        String,
+        Table,
+        create_engine,
+        select,
+    )
+
+    metadata = MetaData()
+    items = Table(
+        "items",
+        metadata,
+        Column("name", String, primary_key=True),
+    )
+    engine = create_engine("sqlite:///:memory:")
+    metadata.create_all(engine)
+
+    with engine.begin() as conn:
+        conn.execute(
+            items.insert(),
+            [
+                {"name": "100%_ready"},
+                {"name": "plain_text"},
+                {"name": "plain"},
+            ],
+        )
+
+        def _query(expr: str) -> list[str]:
+            model = SomeFilterModel(str_field=expr)
+            cond = model.list_of_filters[0].generate_query_conditions_from_column(
+                items.c.name
+            )
+            return list(conn.execute(select(items.c.name).where(cond)).scalars())
+
+        assert _query("contains:%") == ["100%_ready"]
+        assert _query("notcontains:%") == ["plain_text", "plain"]
+        assert _query("contains:_") == ["100%_ready", "plain_text"]
+        assert _query("startswith:100%") == ["100%_ready"]
+        assert _query("endswith:_ready") == ["100%_ready"]
