@@ -66,7 +66,7 @@ jobs:
       - name: Test migrations across versions
         run: bash scripts/test-migrations.sh mariadb latest
   publish-python-package:
-    # This previously used the publish_to_pypi.yml workflow, but PyPI
+    # Kept inline instead of in a reusable workflow because PyPI
     # doesn't support trusted publishing with reusable workflows yet.
     # See https://github.com/pypi/warehouse/issues/11096
     if: github.repository == 'zenml-io/zenml'

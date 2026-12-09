@@ -531,6 +531,55 @@ def test_feedback_refuses_an_empty_field() -> None:
     assert refused.structured_content["error"]["kind"] == "invalid_request"
 
 
+def test_feedback_routes_skills_target_to_zenml_skills_and_cuts_a_long_one() -> (
+    None
+):
+    """`target='skills'` drafts a zenml-io/skills issue within 8,000 chars."""
+    short, sent = _run(
+        "zenml_report_feedback",
+        {
+            "title": "pipeline-authoring references a removed flag",
+            "what_happened": "The skill suggested a flag missing in ZenML.",
+            "proposed_fix": "Update the skill reference.",
+            "target": "skills",
+        },
+    )
+    assert sent == []
+    assert short["issue_url"].startswith(
+        "https://github.com/zenml-io/skills/issues/new?title="
+    )
+    assert short["truncated"] is False and "body" not in short
+    long, _ = _run(
+        "zenml_report_feedback",
+        {
+            "title": "A long skill report",
+            "what_happened": "x" * 20_000,
+            "proposed_fix": "Fix the skill.",
+            "target": "skills",
+        },
+    )
+    assert long["truncated"] is True
+    assert long["issue_url"].startswith(
+        "https://github.com/zenml-io/skills/issues/new?title="
+    )
+    assert len(long["issue_url"]) <= 8000
+    assert "x" * 20_000 in long["body"]
+
+
+def test_feedback_rejects_an_unknown_target() -> None:
+    """An unrecognized repository target is rejected at input validation."""
+    with pytest.raises(ValidationError, match="zenml.*skills"):
+        _run(
+            "zenml_report_feedback",
+            {
+                "title": "Bad target",
+                "what_happened": "Tried an unsupported target.",
+                "proposed_fix": "Reject unknown targets.",
+                "target": "other",
+            },
+        )
+
+
 def _start(
     answers: list[Any], monkeypatch: pytest.MonkeyPatch, user: int = 200
 ) -> tuple[Any, list[httpx.Request]]:
