@@ -73,9 +73,9 @@ Use the `sagemaker_model_deployer_step` to deploy a model. It takes a `Sagemaker
 * `initial_instance_count`: the number of endpoint instances. Defaults to the setting of the model deployer.
 * `environment`: environment variables of the serving container.
 
-Each model has one endpoint. Its name is derived from the `zenml-` prefix and the model name, so the prediction URL stays the same across deployments. Every deployment is a separate model server with its own SageMaker model and endpoint configuration. Deploying switches the endpoint to the new model server without downtime, and the previous model servers of the endpoint stay as inactive history. Deploying an earlier configuration again switches the endpoint back to its existing model server.
+Every deployment is a separate model server with its own SageMaker model and endpoint configuration. By default, each model server gets its own endpoint, and the model servers of earlier deployments keep running. Deploying an existing configuration again returns its existing model server.
 
-With `continuous_deployment_mode=True`, every deployment creates a new model server and deletes the other model servers of the endpoint after the switch.
+With `continuous_deployment_mode=True`, all model servers of a pipeline step share one endpoint. Its name is derived from the `zenml-` prefix and the model name, so the prediction URL stays the same across deployments. Every deployment creates a new model server and switches the endpoint to it without downtime. The model servers it replaces are stopped and stay as history.
 
 ### Deploying a scikit-learn model
 
@@ -212,7 +212,7 @@ service = model_deployer.find_model_server(model_name="my-model", running=True)[
 prediction = service.predict([[1.0, 2.0, 3.0]])
 ```
 
-Starting a model server switches the endpoint to it, or creates the endpoint if it does not exist. This rolls the endpoint back to an earlier deployment. Stopping the model server that the endpoint uses deletes the endpoint, and stopping any other model server of the endpoint changes nothing. Deleting a model server also removes its SageMaker model and endpoint configuration. The endpoint logs are read from CloudWatch:
+Starting a model server switches its endpoint to it, or creates the endpoint if it does not exist. For a shared endpoint, this rolls the endpoint back to an earlier deployment. Stopping the model server that the endpoint uses deletes the endpoint, and stopping any other model server of the endpoint changes nothing. Deleting a model server also removes its SageMaker model and endpoint configuration. The endpoint logs are read from CloudWatch:
 
 ```bash
 zenml model-deployer models logs <MODEL_SERVER_ID>
