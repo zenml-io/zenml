@@ -193,7 +193,7 @@ def start(
 
     monkeypatch.setattr(requests.Session, "request", request)
     monkeypatch.setattr(cloud_utils, "_cloud_connection", None)
-    zen_server_api._learn_pro_identity_from_status_update()
+    cloud_utils.learn_pro_identity_from_status_update()
 
 
 def local_api_key(store: SqlZenStore) -> str:
@@ -551,6 +551,30 @@ def test_a_server_restarted_without_its_organization_learns_it_at_start(
         "ws",
     )
     auth.authenticate_credentials(access_token=api_key)
+
+
+def test_a_server_that_learned_its_organization_refreshes_it_at_start(
+    pro_server: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rename reaches it at start, without a sign-in.
+
+    Once it knows its organization, a refusal of its credentials fails the
+    start, and so does an answer that names no workspace.
+    """
+    organization_id = uuid4()
+    workspace = cloud_workspace(pro_server.workspace_id, organization_id)
+    start(monkeypatch, workspace=workspace)
+
+    start(monkeypatch, workspace={**workspace, "name": "renamed"})
+
+    learned = (pro_server.workspace_id, organization_id, "org", "renamed")
+    assert stored_columns(pro_server.store) == learned
+    with pytest.raises(cloud_utils.ProAPICredentialsRefusedError):
+        start(monkeypatch, login_status=401)
+    for answer in ([workspace], {**workspace, "organization": None}):
+        with pytest.raises(AuthorizationException):
+            start(monkeypatch, workspace=answer)
+    assert stored_columns(pro_server.store) == learned
 
 
 def test_an_unclaimed_server_refused_at_start_starts_without_organization(

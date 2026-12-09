@@ -133,10 +133,6 @@ class EntityCreationError(ZenMLBaseException, RuntimeError):
     """Raised when failing to create an entity."""
 
 
-class ProAPICredentialsRefusedError(ZenMLBaseException, RuntimeError):
-    """Raised when the ZenML Pro API refuses a server's client credentials."""
-
-
 class ApiTransactionResultTooLargeError(ZenMLBaseException):
     """Raised when an API transaction result exceeds the database limit."""
 
