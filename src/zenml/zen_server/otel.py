@@ -35,12 +35,20 @@ Ref:
 
 import logging
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Any, Callable, Generator, Optional
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Generator,
+    Iterable,
+    Optional,
+)
 
 from zenml.logger import add_zenml_filters, get_logger, get_logging_level
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
+    from opentelemetry.metrics import CallbackOptions, Meter, Observation
     from opentelemetry.sdk.resources import Resource
     from sqlalchemy import Engine
 
@@ -116,6 +124,10 @@ def configure_otel(
         endpoint=config.otel_exporter_otlp_metrics_endpoint,
         resource=resource,
     )
+    if metrics_configured and config.is_pro_server:
+        from opentelemetry import metrics
+
+        _report_pro_identity(meter=metrics.get_meter(__name__))
     logs_configured = _configure_logs(
         endpoint=config.otel_exporter_otlp_logs_endpoint,
         resource=resource,
@@ -316,6 +328,65 @@ def _configure_metrics(endpoint: Optional[str], resource: "Resource") -> bool:
     except Exception:
         logger.exception("Failed to configure OpenTelemetry metric export.")
         return False
+
+
+def _report_pro_identity(meter: "Meter") -> None:
+    """Report the server's ZenML Pro identity as a metric.
+
+    The resource attributes are fixed when the process starts, and a server
+    deployed without its organization learns it after that. The metric is
+    read at every export, so it carries the identity the server knows then.
+
+    Args:
+        meter: The meter to create the metric with.
+    """
+    try:
+        meter.create_observable_gauge(
+            name="zenml.workspace.info",
+            callbacks=[_observe_pro_identity],
+            description="The ZenML Pro organization and names of this "
+            "workspace.",
+        )
+    except Exception:
+        logger.exception(
+            "Failed to report the ZenML Pro identity as a metric."
+        )
+
+
+def _observe_pro_identity(
+    options: "CallbackOptions",
+) -> Iterable["Observation"]:
+    """Read the ZenML Pro identity the server knows now.
+
+    Args:
+        options: The options of the metric reader that asks.
+
+    Returns:
+        One observation with the workspace, its organization and their
+        names, or none while the server does not know its organization.
+    """
+    from opentelemetry.metrics import Observation
+
+    from zenml.zen_server.utils import zen_store
+
+    try:
+        pro_config = zen_store().get_pro_config()
+    except Exception as e:
+        logger.debug(f"Could not read the ZenML Pro identity: {e}")
+        return []
+    if pro_config.organization_id is None:
+        return []
+    return [
+        Observation(
+            1,
+            {
+                "zenml.workspace.id": str(pro_config.workspace_id),
+                "zenml.workspace.name": pro_config.workspace_name or "",
+                "zenml.organization.id": str(pro_config.organization_id),
+                "zenml.organization.name": pro_config.organization_name or "",
+            },
+        )
+    ]
 
 
 def _configure_logs(

@@ -23,6 +23,8 @@ from uuid import UUID, uuid4
 
 import pytest
 import requests
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from sqlmodel import Session, select
 
 from zenml.client import Client
@@ -41,7 +43,7 @@ from zenml.webhooks.providers.custom import (
     CUSTOM_EVENT_HEADER,
     CUSTOM_SIGNATURE_HEADER,
 )
-from zenml.zen_server import auth, cloud_utils, zen_server_api
+from zenml.zen_server import auth, cloud_utils, otel, zen_server_api
 from zenml.zen_server import utils as zen_server_utils
 from zenml.zen_server.feature_gate.zenml_cloud_feature_gate import (
     ZenMLCloudFeatureGateInterface,
@@ -393,6 +395,43 @@ def test_every_process_sees_a_learned_or_changed_identity_at_once(
         assert store.get_pro_organization_id() == organization_id
         assert info.pro_organization_name == "new-org"
         assert info.dashboard_url == f"{DASHBOARD}/workspaces/new-ws"
+
+
+def test_identity_metric_follows_what_the_server_learns(
+    workspace: ProWorkspace,
+) -> None:
+    """The metric is read at every export, so it needs no restart."""
+    reader = InMemoryMetricReader()
+    meter = MeterProvider(metric_readers=[reader]).get_meter("test")
+    otel._report_pro_identity(meter=meter)
+
+    def reported() -> List[Any]:
+        data = reader.get_metrics_data()
+        return [
+            (metric.name, dict(point.attributes))
+            for resource in (data.resource_metrics if data else [])
+            for scope in resource.scope_metrics
+            for metric in scope.metrics
+            for point in metric.data.data_points
+        ]
+
+    assert reported() == []
+
+    organization_id = uuid4()
+    for org in ("org", "renamed-org"):
+        workspace.claim(organization_id, org)
+        sign_in()
+        assert reported() == [
+            (
+                "zenml.workspace.info",
+                {
+                    "zenml.workspace.id": str(workspace.id),
+                    "zenml.workspace.name": "ws",
+                    "zenml.organization.id": str(organization_id),
+                    "zenml.organization.name": org,
+                },
+            )
+        ]
 
 
 def test_database_restored_into_another_workspace_lends_no_organization(
