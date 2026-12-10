@@ -17,8 +17,7 @@ import logging
 import os
 from asyncio import Lock
 from datetime import datetime, timedelta
-from time import monotonic
-from typing import Any, Optional, Set, Tuple
+from typing import Any, Set
 
 from anyio import CapacityLimiter, to_thread
 from fastapi import FastAPI, Request
@@ -39,7 +38,6 @@ from zenml.constants import (
     DEFAULT_ZENML_SERVER_REPORT_USER_ACTIVITY_TO_DB_SECONDS,
     ENV_ZENML_DEFAULT_ANALYTICS_SOURCE,
     HEALTH,
-    PRO_API_READINESS_TTL,
     READY,
 )
 from zenml.enums import SourceContextTypes
@@ -50,7 +48,6 @@ from zenml.logger import (
     logging_context,
 )
 from zenml.utils.time_utils import utc_now
-from zenml.zen_server.cloud_utils import is_pro_api_reachable
 from zenml.zen_server.request_management import RequestContext
 from zenml.zen_server.secure_headers import (
     secure_headers,
@@ -119,11 +116,6 @@ last_user_activity_lock = Lock()
 # Create a custom thread pool limiter with a limit of 1 thread for all
 # user activity updates
 last_user_activity_thread_limiter = CapacityLimiter(1)
-
-# The last answer to a readiness probe with `check_pro_api=true`, with the
-# monotonic time it was checked at.
-pro_api_readiness: Optional[Tuple[float, bool]] = None
-pro_api_readiness_lock = Lock()
 
 
 class RequestBodyLimit(BaseHTTPMiddleware):
@@ -425,55 +417,8 @@ async def record_requests(request: Request, call_next: Any) -> Any:
     return response
 
 
-def _check_pro_api_readiness() -> bool:
-    """Check that a Pro server without an organization can reach ZenML Pro.
-
-    A Pro server that does not know its organization yet needs the ZenML Pro
-    API to learn it. Every other server, and a Pro server that knows its
-    organization, is ready without the check.
-
-    Returns:
-        False if the server does not know its organization yet and cannot
-        reach the ZenML Pro API, or cannot read whether it knows it.
-    """
-    if not server_config().is_pro_server:
-        return True
-    try:
-        if zen_store().get_pro_organization_id() is not None:
-            return True
-    except Exception as e:
-        logger.warning(f"Could not read the ZenML Pro identity: {e}")
-        return False
-    return is_pro_api_reachable()
-
-
-async def _check_pro_api_readiness_cached() -> bool:
-    """Check the server's ZenML Pro API readiness, at most once a second.
-
-    The probe needs no credentials. Probes wait for the check in progress and
-    share its answer, so a burst of them makes at most one ZenML Pro API call.
-
-    Returns:
-        The answer of the last check if it is recent, else of a new one.
-    """
-    global pro_api_readiness
-    async with pro_api_readiness_lock:
-        if (
-            pro_api_readiness is not None
-            and monotonic() - pro_api_readiness[0] < PRO_API_READINESS_TTL
-        ):
-            return pro_api_readiness[1]
-        ready = await to_thread.run_sync(_check_pro_api_readiness)
-        pro_api_readiness = (monotonic(), ready)
-        return ready
-
-
-async def health_middleware(request: Request, call_next: Any) -> Any:
-    """Answer health and readiness probes before any other processing.
-
-    A readiness probe with `check_pro_api=true` also checks that a ZenML
-    Pro server that does not know its organization yet can reach the ZenML
-    Pro API.
+async def skip_health_middleware(request: Request, call_next: Any) -> Any:
+    """Skip health and ready endpoints.
 
     Args:
         request: The incoming request.
@@ -482,14 +427,7 @@ async def health_middleware(request: Request, call_next: Any) -> Any:
     Returns:
         The response to the request.
     """
-    path = get_request_path(request)
-    if (
-        path == READY
-        and request.query_params.get("check_pro_api") == "true"
-        and not await _check_pro_api_readiness_cached()
-    ):
-        return PlainTextResponse("not ready", status_code=503)
-    if path in [HEALTH, READY]:
+    if get_request_path(request) in [HEALTH, READY]:
         # Skip expensive processing
         return PlainTextResponse("ok")
 
@@ -524,4 +462,4 @@ def add_middlewares(app: FastAPI) -> None:
     app.add_middleware(BaseHTTPMiddleware, dispatch=set_secure_headers)
     app.add_middleware(BaseHTTPMiddleware, dispatch=log_requests)
     app.add_middleware(BaseHTTPMiddleware, dispatch=record_requests)
-    app.add_middleware(BaseHTTPMiddleware, dispatch=health_middleware)
+    app.add_middleware(BaseHTTPMiddleware, dispatch=skip_health_middleware)

@@ -10,7 +10,6 @@ from pydantic import ValidationError
 from requests.adapters import HTTPAdapter, Retry
 
 from zenml.config.server_config import ServerProConfiguration
-from zenml.constants import PRO_API_HEALTH_TIMEOUT
 from zenml.exceptions import (
     AuthorizationException,
     IllegalOperationError,
@@ -463,26 +462,3 @@ def learn_pro_identity_from_status_update() -> None:
             "organization_name": workspace.organization_name,
         }
     store.learn_pro_identity(validate_pro_workspace_identity(reported))
-
-
-def is_pro_api_reachable() -> bool:
-    """Check that the ZenML Pro API answers its health check.
-
-    The health check needs no credentials, so a server that does not know its
-    organization yet can make it.
-
-    Returns:
-        Whether the ZenML Pro API answered that it is healthy, with a 2xx
-        status and no redirect.
-    """
-    api_url = ServerProConfiguration.get_server_config().api_url
-    try:
-        response = requests.get(
-            f"{api_url}/health",
-            timeout=PRO_API_HEALTH_TIMEOUT,
-            allow_redirects=False,
-        )
-    except requests.RequestException as e:
-        logger.warning(f"The ZenML Pro API at {api_url} is not reachable: {e}")
-        return False
-    return 200 <= response.status_code < 300
