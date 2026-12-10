@@ -34,6 +34,7 @@ from pydantic import BaseModel
 from starlette.requests import Request
 
 from zenml.analytics.context import AnalyticsContext
+from zenml.config.server_config import ServerProConfiguration
 from zenml.constants import (
     API,
     DEFAULT_USERNAME,
@@ -764,25 +765,40 @@ def authenticate_external_user(
     # permissions
 
     # Get the user information from the external authenticator
-    user_info_url = config.external_user_info_url
     headers = {"Authorization": "Bearer " + external_access_token}
     headers.update(get_zenml_headers())
     query_params = dict(server_id=str(config.get_external_server_id()))
 
-    try:
-        auth_response = requests.get(
-            user_info_url,
-            headers=headers,
-            params=urlencode(query_params),
-            timeout=EXTERNAL_AUTHENTICATOR_TIMEOUT,
-        )
-    except Exception as e:
-        logger.exception(
-            f"Error fetching user information from external authenticator: {e}"
-        )
-        raise AuthorizationException(
-            "Error fetching user information from external authenticator."
-        )
+    def get_user_info(user_info_url: str) -> requests.Response:
+        try:
+            return requests.get(
+                user_info_url,
+                headers=headers,
+                params=urlencode(query_params),
+                timeout=EXTERNAL_AUTHENTICATOR_TIMEOUT,
+            )
+        except Exception as e:
+            logger.exception(
+                "Error fetching user information from external "
+                f"authenticator: {e}"
+            )
+            raise AuthorizationException(
+                "Error fetching user information from external authenticator."
+            )
+
+    auth_response = get_user_info(config.external_user_info_url)
+    reports_workspace = config.is_pro_server
+    if auth_response.status_code == 404 and config.is_pro_server:
+        pro_config = ServerProConfiguration.get_server_config()
+        if pro_config.organization_id is not None:
+            # A ZenML Pro API from before the route above answers 404. A
+            # server configured with its organization learns nothing from the
+            # workspace in the new answer, so it uses the route of that API,
+            # which answers the user alone after the same checks.
+            auth_response = get_user_info(
+                f"{pro_config.api_url}/users/authorize_server"
+            )
+            reports_workspace = False
 
     external_user: Optional[ExternalUserModel] = None
     reported_workspace: Optional[Any] = None
@@ -798,7 +814,7 @@ def authenticate_external_user(
                 "Unknown external authenticator error"
             )
 
-        if isinstance(payload, dict) and config.is_pro_server:
+        if isinstance(payload, dict) and reports_workspace:
             # The ZenML Pro API answers with the user and the workspace.
             reported_workspace = payload.get("workspace")
             payload = payload.get("user")
@@ -832,7 +848,7 @@ def authenticate_external_user(
     if not external_user:
         raise AuthorizationException("Unknown external authenticator error")
 
-    if config.is_pro_server:
+    if reports_workspace:
         # Before the user is created or updated, so that no account, request
         # or usage event exists without an organization or for another
         # workspace.

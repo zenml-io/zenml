@@ -53,12 +53,14 @@ class ProWorkspace:
 
     It answers their HTTP calls to the ZenML Pro API. Until `claim` it has no
     organization: the API refuses its server's credentials and reports none.
+    An `older_api` has only the sign-in route that answers the user alone.
     """
 
     def __init__(self, database: Any, monkeypatch: pytest.MonkeyPatch) -> None:
         self.database, self.monkeypatch = database, monkeypatch
         self.id = uuid4()
         self.login_status = 401
+        self.older_api = False
         self.sign_in_answer: Optional[Dict[str, Any]] = None
         self.status_answer: Any = None
         self.calls: List[Tuple[str, str, Any]] = []
@@ -101,6 +103,12 @@ class ProWorkspace:
         elif path.endswith("/authorize"):
             user = {"id": str(uuid4()), "username": str(uuid4())}
             body = {"user": user, "workspace": self.sign_in_answer}
+            if self.older_api:
+                response.status_code = 404
+        elif path == "/users/authorize_server":
+            body = {"id": str(uuid4()), "username": str(uuid4())}
+            if kwargs.get("params") != f"server_id={self.id}":
+                response.status_code = 422
         response._content = json.dumps(body).encode()
         return response
 
@@ -270,6 +278,26 @@ def test_organization_in_the_environment_is_never_replaced_by_a_learned_one(
     workspace.sign_in_answer["workspace_id"] = str(uuid4())
     with pytest.raises(AuthorizationException):
         sign_in()
+
+
+def test_only_a_server_configured_with_its_organization_signs_in_to_an_older_api(
+    workspace: ProWorkspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A server that learned its organization needs the route that reports it."""
+    store = workspace.store
+    workspace.claim(uuid4())
+    sign_in()
+    users = store.list_users(UserFilter()).total
+
+    workspace.older_api = True
+    with pytest.raises(AuthorizationException):
+        sign_in()
+    assert "/users/authorize_server" not in [c[1] for c in workspace.calls]
+
+    monkeypatch.setenv("ZENML_SERVER_PRO_ORGANIZATION_ID", str(uuid4()))
+    workspace.new_process()
+    sign_in()
+    assert store.list_users(UserFilter()).total == users + 1
 
 
 @pytest.mark.parametrize(
