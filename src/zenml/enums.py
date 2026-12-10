@@ -422,6 +422,7 @@ class SourceContextTypes(StrEnum):
     DASHBOARD = "dashboard"
     DASHBOARD_V2 = "dashboard-v2"
     API = "api"
+    MCP = "mcp-zenml"
     KITARU_PYTHON = "kitaru-python"
     KITARU_CLI = "kitaru-cli"
     KITARU_MCP = "kitaru-mcp"

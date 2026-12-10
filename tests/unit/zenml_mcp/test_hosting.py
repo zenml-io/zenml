@@ -1136,3 +1136,77 @@ def test_a_project_name_is_resolved_once_per_run_start() -> None:
         project="team",
     )
     assert posted == ["/pipeline_snapshots/snapshot-a/runs"]
+
+
+def test_build_server_on_tool_call_observes_metadata_without_leaking_inputs() -> (
+    None
+):
+    """`on_tool_call` reports safe metadata and never breaks tool results."""
+    observed: list[server.ToolCallEvent] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, json={"detail": "missing"})
+
+    async def run() -> None:
+        transport = httpx.MockTransport(answer)
+        async with httpx.AsyncClient(transport=transport) as http:
+            client = ZenMLRestClient(
+                SERVER_URL,
+                BearerToken("token-sample"),
+                http=http,
+                cache_key="observed",
+            )
+            mcp_server = server.build_server(
+                ZenMLCall(client), on_tool_call=observed.append
+            )
+            # The injected context parameter must stay hidden from tool schemas.
+            for tool in mcp_server._tool_manager.list_tools():
+                assert "ctx" not in tool.parameters.get("properties", {})
+
+            ok = await mcp_server.call_tool(
+                "zenml_describe_resources",
+                {"resource_type": "webhook_trigger"},
+            )
+            assert not getattr(ok, "is_error", False)
+
+            bad_resource = await mcp_server.call_tool(
+                "zenml_describe_resources",
+                {"resource_type": "user-secret-value"},
+            )
+            assert getattr(bad_resource, "is_error", False)
+
+            missing = await mcp_server.call_tool(
+                "zenml_get_pipeline_run",
+                {"run": "11111111-1111-4111-8111-111111111111"},
+            )
+            assert getattr(missing, "is_error", False)
+
+            # An observer error must never break a tool response.
+            def boom(event: server.ToolCallEvent) -> None:
+                raise RuntimeError("observer failed")
+
+            resilient = server.build_server(
+                ZenMLCall(client), on_tool_call=boom
+            )
+            still_ok = await resilient.call_tool(
+                "zenml_describe_resources",
+                {"resource_type": "webhook_trigger"},
+            )
+            assert not getattr(still_ok, "is_error", False)
+
+    asyncio.run(run())
+    assert [e.tool_name for e in observed] == [
+        "zenml_describe_resources",
+        "zenml_describe_resources",
+        "zenml_get_pipeline_run",
+    ]
+    assert observed[0].success is True
+    assert observed[0].error_kind is None
+    assert observed[0].resource_type == "webhook_trigger"
+    assert observed[0].action is None
+
+    assert observed[1].success is False
+    assert observed[1].resource_type is None
+
+    assert observed[2].success is False
+    assert observed[2].error_kind == "not_found"
