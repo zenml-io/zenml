@@ -35,20 +35,12 @@ Ref:
 
 import logging
 from contextlib import contextmanager
-from typing import (
-    TYPE_CHECKING,
-    Any,
-    Callable,
-    Generator,
-    Iterable,
-    Optional,
-)
+from typing import TYPE_CHECKING, Any, Callable, Generator, Optional
 
 from zenml.logger import add_zenml_filters, get_logger, get_logging_level
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
-    from opentelemetry.metrics import CallbackOptions, Meter, Observation
     from opentelemetry.sdk.resources import Resource
     from sqlalchemy import Engine
 
@@ -104,11 +96,7 @@ def configure_otel(
         return
 
     try:
-        from opentelemetry.sdk.resources import Resource
-
-        resource = Resource.create(
-            attributes=_get_otel_resource_attributes(config)
-        )
+        resource = _create_resource(config)
     except ImportError:
         logger.debug(
             "OpenTelemetry SDK packages not installed — skipping "
@@ -124,10 +112,6 @@ def configure_otel(
         endpoint=config.otel_exporter_otlp_metrics_endpoint,
         resource=resource,
     )
-    if metrics_configured and config.is_pro_server:
-        from opentelemetry import metrics
-
-        _report_pro_identity(meter=metrics.get_meter(__name__))
     logs_configured = _configure_logs(
         endpoint=config.otel_exporter_otlp_logs_endpoint,
         resource=resource,
@@ -245,7 +229,20 @@ def _get_otel_resource_attributes(
         "deployment.environment.name": str(config.deployment_type),
     }
 
-    metadata = config.metadata
+    attributes.update(_get_identity_attributes(config.metadata))
+    return attributes
+
+
+def _get_identity_attributes(metadata: dict[str, str]) -> dict[str, str]:
+    """Build the resource attributes that name the workspace and its owner.
+
+    Args:
+        metadata: Server metadata, with the identity the server publishes.
+
+    Returns:
+        The attributes for the identity values the metadata has.
+    """
+    attributes: dict[str, str] = {}
     if organization_name := metadata.get("organization_name"):
         attributes["zenml.organization.name"] = organization_name
     if organization_id := metadata.get("organization_id"):
@@ -256,6 +253,56 @@ def _get_otel_resource_attributes(
         attributes["zenml.workspace.id"] = workspace_id
 
     return attributes
+
+
+def _get_learned_identity_attributes() -> dict[str, str]:
+    """Build the identity attributes from what the server knows now.
+
+    Returns:
+        The attributes for the stored ZenML Pro identity, or none while the
+        store cannot be read.
+    """
+    from zenml.zen_server.utils import zen_store
+
+    metadata: dict[str, str] = {}
+    try:
+        zen_store().get_pro_config().publish_identity(metadata)
+    except Exception:
+        # Logs are exported through here, so a log would cause the next.
+        return {}
+    return _get_identity_attributes(metadata)
+
+
+def _create_resource(config: "ServerConfiguration") -> "Resource":
+    """Create the resource that describes this server in its telemetry.
+
+    A ZenML Pro server deployed without its organization learns it while it
+    runs. Its resource reads the identity each time telemetry is exported, so
+    every trace, metric and log sent after that names the organization.
+
+    Args:
+        config: The ZenML server configuration.
+
+    Returns:
+        The resource shared by all exported telemetry signals.
+    """
+    from opentelemetry.sdk.resources import Attributes, Resource
+
+    resource = Resource.create(
+        attributes=_get_otel_resource_attributes(config)
+    )
+    if not config.is_pro_server or "organization_id" in config.metadata:
+        return resource
+
+    class LearnedIdentityResource(Resource):
+        @property
+        def attributes(self) -> Attributes:
+            return {
+                **super().attributes,
+                **_get_learned_identity_attributes(),
+            }
+
+    return LearnedIdentityResource(resource.attributes, resource.schema_url)
 
 
 def _configure_traces(endpoint: Optional[str], resource: "Resource") -> bool:
@@ -328,65 +375,6 @@ def _configure_metrics(endpoint: Optional[str], resource: "Resource") -> bool:
     except Exception:
         logger.exception("Failed to configure OpenTelemetry metric export.")
         return False
-
-
-def _report_pro_identity(meter: "Meter") -> None:
-    """Report the server's ZenML Pro identity as a metric.
-
-    The resource attributes are fixed when the process starts, and a server
-    deployed without its organization learns it after that. The metric is
-    read at every export, so it carries the identity the server knows then.
-
-    Args:
-        meter: The meter to create the metric with.
-    """
-    try:
-        meter.create_observable_gauge(
-            name="zenml.workspace.info",
-            callbacks=[_observe_pro_identity],
-            description="The ZenML Pro organization and names of this "
-            "workspace.",
-        )
-    except Exception:
-        logger.exception(
-            "Failed to report the ZenML Pro identity as a metric."
-        )
-
-
-def _observe_pro_identity(
-    options: "CallbackOptions",
-) -> Iterable["Observation"]:
-    """Read the ZenML Pro identity the server knows now.
-
-    Args:
-        options: The options of the metric reader that asks.
-
-    Returns:
-        One observation with the workspace, its organization and their
-        names, or none while the server does not know its organization.
-    """
-    from opentelemetry.metrics import Observation
-
-    from zenml.zen_server.utils import zen_store
-
-    try:
-        pro_config = zen_store().get_pro_config()
-    except Exception as e:
-        logger.debug(f"Could not read the ZenML Pro identity: {e}")
-        return []
-    if pro_config.organization_id is None:
-        return []
-    return [
-        Observation(
-            1,
-            {
-                "zenml.workspace.id": str(pro_config.workspace_id),
-                "zenml.workspace.name": pro_config.workspace_name or "",
-                "zenml.organization.id": str(pro_config.organization_id),
-                "zenml.organization.name": pro_config.organization_name or "",
-            },
-        )
-    ]
 
 
 def _configure_logs(

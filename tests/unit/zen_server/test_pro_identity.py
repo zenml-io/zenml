@@ -23,8 +23,18 @@ from uuid import UUID, uuid4
 
 import pytest
 import requests
+from opentelemetry.sdk._logs import LoggerProvider
+from opentelemetry.sdk._logs.export import (
+    InMemoryLogRecordExporter,
+    SimpleLogRecordProcessor,
+)
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+    InMemorySpanExporter,
+)
 from sqlmodel import Session, select
 
 from zenml.client import Client
@@ -397,41 +407,55 @@ def test_every_process_sees_a_learned_or_changed_identity_at_once(
         assert info.dashboard_url == f"{DASHBOARD}/workspaces/new-ws"
 
 
-def test_identity_metric_follows_what_the_server_learns(
+def test_telemetry_names_the_organization_once_the_server_learns_it(
     workspace: ProWorkspace,
 ) -> None:
-    """The metric is read at every export, so it needs no restart."""
-    reader = InMemoryMetricReader()
-    meter = MeterProvider(metric_readers=[reader]).get_meter("test")
-    otel._report_pro_identity(meter=meter)
+    """Each signal reads the identity when it is sent, so needs no restart."""
+    resource = otel._create_resource(zen_server_utils.server_config())
+    spans, logs = InMemorySpanExporter(), InMemoryLogRecordExporter()
+    metrics = InMemoryMetricReader()
+    tracers = TracerProvider(resource=resource)
+    tracers.add_span_processor(SimpleSpanProcessor(spans))
+    loggers = LoggerProvider(resource=resource)
+    loggers.add_log_record_processor(SimpleLogRecordProcessor(logs))
+    meters = MeterProvider(resource=resource, metric_readers=[metrics])
 
-    def reported() -> List[Any]:
-        data = reader.get_metrics_data()
+    tracers.get_tracer("test").start_span("request").end()
+    loggers.get_logger("test").emit(body="request")
+    meters.get_meter("test").create_counter("requests").add(1)
+
+    def sent() -> List[Dict[str, Any]]:
+        metric_data = metrics.get_metrics_data()
+        assert metric_data is not None
         return [
-            (metric.name, dict(point.attributes))
-            for resource in (data.resource_metrics if data else [])
-            for scope in resource.scope_metrics
-            for metric in scope.metrics
-            for point in metric.data.data_points
+            {
+                key: value
+                for key, value in signal.resource.attributes.items()
+                if key.startswith(("zenml.", "service.name"))
+            }
+            for signal in (
+                spans.get_finished_spans()[0],
+                logs.get_finished_logs()[0],
+                metric_data.resource_metrics[0],
+            )
         ]
 
-    assert reported() == []
+    deployed = {
+        "service.name": "zenml-server",
+        "zenml.workspace.id": str(workspace.id),
+    }
+    assert sent() == [deployed] * 3
 
     organization_id = uuid4()
     for org in ("org", "renamed-org"):
         workspace.claim(organization_id, org)
         sign_in()
-        assert reported() == [
-            (
-                "zenml.workspace.info",
-                {
-                    "zenml.workspace.id": str(workspace.id),
-                    "zenml.workspace.name": "ws",
-                    "zenml.organization.id": str(organization_id),
-                    "zenml.organization.name": org,
-                },
-            )
-        ]
+        learned = {
+            "zenml.workspace.name": "ws",
+            "zenml.organization.id": str(organization_id),
+            "zenml.organization.name": org,
+        }
+        assert sent() == [{**deployed, **learned}] * 3
 
 
 def test_database_restored_into_another_workspace_lends_no_organization(
