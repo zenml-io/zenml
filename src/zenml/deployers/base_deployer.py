@@ -426,7 +426,9 @@ class BaseDeployer(StackComponent, ABC):
                     f"seconds. Last status: '{deployment.status}'. The "
                     "deployment may still be changing state. Check its status "
                     f"with `zenml deployment refresh {deployment.id}` and "
-                    f"its logs with `zenml deployment logs {deployment.id}`."
+                    f"its logs with `zenml deployment logs {deployment.id}`. "
+                    "To wait longer, increase the timeout, e.g. with "
+                    "`--timeout` or the `lcm_timeout` setting of the deployer."
                 )
             logger.info(
                 f"The deployment {deployment.name} state is still "

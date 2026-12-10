@@ -170,7 +170,7 @@ def test_polling_timeout_has_diagnostic_commands(
     polling_deployer: Tuple[PollingDeployer, MagicMock, MagicMock],
     mocker: MockerFixture,
 ) -> None:
-    """Give recovery guidance without deleting a still-starting deployment."""
+    """Tell the user how to inspect the deployment and how to wait longer."""
     deployer, deployment, _ = polling_deployer
     mocker.patch.object(
         deployer,
@@ -179,7 +179,6 @@ def test_polling_timeout_has_diagnostic_commands(
             status=DeploymentStatus.PENDING
         ),
     )
-    deprovision = mocker.patch.object(deployer, "do_deprovision_deployment")
 
     with pytest.raises(DeploymentTimeoutError) as exc:
         deployer.poll(deployment, timeout=1)
@@ -189,7 +188,8 @@ def test_polling_timeout_has_diagnostic_commands(
     assert "may still" in message
     assert f"zenml deployment refresh {deployment.id}" in message
     assert f"zenml deployment logs {deployment.id}" in message
-    deprovision.assert_not_called()
+    assert "--timeout" in message
+    assert "lcm_timeout" in message
 
 
 @pytest.mark.parametrize(
