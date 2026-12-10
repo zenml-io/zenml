@@ -50,7 +50,6 @@ jobs:
       - name: Open a pull request with the new durations
         env:
           GH_TOKEN: ${{ github.token }}
-          SCHEDULED_REVIEWER: bcdurak
         run: |
           if [ -z "$(git status --porcelain -- .test_durations)" ]; then
             echo "No changes in .test_durations"
@@ -85,14 +84,9 @@ jobs:
             echo '::error::Refusing to check a PR that does not match the generated duration-only commit.'
             exit 1
           fi
-          # Whoever starts a manual run already follows the PR, so only the
-          # weekly run asks for a review. A failed request must not block the
-          # label check below.
-          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
-            gh api --silent --method POST "repos/$GITHUB_REPOSITORY/pulls/$pr/requested_reviewers" \
-              -f "reviewers[]=$SCHEDULED_REVIEWER" \
-              || echo "::warning::Could not request a review from $SCHEDULED_REVIEWER."
-          fi
+          # A failed review request must not block the label check below.
+          gh api --silent --method POST "repos/$GITHUB_REPOSITORY/pulls/$pr/requested_reviewers" \
+            -f 'reviewers[]=bcdurak' || echo '::warning::Could not request a review from bcdurak.'
           label_filter='[.labels[].name | select(. == "release-notes" or . == "no-release-notes")] | length == 1'
           check_id=$(gh api --method POST "repos/$GITHUB_REPOSITORY/check-runs" \
             -f name=check-label -f head_sha="$sha" -f status=in_progress --jq .id)

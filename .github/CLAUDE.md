@@ -177,7 +177,6 @@ uses the workflow token to publish a pending `check-label` on the exact generate
 after verifying that the PR changes only `.test_durations`. It then verifies that the PR
 is still open at that commit with exactly one release label before completing the check.
 If verification or completion fails, the check cannot pass.
-On scheduled runs only, the step also requests a review from its `SCHEDULED_REVIEWER`.
 Concurrent refreshes wait for the previous run. The repository must enable
 "Allow GitHub Actions to create and approve pull requests". Scheduled Monday runs use
 the workflow on the default branch, `main`, so this automation must reach `main` before
