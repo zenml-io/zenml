@@ -14,6 +14,8 @@
 """A Pro server deployed without an organization learns it from ZenML Pro."""
 
 import asyncio
+import hashlib
+import hmac
 import json
 from typing import Any, Dict, List, Optional, Tuple
 from unittest.mock import AsyncMock, Mock
@@ -33,6 +35,11 @@ from zenml.models import (
     APIKeyRequest,
     ServiceAccountInternalRequest,
     UserFilter,
+    WebhookRequest,
+)
+from zenml.webhooks.providers.custom import (
+    CUSTOM_EVENT_HEADER,
+    CUSTOM_SIGNATURE_HEADER,
 )
 from zenml.zen_server import auth, cloud_utils, zen_server_api
 from zenml.zen_server import utils as zen_server_utils
@@ -40,6 +47,7 @@ from zenml.zen_server.feature_gate.zenml_cloud_feature_gate import (
     ZenMLCloudFeatureGateInterface,
 )
 from zenml.zen_server.jwt import JWTToken
+from zenml.zen_server.routers import webhook_endpoints
 from zenml.zen_stores.schemas import ServerSettingsSchema
 from zenml.zen_stores.sql_zen_store import SqlZenStore
 
@@ -189,6 +197,38 @@ def local_credentials(store: SqlZenStore) -> Tuple[str, str]:
 def accepted(credential: str) -> bool:
     try:
         auth.authenticate_credentials(access_token=credential)
+    except CredentialsNotValid:
+        return False
+    return True
+
+
+def webhook_delivery(store: SqlZenStore) -> Dict[str, Any]:
+    """Make a webhook and return a delivery signed with its secret."""
+    webhook = store.create_webhook(
+        WebhookRequest(
+            name="hook",
+            webhook_type="custom",
+            project=store.get_project("default").id,
+            secret="signing-secret",
+        )
+    )
+    body = b"{}"
+    signature = hmac.new(b"signing-secret", body, hashlib.sha256).hexdigest()
+    headers = {
+        CUSTOM_SIGNATURE_HEADER: f"sha256={signature}",
+        CUSTOM_EVENT_HEADER: "ready",
+    }
+    return dict(
+        webhook_type="custom",
+        webhook_id=webhook.id,
+        body=body,
+        headers=headers,
+    )
+
+
+def delivered(delivery: Dict[str, Any]) -> bool:
+    try:
+        webhook_endpoints._receive_webhook_event(**delivery)
     except CredentialsNotValid:
         return False
     return True
@@ -360,19 +400,23 @@ def test_database_restored_into_another_workspace_lends_no_organization(
 ) -> None:
     """The other workspace has no organization until it learns its own."""
     credentials = local_credentials(workspace.store)
+    delivery = webhook_delivery(workspace.store)
     workspace.claim(uuid4(), "old-org", "old-ws")
     sign_in()
     assert [accepted(c) for c in credentials] == [True, True]
+    assert delivered(delivery)
 
     workspace.id, organization_id = uuid4(), uuid4()
     monkeypatch.setenv("ZENML_SERVER_PRO_WORKSPACE_ID", str(workspace.id))
     restored = workspace.new_process()
     assert restored.get_pro_organization_id() is None
     assert [accepted(c) for c in credentials] == [False, False]
+    assert not delivered(delivery)
 
     workspace.claim(organization_id)
     sign_in()
     assert stored_identity(restored)[:2] == (workspace.id, organization_id)
+    assert delivered(delivery)
 
 
 def test_feature_gate_refuses_entitlement_and_skips_usage_without_organization(

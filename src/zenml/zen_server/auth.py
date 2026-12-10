@@ -279,7 +279,7 @@ def authenticate_credentials(
             logger.exception(error)
             raise CredentialsNotValid(error)
     elif access_token is not None:
-        _refuse_local_credentials_without_organization()
+        refuse_local_credentials_without_organization()
         try:
             decoded_token = JWTToken.decode_token(
                 token=access_token,
@@ -1020,13 +1020,14 @@ def authenticate_external_user(
     return AuthContext(user=user)
 
 
-def _refuse_local_credentials_without_organization() -> None:
+def refuse_local_credentials_without_organization() -> None:
     """Refuse local credentials on a Pro server without an organization.
 
     A server deployed without an organization learns it from the ZenML Pro
     API at start, or at its first sign-in through ZenML Pro if its workspace
     had no organization yet at start. Until then no local credential may act
-    on it, not even one restored with its database.
+    on it, not even one restored with its database: no token, API key or
+    webhook signing secret.
 
     Raises:
         CredentialsNotValid: If the server does not know its organization.
@@ -1070,7 +1071,7 @@ def authenticate_api_key(
             logger.exception(error)
             raise CredentialsNotValid(error)
 
-    _refuse_local_credentials_without_organization()
+    refuse_local_credentials_without_organization()
 
     if server_config().auth_scheme == AuthScheme.EXTERNAL:
         warning = (
