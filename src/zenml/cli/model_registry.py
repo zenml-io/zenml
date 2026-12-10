@@ -467,7 +467,7 @@ def register_model_registry_subcommands() -> None:  # noqa: C901
     )
     @click.option(
         "--model-uri",
-        "-m",
+        "-u",
         type=str,
         default=None,
         help="Model URI of the model to list versions for.",

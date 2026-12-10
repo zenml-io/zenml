@@ -54,8 +54,13 @@ dependencies = [
     "docker~=7.1.0",
     "gitpython>=3.1.18,<4.0.0",
     "jsonref",
-    "opentelemetry-instrumentation-logging==0.66b1",
-    "opentelemetry-sdk==1.45.1",
+    # The log stores use the unstable logs SDK (`opentelemetry.sdk._logs`),
+    # which has broken across minor releases, so stay below the next minor
+    # while letting users pick up patch releases with security fixes. The API
+    # floor excludes the quadratic `traceparent` parsing (GHSA-mf5v-w3w3-f6cg).
+    "opentelemetry-api>=1.45.2",
+    "opentelemetry-instrumentation-logging>=0.66b2,<0.67b0",
+    "opentelemetry-sdk>=1.45.2,<1.46.0",
     "packaging>=24.1",
     "psutil>=5.0.0",
     "pydantic>=2.0,<=2.12.5",
@@ -99,14 +104,14 @@ server = [
     "tldextract~=5.1.0",
     "itsdangerous~=2.2.0",
     "croniter>=6.0.0",
-    "cachetools>=5.3.0,<8.0.0",
+    "cachetools>=5.3.0,<9.0.0",
 ]
 otel = [
     # Install otel dependencies to enable OpenTelemetry instrumentation in server processes
-    "opentelemetry-exporter-otlp-proto-http>=1.45.1,<1.46.0",
-    "opentelemetry-instrumentation-fastapi>=0.66b1,<0.67b0",
-    "opentelemetry-instrumentation-requests>=0.66b1,<0.67b0",
-    "opentelemetry-instrumentation-sqlalchemy>=0.66b1,<0.67b0",
+    "opentelemetry-exporter-otlp-proto-http>=1.45.2,<1.46.0",
+    "opentelemetry-instrumentation-fastapi>=0.66b2,<0.67b0",
+    "opentelemetry-instrumentation-requests>=0.66b2,<0.67b0",
+    "opentelemetry-instrumentation-sqlalchemy>=0.66b2,<0.67b0",
 ]
 server-streaming = ["redis>=7.1.0,<8.0.0"]
 # The ZenML MCP server (`zenml_mcp`), which imports no ZenML core module. It
