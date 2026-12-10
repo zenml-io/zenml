@@ -7131,15 +7131,21 @@ class SqlZenStore(BaseZenStore):
             )
             root_run_id = parent_run.root_run_id or parent_run.id
 
+        # Read these before `_get_next_run_index` commits: reading the expired
+        # snapshot afterwards would open a read view before the insert, and
+        # with snapshot isolation (MariaDB) the insert's foreign key check on
+        # the pipeline row then fails because concurrent runs updated it.
+        pipeline_id = snapshot.pipeline_id
+        enable_heartbeat = snapshot.get_enable_heartbeat()
         index = self._get_next_run_index(
-            pipeline_id=snapshot.pipeline_id, session=session
+            pipeline_id=pipeline_id, session=session
         )
 
         new_run = PipelineRunSchema.from_request(
             pipeline_run,
-            pipeline_id=snapshot.pipeline_id,
+            pipeline_id=pipeline_id,
             index=index,
-            enable_heartbeat=snapshot.get_enable_heartbeat(),
+            enable_heartbeat=enable_heartbeat,
             root_run_id=root_run_id,
         )
 
