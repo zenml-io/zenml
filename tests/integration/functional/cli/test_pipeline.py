@@ -13,18 +13,25 @@
 #  permissions and limitations under the License.
 """Test zenml pipeline CLI commands."""
 
+import csv
+import io
+import json
 import os
 import subprocess
+import sys
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
 
 from tests.cli_runner_utils import cli_runner
+from zenml import log_metadata
 from zenml.cli.cli import cli
 from zenml.client import Client
 from zenml.config import DockerSettings
 from zenml.config.build_configuration import BuildConfiguration
 from zenml.config.pipeline_run_configuration import PipelineRunConfiguration
+from zenml.config.retry_config import StepRetryConfig
 from zenml.models import (
     Page,
     PipelineBuildBase,
@@ -613,3 +620,226 @@ def test_pipeline_snapshot_delete_warns_about_attached_triggers(
     delete_snapshot.assert_called_once_with(
         name_id_or_prefix=snapshot.id,
     )
+
+
+@step(enable_cache=False)
+def _describe_compare_train_step(lr: float, seed: int = 7) -> float:
+    loss = round(lr * 2.5, 4)
+    log_metadata(metadata={"loss": loss})
+    return loss
+
+
+@step(enable_cache=False)
+def _describe_compare_eval_step(loss: float) -> float:
+    accuracy = round(1.0 - loss, 4)
+    log_metadata(metadata={"accuracy": accuracy})
+    return accuracy
+
+
+@pipeline
+def _describe_compare_pipeline(lr: float = 0.1, seed: int = 7) -> None:
+    loss = _describe_compare_train_step(lr=lr, seed=seed)
+    _describe_compare_eval_step(loss=loss)
+
+
+def test_pipeline_run_describe_and_compare(clean_client: Client) -> None:
+    """Test `zenml pipeline runs describe` and `compare` end-to-end."""
+    run1 = _describe_compare_pipeline.with_options(tags=["baseline"])(
+        lr=0.1, seed=7
+    )
+    run2 = _describe_compare_pipeline.with_options(tags=["tuned"])(
+        lr=0.02, seed=7
+    )
+
+    zenml_bin = str(Path(sys.executable).parent / "zenml")
+    env = {
+        **os.environ,
+        "ZENML_DISABLE_PAGER": "1",
+        "NO_COLOR": "1",
+    }
+
+    # 1. `describe -o json` returns structured run, step metadata, and artifact URIs.
+    desc_json_res = subprocess.run(
+        [
+            zenml_bin,
+            "pipeline",
+            "runs",
+            "describe",
+            str(run1.id),
+            "-o",
+            "json",
+        ],
+        capture_output=True,
+        env=env,
+        text=True,
+    )
+    assert desc_json_res.returncode == 0, desc_json_res.stderr
+    desc_payload = json.loads(desc_json_res.stdout)
+    assert desc_payload["id"] == str(run1.id)
+    assert desc_payload["status"] == "completed"
+    assert desc_payload["tags"] == ["baseline"]
+    assert desc_payload["parameters"] == {"lr": 0.1, "seed": 7}
+    assert len(desc_payload["steps"]) == 2
+    step_by_name = {s["name"]: s for s in desc_payload["steps"]}
+    assert step_by_name["_describe_compare_train_step"]["run_metadata"][
+        "loss"
+    ] == pytest.approx(0.25)
+    assert step_by_name["_describe_compare_eval_step"]["run_metadata"][
+        "accuracy"
+    ] == pytest.approx(0.75)
+    train_outputs = step_by_name["_describe_compare_train_step"]["outputs"]
+    assert train_outputs
+    first_artifact = next(iter(train_outputs.values()))[0]
+    assert first_artifact["id"]
+    assert first_artifact["uri"]
+
+    # 2. `describe -o table` emits table content to stdout (pipeable).
+    desc_table_res = subprocess.run(
+        [zenml_bin, "pipeline", "runs", "describe", run1.name, "-o", "table"],
+        capture_output=True,
+        env=env,
+        text=True,
+    )
+    assert desc_table_res.returncode == 0, desc_table_res.stderr
+    assert run1.name in desc_table_res.stdout
+    assert "_describe_compare_train_step" in desc_table_res.stdout
+    assert "_describe_compare_eval_step" in desc_table_res.stdout
+
+    # 3. `compare <run1> <run2> --metrics accuracy,[/missing] -o json` diffs
+    # params (deduplicating forwarded step params), filters metrics, and
+    # survives markup-like unmatched metric names without crashing.
+    cmp_json_res = subprocess.run(
+        [
+            zenml_bin,
+            "pipeline",
+            "runs",
+            "compare",
+            str(run1.id),
+            str(run2.id),
+            "--metrics",
+            "accuracy,[/missing]",
+            "-o",
+            "json",
+        ],
+        capture_output=True,
+        env=env,
+        text=True,
+    )
+    assert cmp_json_res.returncode == 0, cmp_json_res.stderr
+    cmp_payload = json.loads(cmp_json_res.stdout)
+    assert [r["id"] for r in cmp_payload["runs"]] == [
+        str(run1.id),
+        str(run2.id),
+    ]
+    assert cmp_payload["differing_parameter_keys"] == ["lr"]
+    assert cmp_payload["parameter_keys"] == ["lr"]
+    assert cmp_payload["metric_keys"] == [
+        "_describe_compare_eval_step::accuracy"
+    ]
+    assert cmp_payload["runs"][0]["metrics"][
+        "_describe_compare_eval_step::accuracy"
+    ] == pytest.approx(0.75)
+    assert cmp_payload["runs"][1]["metrics"][
+        "_describe_compare_eval_step::accuracy"
+    ] == pytest.approx(0.95)
+
+    # 4. `compare --pipeline <name> --last 2 -o csv` emits tidy chronological rows.
+    cmp_csv_res = subprocess.run(
+        [
+            zenml_bin,
+            "pipeline",
+            "runs",
+            "compare",
+            "--pipeline",
+            "_describe_compare_pipeline",
+            "--last",
+            "2",
+            "-o",
+            "csv",
+        ],
+        capture_output=True,
+        env=env,
+        text=True,
+    )
+    assert cmp_csv_res.returncode == 0, cmp_csv_res.stderr
+    csv_rows = list(csv.DictReader(io.StringIO(cmp_csv_res.stdout)))
+    assert len(csv_rows) == 2
+    assert [row["id"] for row in csv_rows] == [str(run1.id), str(run2.id)]
+    assert float(csv_rows[0]["param.lr"]) == pytest.approx(0.1)
+    assert float(csv_rows[1]["param.lr"]) == pytest.approx(0.02)
+    assert float(
+        csv_rows[1]["metric._describe_compare_eval_step::accuracy"]
+    ) == pytest.approx(0.95)
+
+    # 5. `compare --pipeline <name> --last 2 -o table` emits table to stdout.
+    cmp_table_res = subprocess.run(
+        [
+            zenml_bin,
+            "pipeline",
+            "runs",
+            "compare",
+            "--pipeline",
+            "_describe_compare_pipeline",
+            "--last",
+            "2",
+            "-o",
+            "table",
+        ],
+        capture_output=True,
+        env=env,
+        text=True,
+    )
+    assert cmp_table_res.returncode == 0, cmp_table_res.stderr
+    assert str(run1.id)[:8] in cmp_table_res.stdout
+    assert str(run2.id)[:8] in cmp_table_res.stdout
+    assert "param lr" in cmp_table_res.stdout
+    assert "0.75" in cmp_table_res.stdout
+    assert "0.95" in cmp_table_res.stdout
+
+
+_RETRY_TEST_ATTEMPTS = {"count": 0}
+
+
+@step(
+    enable_cache=False,
+    retry=StepRetryConfig(max_retries=1, delay=0, backoff=1),
+)
+def _flaky_describe_step() -> int:
+    _RETRY_TEST_ATTEMPTS["count"] += 1
+    if _RETRY_TEST_ATTEMPTS["count"] == 1:
+        log_metadata(metadata={"stale_attempt_metric": 999})
+        raise RuntimeError("transient failure on attempt 1")
+    log_metadata(metadata={"final_metric": 42})
+    return 42
+
+
+@pipeline
+def _flaky_describe_pipeline() -> None:
+    _flaky_describe_step()
+
+
+def test_pipeline_run_describe_excludes_retried_step_attempts(
+    clean_client: Client,
+) -> None:
+    """Verify `describe` excludes failed retried step attempts and metadata."""
+    _RETRY_TEST_ATTEMPTS["count"] = 0
+    run = _flaky_describe_pipeline()
+
+    zenml_bin = str(Path(sys.executable).parent / "zenml")
+    env = {
+        **os.environ,
+        "ZENML_DISABLE_PAGER": "1",
+        "NO_COLOR": "1",
+    }
+    res = subprocess.run(
+        [zenml_bin, "pipeline", "runs", "describe", str(run.id), "-o", "json"],
+        capture_output=True,
+        env=env,
+        text=True,
+    )
+    assert res.returncode == 0, res.stderr
+    payload = json.loads(res.stdout)
+    assert len(payload["steps"]) == 1
+    step_meta = payload["steps"][0]["run_metadata"]
+    assert step_meta == {"final_metric": 42}
+    assert "stale_attempt_metric" not in step_meta

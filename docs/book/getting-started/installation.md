@@ -26,6 +26,14 @@ The script installs [`uv`](https://docs.astral.sh/uv/) if it is missing, then in
 
 It also installs the [ZenML agent skills](../reference/llms-txt.md#zenml-agent-skills) for coding agents such as Claude Code and Codex. The script does not log you in or start a server; it finishes by printing the next steps. Re-running it upgrades ZenML within your project's version constraints.
 
+When it finishes, the script reports one anonymous usage event saying that ZenML was installed with the script (unless analytics are turned off or a remote store is already configured), setting up ZenML's local database to do so. It prints a note saying so before it sends anything, also with `--quiet`. To turn that off, pass `ZENML_ANALYTICS_OPT_IN=false` to `bash`:
+
+```shell
+curl -fsSL https://zenml.io/install-zenml | ZENML_ANALYTICS_OPT_IN=false bash
+```
+
+See [usage analytics](../reference/global-settings.md#usage-analytics).
+
 Pass options after `bash -s --`:
 
 ```shell

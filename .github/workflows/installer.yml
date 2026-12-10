@@ -50,6 +50,7 @@ concurrency:
   cancel-in-progress: true
 env:
   ZENML_ANALYTICS_OPT_IN: false
+  KITARU_DISABLE_CLIENT_ANALYTICS: '1'
   ZENML_DEBUG: true
   ZENML_AUTO_OPEN_DASHBOARD: false
   PYTHONIOENCODING: utf-8
