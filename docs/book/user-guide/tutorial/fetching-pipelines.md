@@ -56,7 +56,7 @@ Check out the [ZenML Client Documentation](https://docs.zenml.io/sdk-reference/z
 
 ### Discovering and Listing All Pipelines
 
-If you're not sure which pipeline you need to fetch, you can find a list of all registered pipelines in the ZenML dashboard, or list them programmatically either via the Client or the CLI.
+If you're not sure which pipeline you need to fetch, you can find a list of all registered pipelines in the ZenML UI, or list them programmatically either via the Client or the CLI.
 
 {% tabs %}
 {% tab title="Python" %}
@@ -142,7 +142,7 @@ Client().get_pipeline_run(runs[0].id) # to get a refreshed version
 
 ### Getting a Run via the Client
 
-If you already know the exact run that you want to fetch (e.g., from looking at the dashboard), you can use the [`Client.get_pipeline_run()`](https://sdkdocs.zenml.io/latest/core_code_docs/core-client.html#zenml.client.Client) method to fetch the run directly without having to query the pipeline first:
+If you already know the exact run that you want to fetch (e.g., from looking at the UI), you can use the [`Client.get_pipeline_run()`](https://sdkdocs.zenml.io/latest/core_code_docs/core-client.html#zenml.client.Client) method to fetch the run directly without having to query the pipeline first:
 
 ```python
 from zenml.client import Client
@@ -153,6 +153,32 @@ pipeline_run = Client().get_pipeline_run("first_pipeline-2023_06_20-16_20_13_274
 {% hint style="info" %}
 Similar to pipelines, you can query runs by either ID, name, or name prefix, and you can also discover runs through the Client or CLI via the [`Client.list_pipeline_runs()`](https://sdkdocs.zenml.io/latest/core_code_docs/core-client.html#zenml.client.Client) or `zenml pipeline runs list` commands.
 {% endhint %}
+
+### Inspecting and Comparing Runs from the CLI
+
+You can inspect a single run or compare multiple runs directly from the command line without writing a Python script.
+
+Use `zenml pipeline runs describe` to view a run's status, timing, tags, pipeline parameters, per-step statuses, step metadata, and output artifact IDs and URIs:
+
+```bash
+# Render a formatted summary table for a run
+zenml pipeline runs describe <RUN_NAME_OR_ID>
+
+# Emit structured JSON for scripts or automation
+zenml pipeline runs describe <RUN_NAME_OR_ID> -o json
+```
+
+Use `zenml pipeline runs compare` to see differing parameters and metadata metrics side by side across explicit runs or the latest runs of a pipeline:
+
+```bash
+# Compare specific runs by name, ID, or prefix
+zenml pipeline runs compare <RUN_1> <RUN_2> --metrics accuracy,loss
+
+# Compare the last 5 completed runs of a pipeline and export to CSV
+zenml pipeline runs compare --pipeline training_pipeline --last 5 --status completed -o csv > comparison.csv
+```
+
+Pass `--all-params` to include parameters that stayed identical across the compared runs, or `-o json` / `-o yaml` / `-o tsv` to change the output format. By default, `compare` flattens nested metadata dictionaries with dot notation (for example, `train::evaluation_metrics.accuracy`) and auto-selects numeric and boolean values; pass `--metrics` to filter keys or include string metadata.
 
 ## Step 3: Examining Run Information
 
@@ -350,7 +376,7 @@ output.visualize()
 ![output.visualize() Output](../../.gitbook/assets/artifact_visualization_evidently.png)
 
 {% hint style="info" %}
-If you're not in a Jupyter notebook, you can simply view the visualizations in the ZenML dashboard by running `zenml login --local` and clicking on the respective artifact in the pipeline run DAG instead. Check out the [artifact visualization page](https://docs.zenml.io/how-to/data-artifact-management/visualize-artifacts) to learn more about how to build and view artifact visualizations in ZenML!
+If you're not in a Jupyter notebook, you can simply view the visualizations in the ZenML UI by running `zenml login --local` and clicking on the respective artifact in the pipeline run DAG instead. Check out the [artifact visualization page](https://docs.zenml.io/how-to/data-artifact-management/visualize-artifacts) to learn more about how to build and view artifact visualizations in ZenML!
 {% endhint %}
 
 ## Step 6: Fetching Information During Run Execution

@@ -775,6 +775,6 @@ def show(local: bool = False, ngrok_token: Optional[str] = None) -> None:
             in Colab.
     """
     try:
-        zenml.show(ngrok_token=ngrok_token)
+        zenml.show(local=local, ngrok_token=ngrok_token)
     except RuntimeError as e:
         cli_utils.exception(e)

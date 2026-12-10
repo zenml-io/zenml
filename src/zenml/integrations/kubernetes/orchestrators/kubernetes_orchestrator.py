@@ -32,7 +32,6 @@
 
 import json
 import os
-import random
 import socket
 from contextlib import contextmanager
 from typing import (
@@ -105,6 +104,7 @@ from zenml.stack import StackValidator
 from zenml.step_operators.step_operator_entrypoint_configuration import (
     StepOperatorEntrypointConfiguration,
 )
+from zenml.utils.string_utils import random_hex_str
 
 if TYPE_CHECKING:
     from zenml.config.step_run_info import StepRunInfo
@@ -559,6 +559,8 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
         labels: Dict[str, str],
         annotations: Dict[str, str],
         settings: KubernetesOrchestratorSettings,
+        service_account_name: Optional[str],
+        privileged: bool,
         pod_settings: Optional[KubernetesPodSettings] = None,
         backoff_limit: Optional[int] = None,
         pod_failure_policy: Optional[Dict[str, Any]] = None,
@@ -574,6 +576,9 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
             labels: The labels to add to the job.
             annotations: The annotations to add to the job.
             settings: Component settings for the orchestrator.
+            service_account_name: The service account for the pod. If `None`,
+                the pod uses the namespace's default service account.
+            privileged: Whether to run the container in privileged mode.
             pod_settings: Optional settings for the pod.
             backoff_limit: The backoff limit for the job.
             pod_failure_policy: Default pod failure policy for the job. The
@@ -582,14 +587,11 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
         Returns:
             The job manifest.
         """
-        # Authorize pod to run Kubernetes commands inside the cluster.
-        service_account_name = self._get_service_account_name(settings)
-
-        # We set some default minimum resource requests for the orchestrator pod
-        # here if the user has not specified any, because the orchestrator pod
-        # takes up some memory resources itself and, if not specified, the pod
-        # will be scheduled on any node regardless of available memory and risk
-        # negatively impacting or even crashing the node due to memory pressure.
+        # We set some default minimum resource requests for the pod here if the
+        # user has not specified any, because the pod takes up some memory
+        # resources itself and, if not specified, the pod will be scheduled on
+        # any node regardless of available memory and risk negatively impacting
+        # or even crashing the node due to memory pressure.
         pod_settings = kube_utils.apply_default_resource_requests(
             memory="400Mi",
             cpu="100m",
@@ -608,7 +610,7 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
             image_name=image,
             command=command,
             args=args,
-            privileged=False,
+            privileged=privileged,
             pod_settings=pod_settings,
             service_account_name=service_account_name,
             env=environment,
@@ -682,7 +684,7 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
             The job name.
         """
         job_name = settings.job_name_prefix or ""
-        random_prefix = "".join(random.choices("0123456789abcdef", k=8))
+        random_prefix = random_hex_str(8)
         job_name += f"-{random_prefix}-{pipeline_name}"
         if step_name:
             job_name += f"-{step_name}"
@@ -870,6 +872,12 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
                     labels=labels,
                     annotations=annotations,
                     settings=settings,
+                    # The orchestrator pod uses the Kubernetes API to launch
+                    # and monitor the step jobs.
+                    service_account_name=self._get_service_account_name(
+                        settings
+                    ),
+                    privileged=False,
                     pod_settings=orchestrator_pod_settings,
                     backoff_limit=settings.orchestrator_job_backoff_limit,
                     pod_failure_policy=pod_failure_policy,
@@ -1035,6 +1043,8 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
             labels=labels,
             annotations=annotations,
             settings=settings,
+            service_account_name=settings.resolved_step_pod_service_account_name,
+            privileged=settings.privileged,
             pod_settings=pod_settings,
             # In the dynamic pipeline case, we can't handle retries at the
             # orchestrator level because the entrypoint args contain a step
@@ -1102,20 +1112,30 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
             )
             return ExecutionStatus.FAILED
 
-        if not job_list.items:
-            logger.warning("No jobs found for step run `%s`", step_run.id)
-            return ExecutionStatus.FAILED
+        if job_list.items:
+            job_name = job_list.items[0].metadata.name
+            status, error_message = kube_utils.check_job_status(
+                batch_api=self._k8s_batch_api,
+                core_api=self._k8s_core_api,
+                namespace=self.config.kubernetes_namespace,
+                job_name=job_name,
+                api_request_timeout=self.config.api_request_timeout,
+                max_retries=self.config.max_api_retries,
+            )
+        else:
+            status, error_message = kube_utils.JobStatus.NOT_FOUND, None
 
-        job = job_list.items[0]
-        job_name = job.metadata.name
-        status, error_message = kube_utils.check_job_status(
-            batch_api=self._k8s_batch_api,
-            core_api=self._k8s_core_api,
-            namespace=self.config.kubernetes_namespace,
-            job_name=job_name,
-            api_request_timeout=self.config.api_request_timeout,
-            max_retries=self.config.max_api_retries,
-        )
+        if status == kube_utils.JobStatus.NOT_FOUND:
+            # Kubernetes also deletes successful jobs once their TTL expires,
+            # so the step run is the only remaining record of the outcome. An
+            # unfinished step run can't finish without its job.
+            logger.warning("No job found for step run `%s`", step_run.id)
+            step_run_status = (
+                Client().get_run_step(step_run.id, hydrate=False).status
+            )
+            if step_run_status.is_finished:
+                return step_run_status
+            return ExecutionStatus.FAILED
         if status == kube_utils.JobStatus.SUCCEEDED:
             return ExecutionStatus.COMPLETED
         if status == kube_utils.JobStatus.FAILED:

@@ -540,7 +540,7 @@ def exponential_backoff_with_jitter(
         The backoff duration.
     """
     exponential_backoff = base_duration * 1.5**attempt
-    return random.uniform(0, exponential_backoff)
+    return random.SystemRandom().uniform(0, exponential_backoff)
 
 
 class Session(SqlModelSession):
@@ -5413,7 +5413,11 @@ class SqlZenStore(BaseZenStore):
         # Serialize before opening the session so that a serialization failure
         # never reaches the database and the transaction only holds DB work.
         serialized_step_configurations = [
-            (step_name, step_configuration.model_dump_json(exclude={"config"}))
+            (
+                step_name,
+                step_configuration.model_dump_json(exclude={"config"}),
+                json.dumps(step_configuration.spec.upstream_steps),
+            )
             for step_name, step_configuration in snapshot.step_configurations.items()
         ]
 
@@ -5493,6 +5497,7 @@ class SqlZenStore(BaseZenStore):
             for index, (
                 step_name,
                 serialized_configuration,
+                upstream_steps,
             ) in enumerate(serialized_step_configurations):
                 session.add(
                     StepConfigurationSchema(
@@ -5502,6 +5507,7 @@ class SqlZenStore(BaseZenStore):
                         # configurations, we reconstruct it in the `to_model`
                         # method using the pipeline configuration.
                         config=serialized_configuration,
+                        upstream_steps=upstream_steps,
                         snapshot_id=new_snapshot.id,
                     )
                 )
@@ -5564,6 +5570,9 @@ class SqlZenStore(BaseZenStore):
                 resource_id=snapshot_id,
                 schema_class=PipelineSnapshotSchema,
                 session=session,
+                query_options=PipelineSnapshotSchema.get_query_options(
+                    include_metadata=hydrate, include_resources=True
+                ),
             )
 
             return snapshot.to_model(
@@ -6457,6 +6466,7 @@ class SqlZenStore(BaseZenStore):
                 query_options=[
                     load_only(
                         jl_arg(PipelineRunSchema.status),
+                        jl_arg(PipelineRunSchema.created),
                         jl_arg(PipelineRunSchema.start_time),
                     ),
                     selectinload(jl_arg(PipelineRunSchema.snapshot)).load_only(
@@ -6535,7 +6545,7 @@ class SqlZenStore(BaseZenStore):
                 snapshot.pipeline_configuration
             )
             pipeline_configuration.finalize_substitutions(
-                start_time=run.start_time, inplace=True
+                start_time=run.substitution_time, inplace=True
             )
 
             if snapshot.is_dynamic:
@@ -7005,17 +7015,6 @@ class SqlZenStore(BaseZenStore):
         session.commit()
         return index
 
-    @staticmethod
-    def _get_enable_run_heartbeat(snapshot: PipelineSnapshotSchema) -> bool:
-        value = json.loads(snapshot.pipeline_configuration).get(
-            "enable_heartbeat"
-        )
-
-        if value is None:
-            return True
-        else:
-            return bool(value)
-
     def _create_run(
         self, pipeline_run: PipelineRunRequest, session: Session
     ) -> PipelineRunResponse:
@@ -7064,15 +7063,21 @@ class SqlZenStore(BaseZenStore):
             )
             root_run_id = parent_run.root_run_id or parent_run.id
 
+        # Read these before `_get_next_run_index` commits: reading the expired
+        # snapshot afterwards would open a read view before the insert, and
+        # with snapshot isolation (MariaDB) the insert's foreign key check on
+        # the pipeline row then fails because concurrent runs updated it.
+        pipeline_id = snapshot.pipeline_id
+        enable_heartbeat = snapshot.get_enable_heartbeat()
         index = self._get_next_run_index(
-            pipeline_id=snapshot.pipeline_id, session=session
+            pipeline_id=pipeline_id, session=session
         )
 
         new_run = PipelineRunSchema.from_request(
             pipeline_run,
-            pipeline_id=snapshot.pipeline_id,
+            pipeline_id=pipeline_id,
             index=index,
-            enable_heartbeat=self._get_enable_run_heartbeat(snapshot),
+            enable_heartbeat=enable_heartbeat,
             root_run_id=root_run_id,
         )
 
@@ -7138,7 +7143,7 @@ class SqlZenStore(BaseZenStore):
 
         try:
             model_version_id = self._get_or_create_model_version_for_run(
-                new_run
+                new_run, config=new_run.get_pipeline_configuration()
             )
         except KeyError as e:
             session.delete(new_run)
@@ -12265,9 +12270,7 @@ class SqlZenStore(BaseZenStore):
                 )
 
             if run.status == ExecutionStatus.FAILED:
-                execution_mode = (
-                    run.get_pipeline_configuration().execution_mode
-                )
+                execution_mode = run.get_execution_mode()
 
                 if execution_mode != ExecutionMode.CONTINUE_ON_FAILURE:
                     raise IllegalOperationError(
@@ -12283,9 +12286,13 @@ class SqlZenStore(BaseZenStore):
                 session=session,
                 reference_type="original step run",
             )
+            pipeline_configuration = run.get_pipeline_configuration()
             step_config = (
                 step_run.dynamic_config
-                or run.get_step_configuration(step_name=step_run.name)
+                or run.get_step_configuration(
+                    step_name=step_run.name,
+                    pipeline_configuration=pipeline_configuration,
+                )
             )
             resource_runtime: Optional[StepRuntime] = None
             resource_request_heartbeat_enabled: Optional[bool] = None
@@ -12414,6 +12421,7 @@ class SqlZenStore(BaseZenStore):
 
             session.add(step_schema)
 
+            resolved_step_config = step_config
             if step_run.dynamic_config:
                 if not run.snapshot or not run.snapshot.is_dynamic:
                     raise IllegalOperationError(
@@ -12433,6 +12441,18 @@ class SqlZenStore(BaseZenStore):
                     step_run_id=step_schema.id,
                 )
                 session.add(step_configuration_schema)
+                # Resolved like reads resolve it, so that the values copied
+                # below match what reads would compute.
+                resolved_step_config = step_configuration_schema.to_step(
+                    pipeline_configuration,
+                    exclude_hook_sources=run.snapshot.is_dynamic,
+                )
+
+            step_type = resolved_step_config.config.step_type
+            step_schema.step_type = step_type.value if step_type else None
+            step_schema.substitutions = json.dumps(
+                resolved_step_config.config.substitutions
+            )
 
             try:
                 session.commit()
@@ -12529,7 +12549,7 @@ class SqlZenStore(BaseZenStore):
 
                 cascading_tags = [
                     tag
-                    for tag in run.get_pipeline_configuration().tags or []
+                    for tag in pipeline_configuration.tags or []
                     if isinstance(tag, Tag) and tag.cascade
                 ]
 
@@ -12591,7 +12611,7 @@ class SqlZenStore(BaseZenStore):
                         # artifacts we receive at creation time are inputs that
                         # are defined in the step config.
                         input_overrides = set(
-                            run.get_pipeline_configuration().get_invocation_input_overrides(
+                            pipeline_configuration.get_invocation_input_overrides(
                                 invocation_id=step_run.name,
                                 step_name=step_config.config.name,
                             )
@@ -12648,7 +12668,7 @@ class SqlZenStore(BaseZenStore):
                 model_version_id = existing_step_runs[-1].model_version_id
             else:
                 model_version_id = self._get_or_create_model_version_for_run(
-                    step_schema
+                    step_schema, config=resolved_step_config.config
                 )
 
             if model_version_id:
@@ -12729,7 +12749,9 @@ class SqlZenStore(BaseZenStore):
                 session.refresh(step_schema)
 
             step_run_response = step_schema.to_model(
-                include_metadata=True, include_resources=True
+                include_metadata=True,
+                include_resources=True,
+                pipeline_configuration=pipeline_configuration,
             )
             if (
                 created_resource_request is not None
@@ -13130,7 +13152,14 @@ class SqlZenStore(BaseZenStore):
                 ExecutionStatus.FAILED,
                 ExecutionStatus.CANCELLED,
             }:
-                can_retry = existing_step_run.is_retriable
+                # A step that is already `RETRYING` only fails again when the
+                # orchestrator decided not to retry it after all, so that
+                # failure is final.
+                can_retry = (
+                    existing_step_run.is_retriable
+                    and existing_step_run.status
+                    != ExecutionStatus.RETRYING.value
+                )
 
                 if can_retry:
                     run_status = ExecutionStatus(
@@ -13198,10 +13227,13 @@ class SqlZenStore(BaseZenStore):
                     session, existing_step_run.id
                 )
 
-            self._update_pipeline_run_status(
-                pipeline_run_id=existing_step_run.pipeline_run_id,
-                session=session,
-            )
+            if PipelineRunSchema.step_run_update_affects_status(
+                step_run_update
+            ):
+                self._update_pipeline_run_status(
+                    pipeline_run_id=existing_step_run.pipeline_run_id,
+                    session=session,
+                )
 
             # Add logs if specified
             if step_run_update.add_logs:
@@ -13453,7 +13485,7 @@ class SqlZenStore(BaseZenStore):
         session: Session,
         requested_status: Optional[ExecutionStatus] = None,
         status_reason: Optional[str] = None,
-    ) -> Tuple[bool, PipelineRunSchema, ExecutionStatus]:
+    ) -> Tuple[bool, PipelineRunSchema, ExecutionStatus, bool]:
         """Update a pipeline run status without committing the transaction.
 
         Args:
@@ -13464,7 +13496,8 @@ class SqlZenStore(BaseZenStore):
 
         Returns:
             A tuple containing whether the schema was updated, the updated
-            pipeline run schema and the previous status.
+            pipeline run schema, the previous status and whether the run was
+            in progress before the update.
         """
         pipeline_run = session.exec(
             select(PipelineRunSchema).where(
@@ -13472,11 +13505,12 @@ class SqlZenStore(BaseZenStore):
             )
         ).one()
         previous_status = ExecutionStatus(pipeline_run.status)
+        previous_in_progress = pipeline_run.in_progress
         did_update = pipeline_run.update_status(
             requested_status=requested_status, status_reason=status_reason
         )
         session.add(pipeline_run)
-        return did_update, pipeline_run, previous_status
+        return did_update, pipeline_run, previous_status, previous_in_progress
 
     def _update_pipeline_run_status(
         self,
@@ -13496,7 +13530,7 @@ class SqlZenStore(BaseZenStore):
         # Make sure we start with a fresh transaction before locking the
         # pipeline run
         session.commit()
-        did_update, pipeline_run, previous_status = (
+        did_update, pipeline_run, previous_status, previous_in_progress = (
             self._update_pipeline_run_status_no_commit(
                 pipeline_run_id=pipeline_run_id,
                 session=session,
@@ -13518,7 +13552,9 @@ class SqlZenStore(BaseZenStore):
                 # Only convert to model if there are handlers to notify
                 dispatcher.dispatch_event(
                     PipelineRunStatusUpdate(
-                        run=pipeline_run.to_model(include_metadata=True),
+                        run=pipeline_run.to_model(
+                            include_metadata=False, include_resources=False
+                        ),
                         previous_status=previous_status,
                     )
                 )
@@ -13541,24 +13577,28 @@ class SqlZenStore(BaseZenStore):
                 str(component.type): component.flavor
                 for component in stack.components
             }
-            with track_handler(
-                AnalyticsEvent.RUN_PIPELINE_ENDED
-            ) as analytics_handler:
-                analytics_handler.metadata = {
-                    "project_id": pipeline_run.project_id,
-                    "pipeline_run_id": pipeline_run_id,
-                    "source_snapshot_id": pipeline_run.snapshot.source_snapshot_id,
-                    "status": new_status,
-                    "num_steps": pipeline_run.snapshot.step_count,
-                    "start_time": start_time_str,
-                    "end_time": pipeline_run.end_time.strftime(
-                        "%Y-%m-%dT%H:%M:%S.%fZ"
-                    ),
-                    "duration_seconds": duration_seconds,
-                    "dynamic": pipeline_run.snapshot.is_dynamic,
-                    "trigger_execution": pipeline_run.trigger is not None,
-                    **stack_metadata,
-                }
+            # Finished runs can keep receiving status updates, for example
+            # from steps that report after the run failed, so only the update
+            # that took the run out of progress sends the event.
+            if previous_in_progress and not pipeline_run.in_progress:
+                with track_handler(
+                    AnalyticsEvent.RUN_PIPELINE_ENDED
+                ) as analytics_handler:
+                    analytics_handler.metadata = {
+                        "project_id": pipeline_run.project_id,
+                        "pipeline_run_id": pipeline_run_id,
+                        "source_snapshot_id": pipeline_run.snapshot.source_snapshot_id,
+                        "status": new_status,
+                        "num_steps": pipeline_run.snapshot.step_count,
+                        "start_time": start_time_str,
+                        "end_time": pipeline_run.end_time.strftime(
+                            "%Y-%m-%dT%H:%M:%S.%fZ"
+                        ),
+                        "duration_seconds": duration_seconds,
+                        "dynamic": pipeline_run.snapshot.is_dynamic,
+                        "trigger_execution": pipeline_run.trigger is not None,
+                        **stack_metadata,
+                    }
 
             completed_onboarding_steps: Set[str] = {
                 OnboardingStep.PIPELINE_RUN,
@@ -13984,8 +14024,8 @@ class SqlZenStore(BaseZenStore):
             The updated user.
 
         Raises:
-            IllegalOperationError: If the request tries to update the username
-                for the default user account.
+            IllegalOperationError: If the request would demote the only admin
+                in a store without external authentication.
             EntityExistsError: If the request tries to update the username to
                 a name that is already taken by another user or service account.
         """
@@ -13994,11 +14034,17 @@ class SqlZenStore(BaseZenStore):
                 user_id, session=session, service_account=False
             )
 
+            # External authentication supplies the admin role, so the workspace
+            # can have zero local admins when no external admins have logged in.
             if (
                 existing_user.is_admin is True
                 and user_update.is_admin is False
+                and not (
+                    handle_bool_env_var(ENV_ZENML_SERVER)
+                    and ServerConfiguration.get_server_config().auth_scheme
+                    == AuthScheme.EXTERNAL
+                )
             ):
-                # There must be at least one admin account configured
                 admin_accounts_count = session.scalar(
                     select(func.count(UserSchema.id)).where(  # type: ignore[arg-type]
                         UserSchema.is_admin == True  # noqa: E712
@@ -15009,6 +15055,17 @@ class SqlZenStore(BaseZenStore):
 
         Returns:
             The newly created model.
+        """
+        return self._create_model(model)
+
+    def _create_model(self, model: ModelRequest) -> ModelResponse:
+        """Creates a new model without tracking an analytics event.
+
+        Args:
+            model: the Model to be created.
+
+        Returns:
+            The newly created model.
 
         Raises:
             EntityExistsError: If a model with the given name already exists.
@@ -15219,7 +15276,12 @@ class SqlZenStore(BaseZenStore):
             A boolean whether the model was created or not, and the model.
         """
         try:
-            return True, self.create_model(model_request)
+            model = self._create_model(model_request)
+            track(
+                event=AnalyticsEvent.CREATED_MODEL,
+                metadata=model.get_analytics_metadata(),
+            )
+            return True, model
         except EntityExistsError:
             return False, self.get_model_by_name_or_id(
                 model_name_or_id=model_request.name,
@@ -15407,28 +15469,27 @@ class SqlZenStore(BaseZenStore):
             )
 
     def _get_or_create_model_version_for_run(
-        self, pipeline_or_step_run: Union[PipelineRunSchema, StepRunSchema]
+        self,
+        pipeline_or_step_run: Union[PipelineRunSchema, StepRunSchema],
+        config: Union[PipelineConfiguration, StepConfiguration],
     ) -> Optional[UUID]:
         """Get or create a model version for a pipeline or step run.
 
         Args:
             pipeline_or_step_run: The pipeline or step run for which to create
                 the model version.
+            config: The resolved configuration of the pipeline or step run.
 
         Returns:
             The model version.
         """
         if isinstance(pipeline_or_step_run, PipelineRunSchema):
             producer_run_id = pipeline_or_step_run.id
-            pipeline_run = pipeline_or_step_run.to_model(include_metadata=True)
-            configured_model = pipeline_run.config.model
-            substitutions = pipeline_run.config.substitutions
         else:
             producer_run_id = pipeline_or_step_run.pipeline_run_id
-            step_run = pipeline_or_step_run.to_model(include_metadata=True)
-            configured_model = step_run.config.model
-            substitutions = step_run.config.substitutions
 
+        configured_model = config.model
+        substitutions = config.substitutions
         if not configured_model:
             return None
 
@@ -16429,7 +16490,6 @@ class SqlZenStore(BaseZenStore):
             )
         return tag_schema
 
-    @track_decorator(AnalyticsEvent.CREATED_TAG)
     def create_tag(self, tag: TagRequest) -> TagResponse:
         """Creates a new tag.
 

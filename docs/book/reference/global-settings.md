@@ -96,6 +96,10 @@ In order to help us better understand how the community uses ZenML, the pip pack
 zenml analytics opt-out
 ```
 
+You can also set the environment variable `ZENML_ANALYTICS_OPT_IN=false`.
+
+The [one-line installer](../getting-started/installation.md) reports one event of this kind when it finishes, saying that ZenML was installed with the script (unless analytics are turned off or a remote store is already configured). It carries the same anonymous client ID as every other event. Because the installer runs before you have had a chance to opt out, pass `ZENML_ANALYTICS_OPT_IN=false` to `bash` (`curl -fsSL https://zenml.io/install-zenml | ZENML_ANALYTICS_OPT_IN=false bash`) if you do not want the install reported.
+
 #### Why does ZenML collect analytics? <a href="#motivation" id="motivation"></a>
 
 In addition to the community at large, **ZenML** is created and maintained by a startup based in Munich, Germany, called [ZenML GmbH](https://zenml.io). We're a team of techies that love MLOps and want to build tools that fellow developers would love to use in their daily work. [This is us](https://zenml.io/company#CompanyTeam) if you want to put faces to the names!
@@ -106,7 +110,7 @@ However, in order to improve **ZenML** and understand how it is being used, we n
 
 We use [Segment](https://segment.com) as the data aggregation library for all our analytics. However, before any events get sent to [Segment](https://segment.com), they first go through a central ZenML analytics server. This added layer allows us to put various countermeasures to incidents such as getting spammed with events and enables us to have a more optimized tracking process.
 
-The client code is entirely visible and can be seen in the [`analytics`](https://github.com/zenml-io/zenml/tree/main/src/zenml/analytics) module of our main repository.
+The client code is entirely visible and can be seen in the [`analytics`](https://github.com/zenml-io/zenml/blob/main/src/zenml/analytics/__init__.py) module of our main repository.
 
 #### If I share my email, will you spam me?
 
