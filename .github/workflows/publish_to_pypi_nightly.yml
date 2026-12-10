@@ -27,9 +27,9 @@ jobs:
         with:
           python-version: '3.11'
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d  # v10.4.0
         with:
-          version: 0.8.14
+          version: 0.13.9
           enable-cache: false
       - name: Set nightly version
         run: |
@@ -56,8 +56,8 @@ jobs:
           # Change the package name to `zenml-nightly`
           sed -i 's/name = "zenml"/name = "zenml-nightly"/' pyproject.toml
 
-          # Update the version to the nightly version
-          uv version "$NIGHTLY_VERSION"
+          # Update the version to the nightly version without locking or syncing
+          uv version --frozen "$NIGHTLY_VERSION"
 
           # Update the src/zenml/VERSION file with the nightly version
           echo "$NIGHTLY_VERSION" > src/zenml/VERSION

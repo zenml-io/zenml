@@ -14,7 +14,7 @@ exclude-newer = "3 days"
 exclude-newer-package = { zenml = false }
 
 [tool.uv.build-backend]
-module-name = ["zenml", "zenml_cli"]
+module-name = ["zenml", "zenml_cli", "zenml_mcp"]
 
 [project]
 name = "zenml"
@@ -54,8 +54,13 @@ dependencies = [
     "docker~=7.1.0",
     "gitpython>=3.1.18,<4.0.0",
     "jsonref",
-    "opentelemetry-instrumentation-logging==0.66b1",
-    "opentelemetry-sdk==1.45.1",
+    # The log stores use the unstable logs SDK (`opentelemetry.sdk._logs`),
+    # which has broken across minor releases, so stay below the next minor
+    # while letting users pick up patch releases with security fixes. The API
+    # floor excludes the quadratic `traceparent` parsing (GHSA-mf5v-w3w3-f6cg).
+    "opentelemetry-api>=1.45.2",
+    "opentelemetry-instrumentation-logging>=0.66b2,<0.67b0",
+    "opentelemetry-sdk>=1.45.2,<1.46.0",
     "packaging>=24.1",
     "psutil>=5.0.0",
     "pydantic>=2.0,<=2.12.5",
@@ -103,12 +108,15 @@ server = [
 ]
 otel = [
     # Install otel dependencies to enable OpenTelemetry instrumentation in server processes
-    "opentelemetry-exporter-otlp-proto-http>=1.45.1,<1.46.0",
-    "opentelemetry-instrumentation-fastapi>=0.66b1,<0.67b0",
-    "opentelemetry-instrumentation-requests>=0.66b1,<0.67b0",
-    "opentelemetry-instrumentation-sqlalchemy>=0.66b1,<0.67b0",
+    "opentelemetry-exporter-otlp-proto-http>=1.45.2,<1.46.0",
+    "opentelemetry-instrumentation-fastapi>=0.66b2,<0.67b0",
+    "opentelemetry-instrumentation-requests>=0.66b2,<0.67b0",
+    "opentelemetry-instrumentation-sqlalchemy>=0.66b2,<0.67b0",
 ]
 server-streaming = ["redis>=7.1.0,<8.0.0"]
+# The ZenML MCP server (`zenml_mcp`), which imports no ZenML core module. It
+# uses MCP SDK internals that a minor release may move, hence the cap.
+mcp = ["mcp>=2.3.0,<2.4.0", "httpx>=0.28.0,<1.0.0"]
 jupyter = ["rich[jupyter]>=12.0.0"]
 templates = ["copier>=8.1.0", "jinja2-time>=0.2.0,<0.3.0", "ruff>=0.1.7", "pyyaml-include<2.0"]
 terraform = ["python-terraform"]
@@ -152,6 +160,7 @@ azureml = [
     "azure-ai-ml>=1.23.1,<2.0.0",
 ]
 dev = [
+    "zenml[mcp]",  # so the unit tests and mypy cover `zenml_mcp`
     "bandit>=1.7.5,<2.0.0",
     "ruff>=0.1.7",
     "yamlfix>=1.16.0",
@@ -457,3 +466,8 @@ warn_unused_ignores = false
 module = ["mlx.core.*"]  # workaround for failing mypy stub parsing (mlx==0.29.4 version)
 follow_imports = 'skip'
 follow_imports_for_stubs = true
+
+[[tool.mypy.overrides]]
+# The MCP tools pass on JSON the ZenML REST API answers, which is `Any`.
+module = ["zenml_mcp.*"]
+warn_return_any = false
