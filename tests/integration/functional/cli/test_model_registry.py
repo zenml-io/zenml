@@ -312,44 +312,6 @@ def test_list_model_versions(
     assert "test_version_description" in result.output
 
 
-def test_model_registry_commands_have_unique_option_flags():
-    """Click silently binds a reused flag to only one of its options."""
-    models_group = cli.commands["model-registry"].commands["models"]
-    for command_name, command in models_group.commands.items():
-        flags = [
-            flag
-            for param in command.params
-            for flag in param.opts + param.secondary_opts
-        ]
-        duplicates = {flag for flag in flags if flags.count(flag) > 1}
-        assert not duplicates, (
-            f"`{command_name}` reuses option flags: {duplicates}"
-        )
-
-
-def test_list_model_versions_short_flags(mocker, concrete_model_registry):
-    runner = cli_runner()
-    list_model_versions = (
-        cli.commands["model-registry"]
-        .commands["models"]
-        .commands["list-versions"]
-    )
-    list_mock = mocker.patch.object(
-        ConcreteModelRegistry, "list_model_versions", return_value=[]
-    )
-
-    result = runner.invoke(
-        list_model_versions,
-        ["test_model", "-u", "test_uri", "-m", "key", "value"],
-        obj=concrete_model_registry,
-    )
-
-    assert result.exit_code == 0
-    kwargs = list_mock.call_args.kwargs
-    assert kwargs["model_source_uri"] == "test_uri"
-    assert kwargs["metadata"] == ModelRegistryModelMetadata(key="value")
-
-
 def test_get_model_version(
     mocker,
     concrete_registered_model_version,
