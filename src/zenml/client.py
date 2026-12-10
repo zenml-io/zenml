@@ -1842,6 +1842,7 @@ class Client(metaclass=ClientMetaClass):
         model_version_id: UUIDFilterOption = None,
         config: Optional[Dict[str, Any]] = None,
         artifact_version_id: UUIDFilterOption = None,
+        state: EnumFilterOption[ServiceState] = None,
     ) -> Page[ServiceResponse]:
         """List all services.
 
@@ -1869,6 +1870,7 @@ class Client(metaclass=ClientMetaClass):
             pipeline_run_id: Use the pipeline run id for filtering
             artifact_version_id: Use the served artifact version id for
                 filtering
+            state: Use the last reported service state for filtering
 
         Returns:
             The Service response page.
@@ -1893,6 +1895,7 @@ class Client(metaclass=ClientMetaClass):
             pipeline_run_id=pipeline_run_id,
             config=dict_to_bytes(config) if config else None,
             artifact_version_id=artifact_version_id,
+            state=state,
         )
         return self.zen_store.list_services(
             filter_model=service_filter_model, hydrate=hydrate

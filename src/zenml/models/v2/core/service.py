@@ -21,6 +21,7 @@ from typing import (
     Dict,
     List,
     Optional,
+    Type,
     TypeVar,
 )
 from uuid import UUID
@@ -31,6 +32,7 @@ from zenml.constants import STR_FIELD_MAX_LENGTH
 from zenml.enums import ServiceState
 from zenml.models.v2.base.base import BaseUpdate
 from zenml.models.v2.base.filter import (
+    EnumFilterOption,
     StringFilterOption,
     UUIDFilterOption,
 )
@@ -50,6 +52,7 @@ if TYPE_CHECKING:
     from zenml.zen_stores.schemas import BaseSchema
 
     AnySchema = TypeVar("AnySchema", bound=BaseSchema)
+    AnyQuery = TypeVar("AnyQuery", bound=Any)
 
 # ------------------ Request Model ------------------
 
@@ -523,6 +526,11 @@ class ServiceFilter(ProjectScopedFilter):
         description="By the artifact version this service serves.",
         union_mode="left_to_right",
     )
+    state: EnumFilterOption[ServiceState] = Field(
+        default=None,
+        description="By the last reported state of the service.",
+        union_mode="left_to_right",
+    )
 
     # TODO: In Pydantic v2, the `model_` is a protected namespaces for all
     #  fields defined under base models. If not handled, this raises a warning.
@@ -547,3 +555,40 @@ class ServiceFilter(ProjectScopedFilter):
             flavor: The flavor of the service.
         """
         self.flavor = flavor
+
+    def apply_sorting(
+        self,
+        query: "AnyQuery",
+        table: Type["AnySchema"],
+    ) -> "AnyQuery":
+        """Apply sorting to the query.
+
+        Args:
+            query: The query to which to apply the sorting.
+            table: The query table.
+
+        Returns:
+            The query with sorting applied.
+        """
+        from sqlalchemy import asc, desc
+        from sqlmodel import col
+
+        from zenml.enums import SorterOps
+        from zenml.zen_stores.schemas import ServiceSchema
+
+        sort_by, operand = self.sorting_params
+
+        if sort_by != "state":
+            return super().apply_sorting(query=query, table=table)
+
+        columns = [
+            col(ServiceSchema.state),
+            col(ServiceSchema.updated),
+            col(ServiceSchema.id),
+        ]
+        if operand == SorterOps.DESCENDING:
+            query = query.order_by(*[desc(column) for column in columns])
+        else:
+            query = query.order_by(*[asc(column) for column in columns])
+
+        return query

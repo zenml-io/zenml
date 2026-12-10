@@ -19,7 +19,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from zenml.enums import ExecutionStatus, ModelStages
+from zenml.enums import ExecutionStatus, ModelStages, ServiceState
 from zenml.models import (
     ArtifactFilter,
     ComponentFilter,
@@ -32,6 +32,7 @@ from zenml.models import (
     ProjectFilter,
     ServiceFilter,
     ServiceRequest,
+    ServiceUpdate,
 )
 from zenml.models.v2.misc.service import ServiceType
 from zenml.zen_stores.schemas import (
@@ -386,3 +387,62 @@ def test_service_previous_service(sql_store: SqlZenStore) -> None:
 
     sql_store.delete_service(previous_service.id)
     assert sql_store.get_service(service.id).previous_service_id is None
+
+
+def test_list_services_by_state(sql_store: SqlZenStore) -> None:
+    """Test that services can be filtered by state."""
+    project_id = _project_id(sql_store)
+    active_service = sql_store.create_service(
+        ServiceRequest(
+            name="active",
+            project=project_id,
+            service_type=_service_type(),
+            config={"service_name": "active"},
+            status={"state": ServiceState.ACTIVE},
+        )
+    )
+    sql_store.create_service(
+        ServiceRequest(
+            name="inactive",
+            project=project_id,
+            service_type=_service_type(),
+            config={"service_name": "inactive"},
+            status={"state": ServiceState.INACTIVE},
+        )
+    )
+
+    page = sql_store.list_services(
+        ServiceFilter(project=project_id, state=ServiceState.ACTIVE)
+    )
+    assert [item.id for item in page.items] == [active_service.id]
+
+
+def test_sort_services_by_state(sql_store: SqlZenStore) -> None:
+    """Test that services are sorted by state and then by update time."""
+    project_id = _project_id(sql_store)
+    service_ids = []
+    for name, state in [
+        ("first", ServiceState.INACTIVE),
+        ("second", ServiceState.ACTIVE),
+        ("third", ServiceState.INACTIVE),
+    ]:
+        service = sql_store.create_service(
+            ServiceRequest(
+                name=name,
+                project=project_id,
+                service_type=_service_type(),
+                config={"service_name": name},
+                status={"state": state},
+            )
+        )
+        service_ids.append(service.id)
+    sql_store.update_service(service_ids[0], ServiceUpdate(labels={}))
+
+    page = sql_store.list_services(
+        ServiceFilter(project=project_id, sort_by="desc:state")
+    )
+    assert [item.id for item in page.items] == [
+        service_ids[0],
+        service_ids[2],
+        service_ids[1],
+    ]
