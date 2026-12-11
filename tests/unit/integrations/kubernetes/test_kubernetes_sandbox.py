@@ -13,16 +13,40 @@
 #  permissions and limitations under the License.
 """Tests for the Kubernetes sandbox."""
 
+import json
 import queue
+import socket
+import ssl
+import struct
+import threading
+import time
+from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FuturesTimeoutError
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import List, Optional
-from unittest.mock import MagicMock
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterator,
+    List,
+    Optional,
+    Tuple,
+    TypeVar,
+)
+from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pytest
 from kubernetes import client as k8s_client
 from kubernetes.client.exceptions import ApiException
-from websocket import WebSocketBadStatusException
+from kubernetes.stream import ws_client
+from websocket import (
+    ABNF,
+    STATUS_NORMAL,
+    WebSocket,
+    WebSocketBadStatusException,
+)
 
 from zenml.integrations.kubernetes import kube_utils
 from zenml.integrations.kubernetes.flavors import (
@@ -115,13 +139,19 @@ def test_split_lines_with_buffer_keeps_trailing_partial_line() -> None:
     assert buffer == ""
 
 
-class _ClosedWSClient:
-    """Websocket client stub that is already closed."""
+def _exec_websocket_client(websocket: WebSocket) -> ws_client.WSClient:
+    """Exec websocket client of the Kubernetes client around a websocket."""
+    with patch.object(ws_client, "create_websocket", return_value=websocket):
+        return ws_client.WSClient(
+            k8s_client.Configuration(), "wss://unused", None, True
+        )
 
-    returncode = 0
 
-    def is_open(self) -> bool:
-        return False
+def _closed_websocket_client() -> ws_client.WSClient:
+    """Exec websocket client whose stream is already closed."""
+    websocket_client = _exec_websocket_client(WebSocket())
+    websocket_client.close()
+    return websocket_client
 
 
 def test_enqueue_line_drops_oldest_past_cap(
@@ -131,7 +161,7 @@ def test_enqueue_line_drops_oldest_past_cap(
     monkeypatch.setattr(kubernetes_sandbox, "_STREAM_BUFFER_MAX_LINES", 3)
     process = KubernetesSandboxProcess(
         session=MagicMock(),
-        websocket_client=_ClosedWSClient(),  # type: ignore[arg-type]
+        websocket_client=_closed_websocket_client(),
         started_at=0.0,
     )
 
@@ -276,45 +306,272 @@ def test_upload_file_rejects_oversized_files(
         session._upload_file(str(local_file), "/remote/payload.bin")
 
 
-class _FakeWSClient:
-    """Websocket client stub yielding canned stdout chunks."""
-
-    def __init__(self, stdout_chunks: List[str], returncode: int = 0) -> None:
-        self._stdout_chunks = list(stdout_chunks)
-        self.returncode = returncode
-        self.closed = False
-
-    def is_open(self) -> bool:
-        return not self.closed and bool(self._stdout_chunks)
-
-    def update(self, timeout: Optional[int] = None) -> None:
-        pass
-
-    def peek_stdout(self) -> bool:
-        return bool(self._stdout_chunks)
-
-    def read_stdout(self) -> str:
-        return self._stdout_chunks.pop(0)
-
-    def peek_stderr(self) -> bool:
-        return False
-
-    def read_stderr(self) -> str:
-        return ""
-
-    def close(self) -> None:
-        self.closed = True
+_T = TypeVar("_T")
 
 
-def test_collect_exec_output_joins_chunks() -> None:
-    """Test that exec output chunks are joined into the full stdout."""
-    websocket_client = _FakeWSClient(["abc", "def"])
+@pytest.fixture(scope="module")
+def tls_contexts(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> Tuple[ssl.SSLContext, ssl.SSLContext]:
+    """Server and client TLS contexts sharing a throwaway certificate."""
+    x509 = pytest.importorskip("cryptography.x509")
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
 
-    output = KubernetesSandboxSession._collect_exec_output(
-        websocket_client  # type: ignore[arg-type]
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+    now = datetime.now(timezone.utc)
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=1))
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(
+            x509.SubjectAlternativeName([x509.DNSName("localhost")]),
+            critical=False,
+        )
+        .sign(key, hashes.SHA256())
+    )
+
+    directory = tmp_path_factory.mktemp("tls")
+    cert_file = directory / "cert.pem"
+    key_file = directory / "key.pem"
+    cert_file.write_bytes(certificate.public_bytes(serialization.Encoding.PEM))
+    key_file.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+
+    server_context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_context.load_cert_chain(cert_file, key_file)
+    client_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    client_context.load_verify_locations(cert_file)
+    return server_context, client_context
+
+
+@pytest.fixture
+def exec_stream(
+    tls_contexts: Tuple[ssl.SSLContext, ssl.SSLContext],
+) -> Iterator[Tuple[ssl.SSLSocket, ws_client.WSClient]]:
+    """An API server socket and an exec websocket client connected over TLS."""
+    server_context, client_context = tls_contexts
+    server_raw, client_raw = socket.socketpair()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        server_handshake = pool.submit(
+            server_context.wrap_socket, server_raw, server_side=True
+        )
+        client = client_context.wrap_socket(
+            client_raw, server_hostname="localhost"
+        )
+        server = server_handshake.result(timeout=10)
+    server.settimeout(10)
+
+    websocket = WebSocket()
+    websocket.sock = client
+    websocket.connected = True
+    yield server, _exec_websocket_client(websocket)
+
+    server.close()
+    client.close()
+
+
+def _server_frame(opcode: int, payload: bytes) -> bytes:
+    """Encode an unmasked websocket frame, as servers send them."""
+    # Positional: websocket-client 1.0 renamed the `mask` argument.
+    return ABNF(1, 0, 0, 0, opcode, 0, payload).format()
+
+
+def _channel_frame(channel: int, data: str) -> bytes:
+    """Encode an exec channel frame."""
+    return _server_frame(ABNF.OPCODE_BINARY, bytes([channel]) + data.encode())
+
+
+def _send_exec_stream(
+    server: ssl.SSLSocket,
+    output_frames: List[bytes],
+    exit_code: int = 0,
+    one_record: bool = True,
+) -> None:
+    """Send exec output followed by the status and close that end a stream.
+
+    The frames go out in one TLS record, or one record at a time with pauses.
+    """
+    if exit_code == 0:
+        status: Dict[str, Any] = {"metadata": {}, "status": "Success"}
+    else:
+        status = {
+            "metadata": {},
+            "status": "Failure",
+            "reason": "NonZeroExitCode",
+            "details": {
+                "causes": [{"reason": "ExitCode", "message": str(exit_code)}]
+            },
+        }
+    frames = [
+        *output_frames,
+        _channel_frame(ws_client.ERROR_CHANNEL, json.dumps(status)),
+        _server_frame(ABNF.OPCODE_CLOSE, struct.pack("!H", STATUS_NORMAL)),
+    ]
+    if one_record:
+        server.sendall(b"".join(frames))
+        return
+
+    def send_separately() -> None:
+        for frame in frames:
+            time.sleep(0.02)
+            server.sendall(frame)
+
+    threading.Thread(target=send_separately, daemon=True).start()
+
+
+def _call_with_timeout(function: Callable[[], _T], timeout: float = 10) -> _T:
+    """Call a function in a daemon thread so that a hang fails the test."""
+    future: "Future[_T]" = Future()
+
+    def run() -> None:
+        try:
+            future.set_result(function())
+        except BaseException as e:  # noqa: BLE001
+            future.set_exception(e)
+
+    threading.Thread(target=run, daemon=True).start()
+    try:
+        return future.result(timeout=timeout)
+    except FuturesTimeoutError:
+        pytest.fail(f"Exec stream did not finish within {timeout} seconds.")
+
+
+def _passthrough_session() -> MagicMock:
+    session = MagicMock()
+    session._wrap_stream.side_effect = lambda stream, log_level: stream
+    return session
+
+
+@pytest.mark.parametrize("exit_code", [0, 3])
+@pytest.mark.parametrize(
+    "one_record",
+    [True, False],
+    ids=["one-tls-record", "separate-tls-records"],
+)
+def test_exec_collects_output_however_frames_are_packed(
+    exec_stream: Tuple[ssl.SSLSocket, ws_client.WSClient],
+    monkeypatch: pytest.MonkeyPatch,
+    one_record: bool,
+    exit_code: int,
+) -> None:
+    """Test that exec output, exit code and close arrive in any TLS framing.
+
+    Proxies such as the GKE DNS-based control plane endpoint send the last
+    frames of a stream in one TLS record. The frames after the first then
+    sit decrypted in the TLS buffer, invisible to polling the socket.
+    """
+    monkeypatch.setattr(kubernetes_sandbox, "_STREAM_POLL_INTERVAL", 0.01)
+    server, websocket_client = exec_stream
+    process = KubernetesSandboxProcess(
+        session=_passthrough_session(),
+        websocket_client=websocket_client,
+        started_at=0.0,
+    )
+
+    _send_exec_stream(
+        server,
+        [
+            _channel_frame(ws_client.STDOUT_CHANNEL, "line 1\nline "),
+            _channel_frame(ws_client.STDERR_CHANNEL, "warning\n"),
+            _channel_frame(ws_client.STDOUT_CHANNEL, "2\n"),
+        ],
+        exit_code=exit_code,
+        one_record=one_record,
+    )
+    output = _call_with_timeout(process.collect)
+
+    assert output.stdout == "line 1\nline 2\n"
+    assert output.stderr == "warning\n"
+    assert output.exit_code == exit_code
+    # The client answers the close frame, so the server can end the stream.
+    assert server.recv(1)[0] & 0x0F == ABNF.OPCODE_CLOSE
+
+
+def test_collect_exec_output_joins_chunks(
+    exec_stream: Tuple[ssl.SSLSocket, ws_client.WSClient],
+) -> None:
+    """Test that file transfer output chunks are joined into the stdout."""
+    server, websocket_client = exec_stream
+    _send_exec_stream(
+        server,
+        [
+            _channel_frame(ws_client.STDOUT_CHANNEL, "abc"),
+            _channel_frame(ws_client.STDOUT_CHANNEL, "def"),
+        ],
+    )
+
+    output = _call_with_timeout(
+        lambda: KubernetesSandboxSession._collect_exec_output(websocket_client)
     )
 
     assert output == "abcdef"
+
+
+def test_collect_exec_output_raises_on_failure(
+    exec_stream: Tuple[ssl.SSLSocket, ws_client.WSClient],
+) -> None:
+    """Test that a failed file transfer raises with the command's stderr."""
+    server, websocket_client = exec_stream
+    _send_exec_stream(
+        server,
+        [
+            _channel_frame(
+                ws_client.STDERR_CHANNEL, "base64: /missing: No such file\n"
+            )
+        ],
+        exit_code=1,
+    )
+
+    with pytest.raises(SandboxExecError, match="No such file"):
+        _call_with_timeout(
+            lambda: KubernetesSandboxSession._collect_exec_output(
+                websocket_client
+            )
+        )
+
+
+def test_exec_stream_reader_stops_on_closed_stream() -> None:
+    """Test that a stream closed before it is read yields nothing."""
+    reader = kubernetes_sandbox._ExecStreamReader(_closed_websocket_client())
+
+    assert list(reader.iter_chunks()) == []
+    assert reader.exit_code is None
+
+
+@pytest.mark.parametrize(
+    ("status", "exit_code"),
+    [
+        ('{"metadata": {}, "status": "Success"}', 0),
+        (
+            '{"status": "Failure", "details": {"causes": '
+            '[{"reason": "ExitCode", "message": "42"}]}}',
+            42,
+        ),
+        ('{"status": "Failure", "reason": "InternalError"}', None),
+        ("not json", None),
+        ("", None),
+    ],
+)
+def test_exec_stream_reader_exit_code(
+    status: str, exit_code: Optional[int]
+) -> None:
+    """Test reading the exit code from the exec status."""
+    reader = kubernetes_sandbox._ExecStreamReader(_closed_websocket_client())
+    reader._status = status
+
+    assert reader.exit_code == exit_code
 
 
 def _handshake_error(cause: BaseException) -> ApiException:
