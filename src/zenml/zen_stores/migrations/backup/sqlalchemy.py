@@ -13,23 +13,23 @@
 #  permissions and limitations under the License.
 """JSON database backup engine."""
 
+import base64
 import json
 import os
 import re
 import shutil
 from abc import abstractmethod
+from contextlib import contextmanager
 from typing import (
     TYPE_CHECKING,
     Any,
     Generator,
+    Sequence,
     TextIO,
 )
 
-from sqlalchemy import Engine, MetaData, func, text
+from sqlalchemy import Column, Connection, Engine, MetaData, Table, text
 from sqlalchemy.schema import CreateIndex, CreateTable
-from sqlmodel import (
-    select,
-)
 
 from zenml.logger import get_logger
 from zenml.utils.json_utils import pydantic_encoder
@@ -39,6 +39,91 @@ logger = get_logger(__name__)
 
 if TYPE_CHECKING:
     from zenml.zen_stores.sql_zen_store import SqlZenStoreConfiguration
+
+_BASE64_KEY = "__zenml_base64__"
+
+
+@contextmanager
+def _read_snapshot(engine: Engine) -> Generator[Connection, None, None]:
+    """Open a connection that reads all tables as of one point in time.
+
+    Args:
+        engine: The engine of the database to read.
+
+    Yields:
+        The connection.
+    """
+    with engine.connect() as connection:
+        if engine.dialect.name == "sqlite":
+            # The SQLite driver does not begin a transaction for reads.
+            connection.exec_driver_sql("BEGIN")
+        else:
+            connection.execution_options(isolation_level="REPEATABLE READ")
+        yield connection
+
+
+def _read_rows(
+    connection: Connection,
+    table: Table,
+    order_by: Sequence[Column[Any]],
+    batch_size: int,
+) -> Generator[list[dict[str, Any]], None, None]:
+    """Stream the rows of a table in batches.
+
+    Args:
+        connection: The connection to read from.
+        table: The table to read.
+        order_by: The columns to order the rows by.
+        batch_size: The number of rows per batch. Tables with binary columns,
+            whose values can be large, are read one row at a time.
+
+    Yields:
+        The batches of rows.
+    """
+    if any(column.type.python_type is bytes for column in table.columns):
+        batch_size = 1
+    query = table.select().order_by(*order_by)
+    with connection.execute(
+        query, execution_options={"yield_per": batch_size}
+    ) as result:
+        for rows in result.partitions():
+            yield [row._asdict() for row in rows]
+
+
+def _encode_value(value: Any) -> Any:
+    """Encode a value that the JSON encoder does not support.
+
+    Binary values that are valid UTF-8 are stored as strings, so that earlier
+    releases can restore them. Only the others are wrapped.
+
+    Args:
+        value: The value to encode.
+
+    Returns:
+        The encoded value.
+    """
+    if isinstance(value, bytes):
+        try:
+            return value.decode()
+        except UnicodeDecodeError:
+            return {_BASE64_KEY: base64.b64encode(value).decode()}
+    return pydantic_encoder(value)
+
+
+def _decode_bytes(value: Any) -> Any:
+    """Decode a value of a binary column.
+
+    Args:
+        value: The value as loaded from the backup.
+
+    Returns:
+        The decoded value.
+    """
+    if isinstance(value, str):
+        return value.encode()
+    if isinstance(value, dict):
+        return base64.b64decode(value[_BASE64_KEY])
+    return value
 
 
 class SQLAlchemyDatabaseBackupEngine(BaseDatabaseBackupEngine):
@@ -60,7 +145,7 @@ class SQLAlchemyDatabaseBackupEngine(BaseDatabaseBackupEngine):
         """
         metadata = MetaData()
         metadata.reflect(bind=self.engine)
-        with self.engine.connect() as conn:
+        with _read_snapshot(self.engine) as conn:
             for table in metadata.sorted_tables:
                 # 1. extract the table creation statements
 
@@ -192,31 +277,13 @@ class SQLAlchemyDatabaseBackupEngine(BaseDatabaseBackupEngine):
                     )
 
                 # 2. extract the table data in batches
-                order_by = [col for col in table.primary_key]
-
-                # Fetch the number of rows in the table
-                row_count = conn.scalar(
-                    select(func.count()).select_from(table)
-                )
-
-                # Fetch the data from the table in batches
-                if row_count is not None:
-                    batch_size = 100
-                    for i in range(0, row_count, batch_size):
-                        rows = conn.execute(
-                            table.select()
-                            .order_by(*order_by)
-                            .limit(batch_size)
-                            .offset(i)
-                        ).fetchall()
-
-                        self.store_database_data(
-                            dict(
-                                table=table.name,
-                                data=[row._asdict() for row in rows],
-                            ),
-                            **store_db_kwargs,
-                        )
+                for rows in _read_rows(
+                    conn, table, list(table.primary_key), batch_size=100
+                ):
+                    self.store_database_data(
+                        dict(table=table.name, data=rows),
+                        **store_db_kwargs,
+                    )
 
     def restore_database_from_storage(
         self,
@@ -273,13 +340,9 @@ class SQLAlchemyDatabaseBackupEngine(BaseDatabaseBackupEngine):
                     for row in table_dump["data"]:
                         # Convert column values to the correct type
                         for column in table.columns:
-                            # Blob columns are stored as binary strings
-                            if column.type.python_type is bytes and isinstance(
-                                row[column.name], str
-                            ):
-                                # Convert the string to bytes
-                                row[column.name] = bytes(
-                                    row[column.name], "utf-8"
+                            if column.type.python_type is bytes:
+                                row[column.name] = _decode_bytes(
+                                    row[column.name]
                                 )
 
                     # Insert the rows into the table in batches
@@ -520,7 +583,7 @@ class FileDatabaseBackupEngine(SQLAlchemyDatabaseBackupEngine):
             data,
             dump_file,
             indent=4,
-            default=pydantic_encoder,
+            default=_encode_value,
         )
         dump_file.write("\n")
 
@@ -692,7 +755,7 @@ class DBCloneDatabaseBackupEngine(BaseDatabaseBackupEngine):
         dst_metadata.reflect(bind=dst_engine)
 
         # Copy all data from the source database to the destination database
-        with src_engine.begin() as src_conn:
+        with _read_snapshot(src_engine) as src_conn:
             with dst_engine.begin() as dst_conn:
                 for src_table in src_metadata.sorted_tables:
                     dst_table = dst_metadata.tables[src_table.name]
@@ -703,37 +766,14 @@ class DBCloneDatabaseBackupEngine(BaseDatabaseBackupEngine):
                     # This is to ensure that the rows are inserted in the
                     # correct order, since some tables have inner foreign key
                     # constraints.
+                    order_by = list(src_table.primary_key)
                     if "created" in src_table.columns:
-                        order_by = [src_table.columns["created"]]
-                    else:
-                        order_by = []
-                    if "id" in src_table.columns:
-                        # If the table has an `id` column, we also use it to
-                        # sort the rows in the table, even if we already use
-                        # "created" to sort the rows. We need a unique field to
-                        # sort the rows, to break the tie between rows with the
-                        # same "created" date, otherwise the same entry might
-                        # end up multiple times in subsequent pages.
-                        order_by.append(src_table.columns["id"])
+                        order_by.insert(0, src_table.columns["created"])
 
-                    row_count = src_conn.scalar(
-                        select(func.count()).select_from(src_table)
-                    )
-
-                    # Copy rows in batches
-                    if row_count is not None:
-                        batch_size = 50
-                        for i in range(0, row_count, batch_size):
-                            rows = src_conn.execute(
-                                src_table.select()
-                                .order_by(*order_by)
-                                .limit(batch_size)
-                                .offset(i)
-                            ).fetchall()
-
-                            dst_conn.execute(
-                                insert, [row._asdict() for row in rows]
-                            )
+                    for rows in _read_rows(
+                        src_conn, src_table, order_by, batch_size=50
+                    ):
+                        dst_conn.execute(insert, rows)
 
     def backup_database(
         self,
