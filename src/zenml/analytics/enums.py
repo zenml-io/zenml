@@ -97,3 +97,8 @@ class AnalyticsEvent(str, Enum):
     # Triggers
     CREATED_TRIGGER = "Trigger created"
     DELETED_TRIGGER = "Trigger deleted"
+
+    # MCP
+    MCP_SERVER_STARTED = "MCP Server Started"
+    MCP_TOOL_CALLED = "Tool Called"
+    MCP_SERVER_SHUTDOWN = "MCP Server Shutdown"
