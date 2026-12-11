@@ -25,7 +25,7 @@ import os
 from asyncio.log import logger
 from contextlib import asynccontextmanager
 from genericpath import isfile
-from typing import Any, AsyncGenerator, List
+from typing import Any, AsyncGenerator, List, Optional
 
 from anyio import to_thread
 from fastapi import FastAPI, HTTPException, Request
@@ -33,7 +33,6 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from starlette.concurrency import run_in_threadpool
 from starlette.responses import (
     FileResponse,
     RedirectResponse,
@@ -122,7 +121,6 @@ from zenml.zen_server.utils import (
     snapshot_executor,
     start_event_loop_lag_monitor,
     stop_event_loop_lag_monitor,
-    zen_store,
 )
 
 
@@ -257,8 +255,15 @@ def validation_exception_handler(request: Any, exc: Exception) -> JSONResponse:
     return JSONResponse(error_detail(exc, ValueError), status_code=422)
 
 
-# A Pro server redirects to the ZenML Pro dashboard instead of serving its own.
-if not server_config().is_pro_server:
+DASHBOARD_REDIRECT_URL: Optional[str] = None
+if server_config().is_pro_server:
+    # The workspace ID, unlike its name, is always in the configuration.
+    _pro_config = ServerProConfiguration.get_server_config()
+    DASHBOARD_REDIRECT_URL = (
+        f"{_pro_config.dashboard_url}/workspaces/{_pro_config.workspace_id}"
+    )
+
+if not DASHBOARD_REDIRECT_URL:
     app.mount(
         "/assets",
         StaticFiles(
@@ -295,21 +300,6 @@ async def ready() -> str:
 templates = Jinja2Templates(directory=dashboard_directory())
 
 
-async def _pro_dashboard_redirect() -> RedirectResponse:
-    """Redirect to the workspace in the ZenML Pro dashboard.
-
-    The workspace name can be learned after the server started, so the URL is
-    resolved on every request.
-
-    Returns:
-        The redirect response.
-    """
-    pro_config = await run_in_threadpool(zen_store().get_pro_config)
-    return RedirectResponse(
-        url=pro_config.workspace_dashboard_url or pro_config.dashboard_url
-    )
-
-
 @app.get("/", include_in_schema=False)
 async def dashboard(request: Request) -> Any:
     """Dashboard endpoint.
@@ -323,8 +313,8 @@ async def dashboard(request: Request) -> Any:
     Raises:
         HTTPException: If the dashboard files are not included.
     """
-    if server_config().is_pro_server:
-        return await _pro_dashboard_redirect()
+    if DASHBOARD_REDIRECT_URL:
+        return RedirectResponse(url=DASHBOARD_REDIRECT_URL)
 
     if not os.path.isfile(os.path.join(dashboard_directory(), "index.html")):
         raise HTTPException(status_code=404)
@@ -439,8 +429,8 @@ async def catch_all(request: Request, file_path: str) -> Any:
     Returns:
         The ZenML dashboard.
     """
-    if server_config().is_pro_server:
-        return await _pro_dashboard_redirect()
+    if DASHBOARD_REDIRECT_URL:
+        return RedirectResponse(url=DASHBOARD_REDIRECT_URL)
     # some static files need to be served directly from the root dashboard
     # directory
     if file_path and file_path in root_static_files:
