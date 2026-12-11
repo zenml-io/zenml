@@ -95,6 +95,7 @@ from zenml.constants import (
     REPLAY,
     RESOLVE,
     RESOURCE_REQUESTS,
+    RETRY,
     RUN_METADATA,
     RUN_TEMPLATES,
     RUN_WAIT_CONDITIONS,
@@ -2318,6 +2319,25 @@ class RestZenStore(BaseZenStore):
             ) from e
 
         return PipelineRunResponse.model_validate(response_body)
+
+    def retry_run(self, run_id: UUID) -> None:
+        """Retry a failed pipeline run from the server.
+
+        Args:
+            run_id: The ID of the pipeline run to retry.
+
+        Raises:
+            NotImplementedError: If the server does not support retrying a
+                run.
+        """
+        try:
+            self._request(
+                "POST", self.url + API + VERSION_1 + f"{RUNS}/{run_id}{RETRY}"
+            )
+        except MethodNotAllowedError as e:
+            raise NotImplementedError(
+                "Retrying a run is not supported for this server."
+            ) from e
 
     def disable_run_heartbeat(self, run_id: UUID) -> None:
         """Disables heartbeat for a pipeline run.
