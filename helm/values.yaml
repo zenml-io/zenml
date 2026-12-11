@@ -105,7 +105,10 @@ server:
     # The name of the ZenML Pro workspace to use.
     workspaceName:
 
-    # The ID of the ZenML Pro organization to use.
+    # The ID of the ZenML Pro organization to use. If not specified, the server
+    # learns its organization and names from the ZenML Pro API at start, or at
+    # its first sign-in if its workspace has no organization yet, and keeps
+    # them current at every sign-in.
     organizationID:
 
     # The name of the ZenML Pro organization to use.

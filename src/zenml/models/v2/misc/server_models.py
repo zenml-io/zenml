@@ -17,9 +17,10 @@ from datetime import datetime
 from typing import Dict, Optional
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from zenml.enums import AuthScheme, SecretsStoreType
+from zenml.models.v2.misc.external_user import ExternalUserModel
 from zenml.utils.enum_utils import StrEnum
 
 
@@ -185,3 +186,39 @@ class ServerLoadInfo(BaseModel):
         title="Number of overflow database connections that the server is "
         "currently actively using to make queries or transactions."
     )
+
+
+class ProWorkspaceIdentity(BaseModel):
+    """The ZenML Pro workspace a server serves, with its organization and names.
+
+    The ZenML Pro API reports it at every sign-in and in its answer to the
+    workspace status update a server sends at start, and a server deployed
+    without its organization learns it from there. All fields are required, so
+    an identity is either complete or absent.
+    """
+
+    workspace_id: UUID = Field(title="The ID of the ZenML Pro workspace.")
+    organization_id: UUID = Field(
+        title="The ID of the ZenML Pro organization of the workspace."
+    )
+    organization_name: str = Field(
+        min_length=1,
+        title="The name of the ZenML Pro organization of the workspace.",
+    )
+    workspace_name: str = Field(
+        min_length=1, title="The name of the ZenML Pro workspace."
+    )
+
+
+class ProWorkspaceAuthorization(BaseModel):
+    """A user the ZenML Pro API authorized on a workspace.
+
+    The ZenML Pro API answers every sign-in with it.
+    """
+
+    user: ExternalUserModel = Field(title="The authorized user.")
+    workspace: ProWorkspaceIdentity = Field(
+        title="The workspace the user is authorized on."
+    )
+
+    model_config = ConfigDict(extra="ignore")

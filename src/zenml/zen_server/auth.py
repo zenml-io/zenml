@@ -30,7 +30,7 @@ from fastapi.security import (
     HTTPBasicCredentials,
     OAuth2PasswordBearer,
 )
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from starlette.requests import Request
 
 from zenml.analytics.context import AnalyticsContext
@@ -66,6 +66,8 @@ from zenml.models import (
     OAuthDeviceInternalResponse,
     OAuthDeviceInternalUpdate,
     OAuthTokenResponse,
+    ProWorkspaceAuthorization,
+    ProWorkspaceIdentity,
     ServiceAccountFilter,
     ServiceAccountInternalRequest,
     ServiceAccountInternalUpdate,
@@ -76,6 +78,7 @@ from zenml.models import (
     UserUpdate,
 )
 from zenml.utils.time_utils import utc_now
+from zenml.zen_server.cloud_utils import validate_pro_workspace_identity
 from zenml.zen_server.csrf import CSRFToken
 from zenml.zen_server.exceptions import http_exception_from_error
 from zenml.zen_server.jwt import JWTToken
@@ -277,6 +280,7 @@ def authenticate_credentials(
             logger.exception(error)
             raise CredentialsNotValid(error)
     elif access_token is not None:
+        refuse_local_credentials_without_organization()
         try:
             decoded_token = JWTToken.decode_token(
                 token=access_token,
@@ -783,6 +787,7 @@ def authenticate_external_user(
         )
 
     external_user: Optional[ExternalUserModel] = None
+    reported_workspace: Optional[ProWorkspaceIdentity] = None
 
     if 200 <= auth_response.status_code < 300:
         try:
@@ -795,7 +800,23 @@ def authenticate_external_user(
                 "Unknown external authenticator error"
             )
 
-        if isinstance(payload, dict):
+        if config.is_pro_server:
+            # The ZenML Pro API answers with the user and the workspace.
+            try:
+                authorization = ProWorkspaceAuthorization.model_validate(
+                    payload
+                )
+            except ValidationError as e:
+                # Only where and how it failed is logged, never the values it
+                # carried.
+                logger.error(
+                    "Invalid ZenML Pro API authorization: "
+                    f"{[(error['loc'], error['type']) for error in e.errors()]}"
+                )
+            else:
+                external_user = authorization.user
+                reported_workspace = authorization.workspace
+        elif isinstance(payload, dict):
             try:
                 external_user = ExternalUserModel.model_validate(payload)
             except Exception as e:
@@ -823,6 +844,14 @@ def authenticate_external_user(
 
     if not external_user:
         raise AuthorizationException("Unknown external authenticator error")
+
+    if config.is_pro_server:
+        # Before the user is created or updated, so that no account, request
+        # or usage event exists without an organization or for another
+        # workspace.
+        zen_store().learn_pro_identity(
+            validate_pro_workspace_identity(reported_workspace)
+        )
 
     # With an external user object, we can now authenticate the user against
     # the ZenML server
@@ -988,6 +1017,31 @@ def authenticate_external_user(
     return AuthContext(user=user)
 
 
+def refuse_local_credentials_without_organization() -> None:
+    """Refuse local credentials on a Pro server without an organization.
+
+    A server deployed without an organization learns it from the ZenML Pro
+    API at start, or at its first sign-in through ZenML Pro if its workspace
+    had no organization yet at start. Until then no local credential may act
+    on it, not even one restored with its database: no token, API key or
+    webhook signing secret.
+
+    Raises:
+        CredentialsNotValid: If the server does not know its organization.
+    """
+    if (
+        server_config().is_pro_server
+        and zen_store().get_pro_organization_id() is None
+    ):
+        error = (
+            "Authentication error: this ZenML Pro workspace does not know its "
+            "organization yet, so it refuses local credentials. Sign in "
+            "through ZenML Pro first"
+        )
+        logger.error(error)
+        raise CredentialsNotValid(error)
+
+
 def authenticate_api_key(
     api_key: str,
 ) -> AuthContext:
@@ -1013,6 +1067,8 @@ def authenticate_api_key(
             error = f"Authentication error: {e}."
             logger.exception(error)
             raise CredentialsNotValid(error)
+
+    refuse_local_credentials_without_organization()
 
     if server_config().auth_scheme == AuthScheme.EXTERNAL:
         warning = (

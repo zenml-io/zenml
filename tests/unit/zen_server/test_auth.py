@@ -196,7 +196,9 @@ def test_authenticate_api_key_allows_local_keys_for_external_auth(
     monkeypatch.setattr(
         auth,
         "server_config",
-        lambda: SimpleNamespace(auth_scheme=AuthScheme.EXTERNAL),
+        lambda: SimpleNamespace(
+            auth_scheme=AuthScheme.EXTERNAL, is_pro_server=False
+        ),
     )
     monkeypatch.setattr(
         auth.APIKey,
@@ -286,6 +288,7 @@ def test_external_authentication_synchronizes_oidc_claims(
         lambda: SimpleNamespace(
             external_user_info_url="https://example.com/authorize",
             get_external_server_id=lambda: uuid4(),
+            is_pro_server=False,
         ),
     )
     monkeypatch.setattr(
@@ -376,7 +379,9 @@ def test_authenticate_credentials_allows_local_service_account_token_for_externa
     monkeypatch.setattr(
         auth,
         "server_config",
-        lambda: SimpleNamespace(auth_scheme=AuthScheme.EXTERNAL),
+        lambda: SimpleNamespace(
+            auth_scheme=AuthScheme.EXTERNAL, is_pro_server=False
+        ),
     )
     monkeypatch.setattr(
         auth.JWTToken, "decode_token", lambda token: decoded_token
@@ -408,7 +413,9 @@ def test_authenticate_credentials_rejects_local_user_token_for_external_auth(
     monkeypatch.setattr(
         auth,
         "server_config",
-        lambda: SimpleNamespace(auth_scheme=AuthScheme.EXTERNAL),
+        lambda: SimpleNamespace(
+            auth_scheme=AuthScheme.EXTERNAL, is_pro_server=False
+        ),
     )
     monkeypatch.setattr(
         auth.JWTToken, "decode_token", lambda token: decoded_token
@@ -445,7 +452,9 @@ def test_authenticate_credentials_allows_local_service_account_api_key_token_for
     monkeypatch.setattr(
         auth,
         "server_config",
-        lambda: SimpleNamespace(auth_scheme=AuthScheme.EXTERNAL),
+        lambda: SimpleNamespace(
+            auth_scheme=AuthScheme.EXTERNAL, is_pro_server=False
+        ),
     )
     monkeypatch.setattr(
         auth.JWTToken, "decode_token", lambda token: decoded_token
@@ -496,6 +505,7 @@ def test_authenticate_credentials_allows_token_for_existing_deployment(
             auth_scheme=AuthScheme.OAUTH2_PASSWORD_BEARER,
             memcache_max_capacity=100,
             memcache_default_expiry=60,
+            is_pro_server=False,
         ),
     )
     monkeypatch.setattr(
@@ -539,6 +549,7 @@ def test_authenticate_credentials_rejects_token_for_missing_deployment(
             auth_scheme=AuthScheme.OAUTH2_PASSWORD_BEARER,
             memcache_max_capacity=100,
             memcache_default_expiry=60,
+            is_pro_server=False,
         ),
     )
     monkeypatch.setattr(
