@@ -96,11 +96,7 @@ def configure_otel(
         return
 
     try:
-        from opentelemetry.sdk.resources import Resource
-
-        resource = Resource.create(
-            attributes=_get_otel_resource_attributes(config)
-        )
+        resource = _create_resource(config)
     except ImportError:
         logger.debug(
             "OpenTelemetry SDK packages not installed — skipping "
@@ -233,7 +229,20 @@ def _get_otel_resource_attributes(
         "deployment.environment.name": str(config.deployment_type),
     }
 
-    metadata = config.metadata
+    attributes.update(_get_identity_attributes(config.metadata))
+    return attributes
+
+
+def _get_identity_attributes(metadata: dict[str, str]) -> dict[str, str]:
+    """Build the resource attributes that name the workspace and its owner.
+
+    Args:
+        metadata: Server metadata, with the identity the server publishes.
+
+    Returns:
+        The attributes for the identity values the metadata has.
+    """
+    attributes: dict[str, str] = {}
     if organization_name := metadata.get("organization_name"):
         attributes["zenml.organization.name"] = organization_name
     if organization_id := metadata.get("organization_id"):
@@ -244,6 +253,56 @@ def _get_otel_resource_attributes(
         attributes["zenml.workspace.id"] = workspace_id
 
     return attributes
+
+
+def _get_learned_identity_attributes() -> dict[str, str]:
+    """Build the identity attributes from what the server knows now.
+
+    Returns:
+        The attributes for the stored ZenML Pro identity, or none while the
+        store cannot be read.
+    """
+    from zenml.zen_server.utils import zen_store
+
+    metadata: dict[str, str] = {}
+    try:
+        zen_store().get_pro_config().publish_identity(metadata)
+    except Exception:
+        # Logs are exported through here, so a log would cause the next.
+        return {}
+    return _get_identity_attributes(metadata)
+
+
+def _create_resource(config: "ServerConfiguration") -> "Resource":
+    """Create the resource that describes this server in its telemetry.
+
+    A ZenML Pro server deployed without its organization learns it while it
+    runs. Its resource reads the identity each time telemetry is exported, so
+    every trace, metric and log sent after that names the organization.
+
+    Args:
+        config: The ZenML server configuration.
+
+    Returns:
+        The resource shared by all exported telemetry signals.
+    """
+    from opentelemetry.sdk.resources import Attributes, Resource
+
+    resource = Resource.create(
+        attributes=_get_otel_resource_attributes(config)
+    )
+    if not config.is_pro_server or "organization_id" in config.metadata:
+        return resource
+
+    class LearnedIdentityResource(Resource):
+        @property
+        def attributes(self) -> Attributes:
+            return {
+                **super().attributes,
+                **_get_learned_identity_attributes(),
+            }
+
+    return LearnedIdentityResource(resource.attributes, resource.schema_url)
 
 
 def _configure_traces(endpoint: Optional[str], resource: "Resource") -> bool:
