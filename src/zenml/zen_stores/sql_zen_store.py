@@ -34,7 +34,6 @@ except ImportError:
         "* If you want to connect to a server, run `zenml login`"
     ) from None
 
-import base64
 import gzip
 import inspect
 import json
@@ -270,6 +269,8 @@ from zenml.models import (
     ModelVersionPipelineRunResponse,
     ModelVersionRequest,
     ModelVersionResponse,
+    ModelVersionStageTransitionFilter,
+    ModelVersionStageTransitionResponse,
     ModelVersionUpdate,
     OAuthDeviceFilter,
     OAuthDeviceInternalRequest,
@@ -397,6 +398,7 @@ from zenml.service_connectors.service_connector_registry import (
 from zenml.stack.flavor_registry import FlavorRegistry
 from zenml.stack_deployments.utils import get_stack_deployment_class
 from zenml.utils import source_utils, tag_utils, uuid_utils, yaml_utils
+from zenml.utils.dict_utils import dict_to_bytes
 from zenml.utils.enum_utils import StrEnum
 from zenml.utils.networking_utils import (
     replace_localhost_with_internal_hostname,
@@ -446,6 +448,7 @@ from zenml.zen_stores.schemas import (
     ModelVersionArtifactSchema,
     ModelVersionPipelineRunSchema,
     ModelVersionSchema,
+    ModelVersionStageTransitionSchema,
     NamedSchema,
     OAuthDeviceSchema,
     PipelineBuildSchema,
@@ -2866,13 +2869,7 @@ class SqlZenStore(BaseZenStore):
         # already exists
         existing_domain_service = session.exec(
             select(ServiceSchema).where(
-                ServiceSchema.config
-                == base64.b64encode(
-                    json.dumps(
-                        service_request.config,
-                        sort_keys=False,
-                    ).encode("utf-8")
-                )
+                ServiceSchema.config == dict_to_bytes(service_request.config)
             )
         ).first()
 
@@ -15686,6 +15683,13 @@ class SqlZenStore(BaseZenStore):
                         producer_run_id=producer_run_id,
                     )
                     session.add(model_version_schema)
+                    if model_version_schema.stage is not None:
+                        self._add_model_version_stage_transition(
+                            model_version=model_version_schema,
+                            from_stage=None,
+                            to_stage=model_version_schema.stage,
+                            session=session,
+                        )
                     session.commit()
                     break
                 except IntegrityError:
@@ -15879,6 +15883,8 @@ class SqlZenStore(BaseZenStore):
             if not existing_model_version:
                 raise KeyError(f"Model version {model_version_id} not found.")
 
+            previous_stage = existing_model_version.stage
+            replaced_model_version_id = None
             stage = None
             if (stage_ := model_version_update_model.stage) is not None:
                 stage = getattr(stage_, "value", stage_)
@@ -15907,6 +15913,15 @@ class SqlZenStore(BaseZenStore):
                             target_stage=ModelStages.ARCHIVED.value
                         )
                         session.add(existing_model_version_in_target_stage)
+                        self._add_model_version_stage_transition(
+                            model_version=existing_model_version_in_target_stage,
+                            from_stage=stage,
+                            to_stage=ModelStages.ARCHIVED.value,
+                            session=session,
+                        )
+                        replaced_model_version_id = (
+                            existing_model_version_in_target_stage.id
+                        )
 
                         logger.info(
                             f"Model version {existing_model_version_in_target_stage.name} has been set to {ModelStages.ARCHIVED.value}."
@@ -15918,6 +15933,14 @@ class SqlZenStore(BaseZenStore):
                 target_description=model_version_update_model.description,
             )
             session.add(existing_model_version)
+            if stage is not None and stage != previous_stage:
+                self._add_model_version_stage_transition(
+                    model_version=existing_model_version,
+                    from_stage=previous_stage,
+                    to_stage=stage,
+                    replaced_model_version_id=replaced_model_version_id,
+                    session=session,
+                )
             session.commit()
             session.refresh(existing_model_version)
 
@@ -15934,6 +15957,68 @@ class SqlZenStore(BaseZenStore):
             session.refresh(existing_model_version)
             return existing_model_version.to_model(
                 include_metadata=True, include_resources=True
+            )
+
+    def _add_model_version_stage_transition(
+        self,
+        model_version: ModelVersionSchema,
+        from_stage: Optional[str],
+        to_stage: Optional[str],
+        session: Session,
+        replaced_model_version_id: Optional[UUID] = None,
+    ) -> None:
+        """Add a model version stage transition to the session.
+
+        Args:
+            model_version: The model version that changed stage.
+            from_stage: The stage before the transition.
+            to_stage: The stage after the transition.
+            session: The DB session to use.
+            replaced_model_version_id: The ID of the model version that was in
+                the target stage before the transition.
+        """
+        session.add(
+            ModelVersionStageTransitionSchema(
+                project_id=model_version.project_id,
+                user_id=self._get_active_user(session).id,
+                model_id=model_version.model_id,
+                model_version_id=model_version.id,
+                from_stage=from_stage,
+                to_stage=to_stage,
+                replaced_model_version_id=replaced_model_version_id,
+            )
+        )
+
+    def list_model_version_stage_transitions(
+        self,
+        model_version_stage_transition_filter_model: ModelVersionStageTransitionFilter,
+        hydrate: bool = False,
+    ) -> Page[ModelVersionStageTransitionResponse]:
+        """List all model version stage transitions matching the given filter criteria.
+
+        Args:
+            model_version_stage_transition_filter_model: All filter parameters
+                including pagination params.
+            hydrate: Flag deciding whether to hydrate the output model(s)
+                by including metadata fields in the response.
+
+        Returns:
+            A page of all model version stage transitions matching the filter
+            criteria.
+        """
+        with Session(self.engine) as session:
+            self._set_filter_project_id(
+                filter_model=model_version_stage_transition_filter_model,
+                session=session,
+            )
+            query = select(ModelVersionStageTransitionSchema)
+            return self.filter_and_paginate(
+                session=session,
+                query=query,
+                table=ModelVersionStageTransitionSchema,
+                filter_model=model_version_stage_transition_filter_model,
+                hydrate=hydrate,
+                apply_query_options_from_schema=True,
             )
 
     # ------------------------ Model Versions Artifacts ------------------------

@@ -36,7 +36,11 @@ from zenml.services.local.local_service_endpoint import (
     LocalDaemonServiceEndpointConfig,
     LocalDaemonServiceEndpointStatus,
 )
-from zenml.services.service import BaseService, ServiceConfig
+from zenml.services.service import (
+    BaseService,
+    DeploymentServiceConfig,
+    ServiceConfig,
+)
 from zenml.services.service_endpoint import (
     BaseServiceEndpoint,
     ServiceEndpointConfig,
@@ -57,6 +61,7 @@ from zenml.models.v2.misc.service import ServiceType
 
 __all__ = [
     "ServiceConfig",
+    "DeploymentServiceConfig",
     "ServiceStatus",
     "ServiceEndpointProtocol",
     "ServiceEndpointConfig",

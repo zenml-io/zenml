@@ -21,6 +21,7 @@ from typing import (
     Dict,
     List,
     Optional,
+    Type,
     TypeVar,
 )
 from uuid import UUID
@@ -31,6 +32,7 @@ from zenml.constants import STR_FIELD_MAX_LENGTH
 from zenml.enums import ServiceState
 from zenml.models.v2.base.base import BaseUpdate
 from zenml.models.v2.base.filter import (
+    EnumFilterOption,
     StringFilterOption,
     UUIDFilterOption,
 )
@@ -50,6 +52,7 @@ if TYPE_CHECKING:
     from zenml.zen_stores.schemas import BaseSchema
 
     AnySchema = TypeVar("AnySchema", bound=BaseSchema)
+    AnyQuery = TypeVar("AnyQuery", bound=Any)
 
 # ------------------ Request Model ------------------
 
@@ -108,6 +111,18 @@ class ServiceRequest(ProjectScopedRequest):
     pipeline_run_id: Optional[UUID] = Field(
         default=None,
         title="The pipeline run id linked to the service.",
+    )
+    artifact_version_id: Optional[UUID] = Field(
+        default=None,
+        title="The artifact version id served by the service.",
+    )
+    model_deployer_id: Optional[UUID] = Field(
+        default=None,
+        title="The model deployer id that deployed the service.",
+    )
+    previous_service_id: Optional[UUID] = Field(
+        default=None,
+        title="The id of the service that this service replaced.",
     )
 
     # TODO: In Pydantic v2, the `model_` is a protected namespaces for all
@@ -198,6 +213,18 @@ class ServiceResponseBody(ProjectScopedResponseBody):
     state: Optional[ServiceState] = Field(
         default=None,
         title="The current state of the service.",
+    )
+    artifact_version_id: Optional[UUID] = Field(
+        default=None,
+        title="The artifact version id served by the service.",
+    )
+    model_deployer_id: Optional[UUID] = Field(
+        default=None,
+        title="The model deployer id that deployed the service.",
+    )
+    previous_service_id: Optional[UUID] = Field(
+        default=None,
+        title="The id of the service that this service replaced.",
     )
 
 
@@ -384,6 +411,33 @@ class ServiceResponse(
         return self.get_body().state
 
     @property
+    def artifact_version_id(self) -> Optional[UUID]:
+        """The `artifact_version_id` property.
+
+        Returns:
+            the value of the property.
+        """
+        return self.get_body().artifact_version_id
+
+    @property
+    def model_deployer_id(self) -> Optional[UUID]:
+        """The `model_deployer_id` property.
+
+        Returns:
+            the value of the property.
+        """
+        return self.get_body().model_deployer_id
+
+    @property
+    def previous_service_id(self) -> Optional[UUID]:
+        """The `previous_service_id` property.
+
+        Returns:
+            the value of the property.
+        """
+        return self.get_body().previous_service_id
+
+    @property
     def pipeline_run(self) -> Optional["PipelineRunResponse"]:
         """The `pipeline_run` property.
 
@@ -467,6 +521,16 @@ class ServiceFilter(ProjectScopedFilter):
         description="By the pipeline run this service is attached to.",
         union_mode="left_to_right",
     )
+    artifact_version_id: UUIDFilterOption = Field(
+        default=None,
+        description="By the artifact version this service serves.",
+        union_mode="left_to_right",
+    )
+    state: EnumFilterOption[ServiceState] = Field(
+        default=None,
+        description="By the last reported state of the service.",
+        union_mode="left_to_right",
+    )
 
     # TODO: In Pydantic v2, the `model_` is a protected namespaces for all
     #  fields defined under base models. If not handled, this raises a warning.
@@ -491,3 +555,40 @@ class ServiceFilter(ProjectScopedFilter):
             flavor: The flavor of the service.
         """
         self.flavor = flavor
+
+    def apply_sorting(
+        self,
+        query: "AnyQuery",
+        table: Type["AnySchema"],
+    ) -> "AnyQuery":
+        """Apply sorting to the query.
+
+        Args:
+            query: The query to which to apply the sorting.
+            table: The query table.
+
+        Returns:
+            The query with sorting applied.
+        """
+        from sqlalchemy import asc, desc
+        from sqlmodel import col
+
+        from zenml.enums import SorterOps
+        from zenml.zen_stores.schemas import ServiceSchema
+
+        sort_by, operand = self.sorting_params
+
+        if sort_by != "state":
+            return super().apply_sorting(query=query, table=table)
+
+        columns = [
+            col(ServiceSchema.state),
+            col(ServiceSchema.updated),
+            col(ServiceSchema.id),
+        ]
+        if operand == SorterOps.DESCENDING:
+            query = query.order_by(*[desc(column) for column in columns])
+        else:
+            query = query.order_by(*[asc(column) for column in columns])
+
+        return query

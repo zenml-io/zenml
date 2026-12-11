@@ -135,6 +135,7 @@ class HuggingFaceModelDeployer(BaseModelDeployer):
         id: UUID,
         config: ServiceConfig,
         timeout: int = DEFAULT_DEPLOYMENT_START_STOP_TIMEOUT,
+        continuous_deployment_mode: bool = False,
     ) -> BaseService:
         """Create a new Hugging Face deployment service or update an existing one.
 
@@ -147,6 +148,8 @@ class HuggingFaceModelDeployer(BaseModelDeployer):
                 to be provisioned and successfully started or updated. If set
                 to 0, the method will return immediately after the Hugging Face
                 server is provisioned, without waiting for it to fully start.
+            continuous_deployment_mode: Whether the model is deployed in
+                continuous deployment mode.
 
         Returns:
             The ZenML Hugging Face deployment service object that can be used to

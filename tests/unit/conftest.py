@@ -552,7 +552,8 @@ def create_step_run(
     sample_project_model: ProjectResponse,
 ) -> Callable[..., StepRunResponse]:
     """Fixture that returns a function which can be used to create a
-    customizable StepRunResponseModel."""
+    customizable StepRunResponseModel.
+    """
 
     def f(
         step_run_name: str = "step_run_name",
@@ -611,7 +612,8 @@ def create_pipeline_model(
     sample_project_model: ProjectResponse,
 ) -> Callable[..., PipelineResponse]:
     """Fixture that returns a function which can be used to create a
-    customizable PipelineResponseModel."""
+    customizable PipelineResponseModel.
+    """
 
     def f(
         **kwargs: Any,

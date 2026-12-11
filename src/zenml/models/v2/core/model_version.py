@@ -162,6 +162,11 @@ class ModelVersionResponseBody(ProjectScopedResponseBody):
     model: "ModelResponse" = Field(
         description="The model containing version",
     )
+    producer_run_id: Optional[UUID] = Field(
+        default=None,
+        description="The ID of the pipeline run that created the model "
+        "version",
+    )
 
     # TODO: In Pydantic v2, the `model_` is a protected namespaces for all
     #  fields defined under base models. If not handled, this raises a warning.
@@ -238,6 +243,15 @@ class ModelVersionResponse(
             the value of the property.
         """
         return self.get_body().model
+
+    @property
+    def producer_run_id(self) -> Optional[UUID]:
+        """The `producer_run_id` property.
+
+        Returns:
+            the value of the property.
+        """
+        return self.get_body().producer_run_id
 
     @property
     def tags(self) -> List[TagResponse]:
@@ -699,6 +713,11 @@ class ModelVersionFilter(
         "to. This field must always be set and is always applied in addition "
         "to the other filters, regardless of the value of the "
         "logical_operator field.",
+        union_mode="left_to_right",
+    )
+    producer_run_id: UUIDFilterOption = Field(
+        default=None,
+        description="The pipeline run that created the Model Version",
         union_mode="left_to_right",
     )
 

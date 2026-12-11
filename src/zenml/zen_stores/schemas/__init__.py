@@ -47,6 +47,7 @@ from zenml.zen_stores.schemas.model_schemas import (
     ModelVersionArtifactSchema,
     ModelVersionPipelineRunSchema,
     ModelVersionSchema,
+    ModelVersionStageTransitionSchema,
 )
 from zenml.zen_stores.schemas.pipeline_build_schemas import PipelineBuildSchema
 from zenml.zen_stores.schemas.pipeline_run_schemas import (
@@ -149,6 +150,7 @@ __all__ = [
     "ModelVersionSchema",
     "ModelVersionArtifactSchema",
     "ModelVersionPipelineRunSchema",
+    "ModelVersionStageTransitionSchema",
     "ProjectSchema",
     "ApiTransactionResultSchema",
     "ApiTransactionSchema",
