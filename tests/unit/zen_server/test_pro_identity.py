@@ -73,14 +73,14 @@ class ProWorkspace:
 
     It answers their HTTP calls to the ZenML Pro API. Until `claim` it has no
     organization: the API refuses its server's credentials and reports none.
-    An `older_api` has only the sign-in route that answers the user alone.
+    Its sign-in route answers with `authorize_status`.
     """
 
     def __init__(self, database: Any, monkeypatch: pytest.MonkeyPatch) -> None:
         self.database, self.monkeypatch = database, monkeypatch
         self.id = uuid4()
         self.login_status = 401
-        self.older_api = False
+        self.authorize_status = 200
         self.sign_in_answer: Optional[Dict[str, Any]] = None
         self.status_answer: Any = None
         self.calls: List[Tuple[str, str, Any]] = []
@@ -121,14 +121,9 @@ class ProWorkspace:
         elif path == "/workspace_status":
             body = self.status_answer
         elif path.endswith("/authorize"):
+            response.status_code = self.authorize_status
             user = {"id": str(uuid4()), "username": str(uuid4())}
             body = {"user": user, "workspace": self.sign_in_answer}
-            if self.older_api:
-                response.status_code = 404
-        elif path == "/users/authorize_server":
-            body = {"id": str(uuid4()), "username": str(uuid4())}
-            if kwargs.get("params") != f"server_id={self.id}":
-                response.status_code = 422
         response._content = json.dumps(body).encode()
         return response
 
@@ -332,37 +327,50 @@ def test_organization_in_the_environment_is_never_replaced_by_a_learned_one(
         sign_in()
 
 
-def test_only_a_server_configured_with_its_organization_signs_in_to_an_older_api(
+def test_no_server_signs_in_to_an_api_without_the_sign_in_route(
     workspace: ProWorkspace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A server that learned its organization needs the route that reports it."""
-    store = workspace.store
+    """A 404 refuses the sign-in, and the server asks no other route."""
     workspace.claim(uuid4())
     sign_in()
-    users = store.list_users(UserFilter()).total
+    workspace.authorize_status = 404
+    sign_in_route = f"/workspaces/{workspace.id}/authorize"
 
-    workspace.older_api = True
+    workspace.calls.clear()
     with pytest.raises(AuthorizationException):
         sign_in()
-    assert "/users/authorize_server" not in [c[1] for c in workspace.calls]
+    assert [path for _, path, _ in workspace.calls] == [sign_in_route]
 
     monkeypatch.setenv("ZENML_SERVER_PRO_ORGANIZATION_ID", str(uuid4()))
     workspace.new_process()
-    sign_in()
-    assert store.list_users(UserFilter()).total == users + 1
+    workspace.calls.clear()
+    with pytest.raises(AuthorizationException):
+        sign_in()
+    assert [path for _, path, _ in workspace.calls] == [sign_in_route]
 
 
 @pytest.mark.parametrize(
-    "change",
-    [None, {"organization_id": "not-a-uuid"}, {"workspace_id": str(uuid4())}],
+    "change, logged",
+    [
+        (None, "('workspace',)"),
+        (
+            {"organization_id": "not-a-uuid"},
+            "('workspace', 'organization_id')",
+        ),
+        ({"workspace_id": str(uuid4())}, "instead of this server's workspace"),
+    ],
     ids=["null", "invalid", "another workspace"],
 )
 def test_sign_in_that_does_not_name_this_workspace_changes_nothing(
     workspace: ProWorkspace,
     change: Optional[Dict[str, Any]],
+    logged: str,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """It is refused before a user or an identity is stored; no value logged."""
+    """It is refused before a user or an identity is stored.
+
+    The log names what was wrong with the answer, and no invalid value.
+    """
     store = workspace.store
     users = store.list_users(UserFilter()).total
     workspace.claim(uuid4())
@@ -370,6 +378,7 @@ def test_sign_in_that_does_not_name_this_workspace_changes_nothing(
     with pytest.raises(AuthorizationException):
         sign_in()
     assert stored_identity(store) == NOTHING_STORED
+    assert logged in caplog.text
     assert "not-a-uuid" not in caplog.text
 
     workspace.claim(uuid4())
