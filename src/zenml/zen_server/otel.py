@@ -35,7 +35,7 @@ Ref:
 
 import logging
 import threading
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Callable, Generator, Optional
 
 from zenml.constants import OTEL_LEARNED_IDENTITY_REFRESH_INTERVAL_SECONDS
@@ -48,6 +48,7 @@ if TYPE_CHECKING:
 
     from zenml.config.server_config import ServerConfiguration
     from zenml.models import ProWorkspaceIdentity
+    from zenml.zen_stores.sql_zen_store import SqlZenStore
 
 logger = get_logger(__name__)
 
@@ -64,102 +65,71 @@ _otel_uninstrument_callbacks: list[Callable[[], None]] = []
 class _LearnedIdentity:
     """Identity attributes a ZenML Pro server learned while running.
 
-    Telemetry names the attributes held here, so sending it never reads the
-    store. They change when this process learns the identity, and when it
-    reads what another process of the workspace stored.
+    Telemetry is sent with the attributes held here, so sending it never
+    reads the store. They change when this process learns the identity, and
+    when it reads what another process of the workspace stored.
     """
 
     def __init__(self) -> None:
+        # Replaced as a whole and never changed in place, because telemetry
+        # is sent from other threads.
         self.attributes: dict[str, str] = {}
-        self._lock = threading.Lock()
-        self._started = 0
-        self._published = 0
+        self._reader: Optional[threading.Thread] = None
         self._stopped = threading.Event()
 
-    def _start(self) -> int:
-        """Order a new set of attributes after all the ones before it.
-
-        Returns:
-            The place of the new attributes in that order.
-        """
-        with self._lock:
-            self._started += 1
-            return self._started
-
-    def _publish(self, started: int, metadata: dict[str, str]) -> None:
-        """Replace the attributes, unless newer ones replaced them already.
-
-        A read of the store can take long, and the lock is never held for
-        it. So a read that started before this process learned a new
-        identity can end after it, and is dropped here.
-
-        Args:
-            started: The place of the new attributes, from `_start`.
-            metadata: Server metadata with the identity to name.
-        """
-        with self._lock:
-            if started > self._published:
-                self._published = started
-                self.attributes = _get_identity_attributes(metadata)
-
     def learn(self, identity: "ProWorkspaceIdentity") -> None:
-        """Name the identity this process just learned, without a read.
+        """Take the identity this process just learned, without a read.
 
         Args:
             identity: The identity the ZenML Pro API reported.
         """
-        metadata = {
-            key: str(value) for key, value in identity.model_dump().items()
-        }
-        self._publish(self._start(), metadata)
+        self.attributes = _get_identity_attributes(
+            identity.model_dump(mode="json")
+        )
 
-    def read(self) -> None:
-        """Name the identity the store holds.
+    def _read(self, store: "SqlZenStore") -> None:
+        """Take the identity the store has.
 
         The attributes stay as they are while the store cannot be read.
-        """
-        from zenml.zen_server.utils import zen_store
 
-        started = self._start()
+        Args:
+            store: The store of this server.
+        """
         metadata: dict[str, str] = {}
         try:
-            zen_store().get_pro_config().publish_identity(metadata)
+            store.get_pro_config().publish_identity(metadata)
+            self.attributes = _get_identity_attributes(metadata)
         except Exception:
             logger.debug(
                 "Failed to read the ZenML Pro identity for OpenTelemetry.",
                 exc_info=True,
             )
-            return
-        self._publish(started, metadata)
 
-    def start_reading(self) -> None:
-        """Start reading the store at a fixed interval.
+    def start_reading(self, store: "SqlZenStore") -> None:
+        """Read the store now and then at a fixed interval, on a thread.
 
         Any process of the workspace can store a new identity, and every
-        process names it in its own telemetry.
+        process sends it with its own telemetry. Not every one of them runs
+        an event loop, so the reads have a thread of their own.
+
+        Args:
+            store: The store of this server.
         """
+        if self._reader is not None:
+            return
 
         def read() -> None:
-            with ExitStack() as stack:
-                try:
-                    from opentelemetry.instrumentation.utils import (
-                        suppress_instrumentation,
-                    )
+            self._read(store)
+            while not self._stopped.wait(
+                OTEL_LEARNED_IDENTITY_REFRESH_INTERVAL_SECONDS
+            ):
+                self._read(store)
 
-                    # No request is behind this read, so its database spans
-                    # would start traces of their own.
-                    stack.enter_context(suppress_instrumentation())
-                except ImportError:
-                    pass
-                while not self._stopped.wait(
-                    OTEL_LEARNED_IDENTITY_REFRESH_INTERVAL_SECONDS
-                ):
-                    self.read()
-
+        self._reader = threading.Thread(
+            target=read, name="zenml-otel-learned-identity", daemon=True
+        )
         try:
-            threading.Thread(
-                target=read, name="zenml-otel-learned-identity", daemon=True
-            ).start()
+            self._reader.start()
         except RuntimeError:
             logger.exception(
                 "Failed to start reading the ZenML Pro identity for "
@@ -250,8 +220,6 @@ def configure_otel(
     _instrument_requests()
 
     _otel_configured = True
-    if _otel_learned_identity is not None:
-        _otel_learned_identity.start_reading()
 
     logger.info(
         "OpenTelemetry instrumentation enabled — exporting to %s",
@@ -273,6 +241,10 @@ def shutdown_otel() -> None:
         and _otel_learned_identity is None
     ):
         return
+
+    if _otel_learned_identity is not None:
+        _otel_learned_identity.stop_reading()
+        _otel_learned_identity = None
 
     # Undo instrumentation in reverse registration order so dependent
     # instrumentation (if any) is removed before the lower-level providers it uses.
@@ -303,11 +275,6 @@ def shutdown_otel() -> None:
             )
     # Empty the list of OTel providers.
     _otel_providers.clear()
-
-    # After the providers, whose last export still names the identity.
-    if _otel_learned_identity is not None:
-        _otel_learned_identity.stop_reading()
-        _otel_learned_identity = None
 
     _otel_configured = False
 
@@ -383,9 +350,10 @@ def _get_identity_attributes(metadata: dict[str, str]) -> dict[str, str]:
 
 
 def publish_learned_identity(identity: "ProWorkspaceIdentity") -> None:
-    """Name the ZenML Pro identity this process just learned in telemetry.
+    """Send the ZenML Pro identity this process just learned with its telemetry.
 
-    Only a ZenML Pro server deployed without its organization names one.
+    Does nothing unless this is a ZenML Pro server deployed without its
+    organization that has OpenTelemetry configured.
 
     Args:
         identity: The identity the ZenML Pro API reported.
@@ -395,22 +363,26 @@ def publish_learned_identity(identity: "ProWorkspaceIdentity") -> None:
         learned.learn(identity)
 
 
-def refresh_learned_identity() -> None:
-    """Name the ZenML Pro identity the store holds in telemetry.
+def start_reading_learned_identity(store: "SqlZenStore") -> None:
+    """Keep the ZenML Pro identity sent with telemetry the one the store holds.
 
-    Only a ZenML Pro server deployed without its organization names one.
+    Does nothing unless this is a ZenML Pro server deployed without its
+    organization that has OpenTelemetry configured.
+
+    Args:
+        store: The store of this server.
     """
     learned = _otel_learned_identity
     if learned is not None:
-        learned.read()
+        learned.start_reading(store)
 
 
 def _create_resource(config: "ServerConfiguration") -> "Resource":
     """Create the resource that describes this server in its telemetry.
 
     A ZenML Pro server deployed without its organization learns it while it
-    runs. Its resource names the identity last learned or read, so every
-    trace, metric and log sent after that names the organization. Sending
+    runs. Its resource has the identity last learned or read, so every
+    trace, metric and log sent after that has the organization. Sending
     telemetry never reads the store: the read logs, and those logs would be
     sent too.
 

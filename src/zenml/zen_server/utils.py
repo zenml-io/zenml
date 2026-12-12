@@ -62,7 +62,7 @@ from zenml.zen_server.exceptions import http_exception_from_error
 from zenml.zen_server.feature_gate.feature_gate_interface import (
     FeatureGateInterface,
 )
-from zenml.zen_server.otel import refresh_learned_identity
+from zenml.zen_server.otel import start_reading_learned_identity
 from zenml.zen_server.pipeline_execution.snapshot_run_dispatcher import (
     SnapshotRunDispatcher,
 )
@@ -575,7 +575,7 @@ def initialize_zen_store() -> None:
 
     global _zen_store
     _zen_store = zen_store_
-    refresh_learned_identity()
+    start_reading_learned_identity(zen_store_)
 
 
 _server_config: Optional[ServerConfiguration] = None
