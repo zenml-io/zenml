@@ -96,7 +96,7 @@ jobs:
               echo "Failed to generate failure summary."
             fi
             echo
-            echo "**Details:** ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            echo "**Details:** <${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}>"
             echo "${DELIMITER}"
           } >> "$GITHUB_OUTPUT"
       - name: Send Discord notification on failure
