@@ -2,7 +2,7 @@
 
 This package implements the [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server for ZenML. It was migrated into the core `zenml` repository to supersede the standalone [`zenml-io/mcp-zenml`](https://github.com/zenml-io/mcp-zenml) repository once released as part of `zenml`.
 
-For end-user setup instructions (connecting Claude Desktop, Claude Code, Cursor, VS Code, or other MCP clients), see the [ZenML MCP documentation](../../docs/book/user-guide/best-practices/mcp-chat-with-server.md). For contributor invariants and coding rules, see [AGENTS.md](./AGENTS.md).
+For end-user client setup with `zenml mcp`, run `zenml mcp --help` (the [ZenML MCP documentation](../../docs/book/user-guide/best-practices/mcp-chat-with-server.md) currently still describes the standalone `mcp-zenml` server and is being updated). For contributor invariants and coding rules, see [AGENTS.md](./AGENTS.md).
 
 ## Why this lives outside `src/zenml/`
 
