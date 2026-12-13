@@ -99,7 +99,11 @@ async def _demo() -> None:  # pragma: no cover – illustrative only
     history.add_user_message("What is the weather in Paris?")
 
     # Enable automatic function choice so the model may call our plugin
-    settings = OpenAIChatPromptExecutionSettings()
+    # gpt-6-luna requires reasoning_effort="none" for function tools on
+    # /v1/chat/completions; semantic-kernel's typed field rejects "none".
+    settings = OpenAIChatPromptExecutionSettings(
+        extra_body={"reasoning_effort": "none"},
+    )
     settings.function_choice_behavior = FunctionChoiceBehavior.Auto()
 
     response = await chat_service.get_chat_message_content(  # type: ignore[attr-defined]
