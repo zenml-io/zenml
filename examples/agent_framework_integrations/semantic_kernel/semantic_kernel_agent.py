@@ -54,14 +54,14 @@ class WeatherPlugin:
 # --------------------------------------------------------------------------- #
 def create_kernel(
     *,
-    model_id: str = "gpt-5-nano",
+    model_id: str = "gpt-6-luna",
     service_id: str = "openai-chat",
 ) -> Kernel:
     """Build and return a ready-to-use Semantic Kernel instance.
 
     Args:
         model_id:
-            OpenAI model to register (default: ``gpt-5-nano``).
+            OpenAI model to register (default: ``gpt-6-luna``).
         service_id:
             Service identifier used when registering the chat completion service.
     """

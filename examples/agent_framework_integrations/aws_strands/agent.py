@@ -25,7 +25,7 @@ model = OpenAIModel(
     client_args={
         "api_key": os.getenv("OPENAI_API_KEY", ""),
     },
-    model_id="gpt-5-nano",
+    model_id="gpt-6-luna",
 )
 
 

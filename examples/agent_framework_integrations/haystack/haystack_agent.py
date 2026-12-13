@@ -55,7 +55,7 @@ Answer (concise):
 
 prompt_builder = PromptBuilder(template=prompt_template)
 
-llm = OpenAIChatGenerator(model="gpt-5-nano")
+llm = OpenAIChatGenerator(model="gpt-6-luna")
 
 # --------------------------------------------------------------------------- #
 # 3. Assemble the pipeline                                                    #

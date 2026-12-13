@@ -9,7 +9,7 @@ def get_secret_data() -> str:
 
 
 agent = Agent(
-    "openai:gpt-5-nano",
+    "openai:gpt-6-luna",
     system_prompt="Be concise, reply with one sentence.",
     deps_type=str,
 )
