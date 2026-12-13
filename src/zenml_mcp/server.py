@@ -103,7 +103,7 @@ def _client_info(ctx: Any) -> tuple[str | None, str | None]:
         return None, None
     try:
         params = ctx.session.client_params
-        info = params.clientInfo if params is not None else None
+        info = params.client_info if params is not None else None
         if info is None:
             return None, None
         name = info.name if isinstance(info.name, str) and info.name else None
@@ -387,7 +387,9 @@ def _refuse_unknown_arguments(server: MCPServer) -> None:
         tool.parameters = model.model_json_schema(by_alias=True)
 
 
-async def check_server(client: ZenMLRestClient) -> dict[str, Any]:
+async def check_server(
+    client: ZenMLRestClient,
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """Read the server's info and the signed-in user, retrying once after a stall.
 
     Start-up only reads and signs in, so a retry is safe. Only a request
@@ -398,7 +400,7 @@ async def check_server(client: ZenMLRestClient) -> dict[str, Any]:
         client: The client to check.
 
     Returns:
-        The server's info.
+        ``(info, user)`` from ``/info`` and ``/current-user``.
 
     Raises:
         ZenMLUnavailable: When the server can't be reached twice in a row.
@@ -417,11 +419,15 @@ async def check_server(client: ZenMLRestClient) -> dict[str, Any]:
     return await _signed_in_info(client)
 
 
-async def _signed_in_info(client: ZenMLRestClient) -> dict[str, Any]:
+async def _signed_in_info(
+    client: ZenMLRestClient,
+) -> tuple[dict[str, Any], dict[str, Any]]:
     info: dict[str, Any] = await client.get(
         "/info", what="Reading server info"
     )
     # `/info` needs no sign-in, and a token the server revoked still looks
     # valid locally until it expires: only the server can refuse it.
-    await client.get("/current-user", what="Reading the signed-in user")
-    return info
+    user: dict[str, Any] = await client.get(
+        "/current-user", what="Reading the signed-in user"
+    )
+    return info, user

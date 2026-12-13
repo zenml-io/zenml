@@ -21,32 +21,45 @@ Events are sent only when:
 - ZenML's analytics opt-in is enabled (``GlobalConfiguration().analytics_opt_in``),
 - the connected ZenML server has analytics enabled (local servers follow the
   install's setting),
-- internal analytics disabling is not active, and
+- debug mode (``ZENML_DEBUG``) and internal analytics disabling are not active,
+  and
 - legacy ``mcp-zenml`` opt-out env vars (``ZENML_MCP_DISABLE_ANALYTICS`` /
   ``ZENML_MCP_ANALYTICS_ENABLED``) have not turned MCP analytics off.
 """
 
-import json
 import logging
 import os
 import queue
 import threading
 import time
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Dict,
+    List,
+    Mapping,
+    Optional,
+    Set,
+    Tuple,
+)
 from uuid import UUID, uuid4
 
 from zenml import __version__
 from zenml.analytics import source_context
+from zenml.analytics.client import format_track_event
+from zenml.analytics.context import build_analytics_properties
 from zenml.analytics.enums import AnalyticsEvent
 from zenml.analytics.request import post as post_analytics_batch
-from zenml.analytics.utils import (
-    AnalyticsEncoder,
-    is_analytics_disabled_internally,
-)
+from zenml.analytics.utils import is_analytics_disabled_internally
 from zenml.config.global_config import GlobalConfiguration
-from zenml.constants import IS_DEBUG_ENV
+from zenml.constants import (
+    ENV_ZENML_DEBUG,
+    ENV_ZENML_MCP_ANALYTICS_ENABLED,
+    ENV_ZENML_MCP_DISABLE_ANALYTICS,
+    handle_bool_env_var,
+)
 from zenml.enums import SourceContextTypes
-from zenml.environment import Environment, get_environment
 from zenml.zen_stores.rest_zen_store import RestZenStore
 
 if TYPE_CHECKING:
@@ -54,14 +67,14 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-ENV_ZENML_MCP_DISABLE_ANALYTICS = "ZENML_MCP_DISABLE_ANALYTICS"
-ENV_ZENML_MCP_ANALYTICS_ENABLED = "ZENML_MCP_ANALYTICS_ENABLED"
+_ALLOWED_SERVER_METADATA_KEYS = ("organization_id", "workspace_id")
 
 _MAX_QUEUE_SIZE = 100
 _MAX_BATCH_SIZE = 20
 _MAX_STRING_LENGTH = 128
 _POST_TIMEOUT_S = 2
 _SHUTDOWN_JOIN_TIMEOUT_S = 2.0
+_WORKER_POLL_INTERVAL_S = 0.05
 
 _TRUTHY = frozenset({"1", "true", "yes"})
 _FALSY = frozenset({"0", "false", "no"})
@@ -116,6 +129,55 @@ def _uuid_str(value: Optional[str]) -> Optional[str]:
         return str(UUID(value))
     except (ValueError, TypeError):
         return None
+
+
+def _allowed_server_metadata(
+    metadata: Optional[Mapping[str, str]],
+) -> Dict[str, str]:
+    """Copy only allowlisted server metadata IDs (never names or arbitrary keys).
+
+    Args:
+        metadata: Server metadata dictionary from `/info`, if any.
+
+    Returns:
+        Dictionary containing only allowlisted non-empty ID entries.
+    """
+    if not metadata:
+        return {}
+    allowed: Dict[str, str] = {}
+    for key in _ALLOWED_SERVER_METADATA_KEYS:
+        value = metadata.get(key)
+        if value:
+            allowed[key] = value
+    return allowed
+
+
+def _parse_user_identity(
+    current_user: Mapping[str, Any],
+) -> Tuple[UUID, bool, Optional[UUID]]:
+    """Extract analytics identity fields from a `/current-user` JSON payload.
+
+    Args:
+        current_user: Raw JSON dictionary returned by `GET /current-user`.
+
+    Returns:
+        Tuple of ``(user_id, is_service_account, external_user_id)``.
+    """
+    user_id = UUID(str(current_user["id"]))
+    body = current_user.get("body")
+    is_service_account = (
+        bool(body.get("is_service_account", False))
+        if isinstance(body, Mapping)
+        else False
+    )
+    metadata = current_user.get("metadata")
+    raw_external = (
+        metadata.get("external_user_id")
+        if isinstance(metadata, Mapping)
+        else None
+    )
+    external_user_id = UUID(str(raw_external)) if raw_external else None
+    return user_id, is_service_account, external_user_id
 
 
 def _default_sender(batch: List[str]) -> None:
@@ -174,6 +236,7 @@ class MCPAnalyticsSession:
         self._mcp_client_version: Optional[str] = None
 
         self._queue: Optional["queue.Queue[Optional[str]]"] = None
+        self._stop_event = threading.Event()
         self._worker: Optional[threading.Thread] = None
         if self._enabled:
             self._queue = queue.Queue(maxsize=queue_size)
@@ -209,6 +272,7 @@ class MCPAnalyticsSession:
         *,
         read_only: bool,
         project: Optional[str] = None,
+        current_user: Optional[Mapping[str, Any]] = None,
         sender: Optional[Callable[[List[str]], None]] = None,
     ) -> "MCPAnalyticsSession":
         """Build a session from the connected REST store and global config.
@@ -220,6 +284,8 @@ class MCPAnalyticsSession:
             store: Connected ZenML REST store.
             read_only: Whether `zenml mcp` runs with `--read-only`.
             project: Selected project ID or name for the session, if any.
+            current_user: Optional raw `/current-user` response already fetched
+                during server startup, avoiding an extra request.
             sender: Optional batch sender override for testing.
 
         Returns:
@@ -228,6 +294,7 @@ class MCPAnalyticsSession:
         """
         if (
             is_analytics_disabled_internally()
+            or handle_bool_env_var(ENV_ZENML_DEBUG, default=False)
             or _is_mcp_analytics_opted_out_by_env()
         ):
             return cls.disabled()
@@ -243,28 +310,33 @@ class MCPAnalyticsSession:
             if not (store_info.analytics_enabled or store_info.is_local()):
                 return cls.disabled()
 
-            active_user = store.get_user()
-            user_id = active_user.id
+            if current_user is not None:
+                (
+                    user_id,
+                    is_service_account,
+                    external_user_id,
+                ) = _parse_user_identity(current_user)
+            else:
+                active_user = store.get_user()
+                user_id = active_user.id
+                is_service_account = active_user.is_service_account
+                external_user_id = active_user.external_user_id
 
-            properties: Dict[str, Any] = {}
-            if store_info.metadata:
-                properties.update(store_info.metadata)
-
-            properties.update(Environment.get_system_info())
+            properties = build_analytics_properties(
+                user_id=user_id,
+                client_id=gc.user_id,
+                server_id=store_info.id,
+                deployment_type=store_info.deployment_type,
+                database_type=store_info.database_type,
+                executed_by_service_account=is_service_account,
+                external_user_id=external_user_id,
+                server_metadata=_allowed_server_metadata(store_info.metadata),
+                project_id=_uuid_str(project),
+            )
             properties.update(
                 {
-                    "environment": get_environment(),
-                    "python_version": Environment.python_version(),
-                    "version": __version__,
-                    "client_id": str(gc.user_id),
-                    "user_id": str(user_id),
-                    "server_id": str(store_info.id),
-                    "deployment_type": str(store_info.deployment_type),
-                    "database_type": str(store_info.database_type),
-                    "executed_by_service_account": (
-                        active_user.is_service_account
-                    ),
-                    "is_service_account": active_user.is_service_account,
+                    "server_version": __version__,
+                    "is_service_account": is_service_account,
                     "session_id": str(uuid4()),
                     "transport": "stdio",
                     "read_only": read_only,
@@ -272,13 +344,6 @@ class MCPAnalyticsSession:
             )
             if store_info.version:
                 properties["zenml_server_version"] = store_info.version
-            if active_user.external_user_id:
-                properties["external_user_id"] = str(
-                    active_user.external_user_id
-                )
-            project_uuid = _uuid_str(project)
-            if project_uuid:
-                properties["project_id"] = project_uuid
 
             return cls(
                 enabled=True,
@@ -355,6 +420,7 @@ class MCPAnalyticsSession:
         if not self._enabled or self._closed:
             return
         self._closed = True
+        deadline = time.monotonic() + max(0.0, timeout)
         try:
             if self._started:
                 with self._stats_lock:
@@ -380,15 +446,19 @@ class MCPAnalyticsSession:
                     AnalyticsEvent.MCP_SERVER_SHUTDOWN,
                     properties,
                     allow_when_closed=True,
+                    timeout=max(0.0, deadline - time.monotonic()),
                 )
 
+            self._stop_event.set()
             if self._queue is not None:
                 try:
-                    self._queue.put(None, timeout=min(0.2, max(0.0, timeout)))
+                    self._queue.put_nowait(None)
                 except queue.Full:
                     pass
             if self._worker is not None:
-                self._worker.join(timeout=timeout)
+                self._worker.join(
+                    timeout=max(0.0, deadline - time.monotonic())
+                )
         except Exception:
             logger.debug("Failed to flush MCP analytics", exc_info=True)
 
@@ -398,6 +468,7 @@ class MCPAnalyticsSession:
         properties: Dict[str, Any],
         *,
         allow_when_closed: bool = False,
+        timeout: Optional[float] = None,
     ) -> None:
         if (
             not self._enabled
@@ -407,25 +478,32 @@ class MCPAnalyticsSession:
         ):
             return
         merged = {**self._base_properties, **properties}
-        payload = json.dumps(
-            {
-                "user_id": self._user_id,
-                "event": event,
-                "properties": merged,
-                "type": "track",
-                "debug": IS_DEBUG_ENV,
-            },
-            cls=AnalyticsEncoder,
+        payload = format_track_event(
+            user_id=self._user_id,
+            event=event,
+            properties=merged,
         )
         try:
-            self._queue.put_nowait(payload)
+            if timeout is not None and timeout > 0:
+                self._queue.put(payload, timeout=timeout)
+            else:
+                self._queue.put_nowait(payload)
         except queue.Full:
             logger.debug("Dropped MCP analytics event: queue full")
 
     def _run_worker(self) -> None:
         assert self._queue is not None
         while True:
-            item = self._queue.get()
+            if self._stop_event.is_set():
+                try:
+                    item = self._queue.get_nowait()
+                except queue.Empty:
+                    return
+            else:
+                try:
+                    item = self._queue.get(timeout=_WORKER_POLL_INTERVAL_S)
+                except queue.Empty:
+                    continue
             if item is None:
                 return
             batch = [item]

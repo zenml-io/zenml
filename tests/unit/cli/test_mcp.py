@@ -22,6 +22,8 @@ import ssl
 import subprocess
 import sys
 import threading
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple
@@ -35,13 +37,17 @@ from click.testing import CliRunner
 
 pytest.importorskip("mcp")
 
+from zenml import __version__  # noqa: E402
 from zenml.analytics import source_context  # noqa: E402
 from zenml.analytics.enums import AnalyticsEvent  # noqa: E402
 from zenml.cli import mcp_analytics  # noqa: E402
 from zenml.cli.cli import cli  # noqa: E402
 from zenml.constants import (  # noqa: E402
     ENV_ZENML_ACTIVE_PROJECT_ID,
+    ENV_ZENML_DEBUG,
     ENV_ZENML_DISABLE_CREDENTIALS_DISK_CACHING,
+    ENV_ZENML_MCP_ANALYTICS_ENABLED,
+    ENV_ZENML_MCP_DISABLE_ANALYTICS,
     ENV_ZENML_SERVER,
     ENV_ZENML_STORE_PREFIX,
 )
@@ -49,6 +55,11 @@ from zenml.enums import AuthScheme, SourceContextTypes  # noqa: E402
 from zenml.exceptions import (  # noqa: E402
     AuthorizationException,
     CredentialsNotValid,
+)
+from zenml.models import (  # noqa: E402
+    UserResponse,
+    UserResponseBody,
+    UserResponseMetadata,
 )
 from zenml_mcp.client import (  # noqa: E402
     ZenMLAuthError,
@@ -586,9 +597,9 @@ def _start_mcp(
             return None
 
     async def checked(client: Any) -> Any:
-        return {}
+        return {}, {}
 
-    def build(call: Any) -> Served:
+    def build(call: Any, **kwargs: Any) -> Served:
         built.append(call)
         return Served()
 
@@ -600,6 +611,15 @@ def _start_mcp(
         mcp_cli,
         "GlobalConfiguration",
         lambda: SimpleNamespace(active_project_id=globally),
+    )
+    monkeypatch.setattr(
+        mcp_cli.MCPAnalyticsSession,
+        "from_store",
+        classmethod(
+            lambda cls, *args, **kwargs: (
+                mcp_analytics.MCPAnalyticsSession.disabled()
+            )
+        ),
     )
     if variable is None:
         monkeypatch.delenv(ENV_ZENML_ACTIVE_PROJECT_ID, raising=False)
@@ -637,8 +657,11 @@ def test_read_only_reaches_the_call_the_server_runs_with(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """`--read-only` makes every tool call read-only, not only the listing."""
+    before = source_context.get()
     assert _served(monkeypatch, "--read-only").read_only is True
     assert _served(monkeypatch).read_only is False
+    # `zenml mcp` must not relabel non-analytics store requests process-wide.
+    assert source_context.get() == before
 
 
 _PROJECT_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
@@ -910,6 +933,7 @@ def _fake_analytics_store(
     server_id: Optional[Any] = None,
     external_user_id: Optional[Any] = None,
     is_service_account: bool = False,
+    metadata: Optional[Dict[str, str]] = None,
     user_calls: Optional[List[int]] = None,
 ) -> Any:
     resolved_user_id = user_id or uuid4()
@@ -920,7 +944,17 @@ def _fake_analytics_store(
         version="0.99.0",
         deployment_type="cloud",
         database_type="mysql",
-        metadata={"pro_workspace_id": "ws-1"},
+        metadata=(
+            metadata
+            if metadata is not None
+            else {
+                "organization_id": "org-1",
+                "workspace_id": "ws-1",
+                "organization_name": "secret-org-name",
+                "workspace_name": "secret-workspace-name",
+                "custom_admin_key": "should-not-be-copied",
+            }
+        ),
         is_local=lambda: local,
     )
     active_user = SimpleNamespace(
@@ -940,6 +974,29 @@ def _fake_analytics_store(
     )
 
 
+def _enable_mcp_analytics_env(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    opt_in: bool = True,
+    client_id: Optional[Any] = None,
+) -> Any:
+    resolved_client_id = client_id or uuid4()
+    monkeypatch.delenv(ENV_ZENML_DEBUG, raising=False)
+    monkeypatch.delenv(ENV_ZENML_MCP_DISABLE_ANALYTICS, raising=False)
+    monkeypatch.delenv(ENV_ZENML_MCP_ANALYTICS_ENABLED, raising=False)
+    monkeypatch.setattr(
+        mcp_analytics, "is_analytics_disabled_internally", lambda: False
+    )
+    monkeypatch.setattr(
+        mcp_analytics,
+        "GlobalConfiguration",
+        lambda: SimpleNamespace(
+            analytics_opt_in=opt_in, user_id=resolved_client_id
+        ),
+    )
+    return resolved_client_id
+
+
 def test_mcp_analytics_emits_user_keyed_lifecycle_and_tool_events(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -948,25 +1005,10 @@ def test_mcp_analytics_emits_user_keyed_lifecycle_and_tool_events(
 
     user_id = uuid4()
     server_id = uuid4()
-    client_id = uuid4()
+    client_id = _enable_mcp_analytics_env(monkeypatch)
     external_user_id = uuid4()
     project_id = str(uuid4())
     sent_events: List[Dict[str, Any]] = []
-
-    monkeypatch.delenv(
-        mcp_analytics.ENV_ZENML_MCP_DISABLE_ANALYTICS, raising=False
-    )
-    monkeypatch.delenv(
-        mcp_analytics.ENV_ZENML_MCP_ANALYTICS_ENABLED, raising=False
-    )
-    monkeypatch.setattr(
-        mcp_analytics, "is_analytics_disabled_internally", lambda: False
-    )
-    monkeypatch.setattr(
-        mcp_analytics,
-        "GlobalConfiguration",
-        lambda: SimpleNamespace(analytics_opt_in=True, user_id=client_id),
-    )
 
     store = _fake_analytics_store(
         user_id=user_id,
@@ -1023,10 +1065,17 @@ def test_mcp_analytics_emits_user_keyed_lifecycle_and_tool_events(
         assert props["external_user_id"] == str(external_user_id)
         assert props["is_service_account"] is True
         assert props["executed_by_service_account"] is True
+        assert props["version"] == __version__
+        assert props["server_version"] == __version__
         assert props["zenml_server_version"] == "0.99.0"
         assert props["transport"] == "stdio"
         assert props["read_only"] is True
         assert props["project_id"] == project_id
+        assert props["organization_id"] == "org-1"
+        assert props["workspace_id"] == "ws-1"
+        assert "organization_name" not in props
+        assert "workspace_name" not in props
+        assert "custom_admin_key" not in props
 
     first_tool = sent_events[1]["properties"]
     assert first_tool["tool_name"] == "zenml_list_resources"
@@ -1061,13 +1110,15 @@ def test_mcp_analytics_emits_user_keyed_lifecycle_and_tool_events(
         (False, True, False, {}, False),
         (True, False, False, {}, False),
         (True, False, True, {}, True),
-        (True, True, False, {"ZENML_MCP_DISABLE_ANALYTICS": "true"}, False),
-        (True, True, False, {"ZENML_MCP_ANALYTICS_ENABLED": "false"}, False),
+        (True, True, False, {ENV_ZENML_DEBUG: "true"}, False),
+        (True, True, False, {ENV_ZENML_MCP_DISABLE_ANALYTICS: "true"}, False),
+        (True, True, False, {ENV_ZENML_MCP_ANALYTICS_ENABLED: "false"}, False),
     ],
     ids=[
         "local-opt-out",
         "remote-server-opt-out",
         "local-server-follows-install",
+        "debug-env",
         "legacy-disable-env",
         "legacy-enabled-false-env",
     ],
@@ -1080,23 +1131,10 @@ def test_mcp_analytics_respects_opt_in_server_gate_and_env_overrides(
     env_overrides: Dict[str, str],
     expected: bool,
 ) -> None:
-    """Opt-in, remote server analytics gate, and legacy env vars are honored."""
-    monkeypatch.delenv(
-        mcp_analytics.ENV_ZENML_MCP_DISABLE_ANALYTICS, raising=False
-    )
-    monkeypatch.delenv(
-        mcp_analytics.ENV_ZENML_MCP_ANALYTICS_ENABLED, raising=False
-    )
+    """Opt-in, remote server gate, debug mode, and legacy env vars apply."""
+    _enable_mcp_analytics_env(monkeypatch, opt_in=opt_in)
     for key, value in env_overrides.items():
         monkeypatch.setenv(key, value)
-    monkeypatch.setattr(
-        mcp_analytics, "is_analytics_disabled_internally", lambda: False
-    )
-    monkeypatch.setattr(
-        mcp_analytics,
-        "GlobalConfiguration",
-        lambda: SimpleNamespace(analytics_opt_in=opt_in, user_id=uuid4()),
-    )
 
     user_calls: List[int] = []
     store = _fake_analytics_store(
@@ -1114,27 +1152,68 @@ def test_mcp_analytics_respects_opt_in_server_gate_and_env_overrides(
         session.close(timeout=1.0)
 
 
-def test_mcp_analytics_omits_non_uuid_project_names(
+def test_mcp_analytics_reuses_current_user_without_extra_store_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Project names are never sent in analytics; only canonical UUIDs are."""
+    """Passing the startup `/current-user` response avoids `store.get_user()`."""
+    _enable_mcp_analytics_env(monkeypatch)
+    user_id = uuid4()
+    external_user_id = uuid4()
+    now = datetime.now(timezone.utc)
+    user_payload = UserResponse(
+        id=user_id,
+        name="alice",
+        body=UserResponseBody(
+            created=now,
+            updated=now,
+            active=True,
+            is_service_account=True,
+            is_admin=False,
+        ),
+        metadata=UserResponseMetadata(external_user_id=external_user_id),
+    ).model_dump(mode="json")
+
+    user_calls: List[int] = []
     sent_events: List[Dict[str, Any]] = []
-    monkeypatch.delenv(
-        mcp_analytics.ENV_ZENML_MCP_DISABLE_ANALYTICS, raising=False
+    store = _fake_analytics_store(user_calls=user_calls)
+
+    session = mcp_analytics.MCPAnalyticsSession.from_store(
+        store,
+        read_only=False,
+        current_user=user_payload,
+        sender=lambda batch: sent_events.extend(json.loads(p) for p in batch),
     )
-    monkeypatch.delenv(
-        mcp_analytics.ENV_ZENML_MCP_ANALYTICS_ENABLED, raising=False
-    )
-    monkeypatch.setattr(
-        mcp_analytics, "is_analytics_disabled_internally", lambda: False
-    )
-    monkeypatch.setattr(
-        mcp_analytics,
-        "GlobalConfiguration",
-        lambda: SimpleNamespace(analytics_opt_in=True, user_id=uuid4()),
+    session.record_server_started()
+    session.close(timeout=2.0)
+
+    assert session.enabled is True
+    assert user_calls == []
+    assert sent_events[0]["user_id"] == str(user_id)
+    props = sent_events[0]["properties"]
+    assert props["is_service_account"] is True
+    assert props["executed_by_service_account"] is True
+    assert props["external_user_id"] == str(external_user_id)
+
+
+def test_mcp_analytics_omits_non_uuid_project_names_and_unallowed_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Project names and arbitrary server metadata keys cannot leak or spoof."""
+    _enable_mcp_analytics_env(monkeypatch)
+    sent_events: List[Dict[str, Any]] = []
+    store = _fake_analytics_store(
+        external_user_id=None,
+        metadata={
+            "organization_id": "org-1",
+            "workspace_id": "ws-1",
+            "organization_name": "Acme Corp",
+            "workspace_name": "prod-ml",
+            "external_user_id": "spoofed-external-user",
+            "project_id": "spoofed-project",
+        },
     )
     session = mcp_analytics.MCPAnalyticsSession.from_store(
-        _fake_analytics_store(),
+        store,
         read_only=False,
         project="sensitive-project-name",
         sender=lambda batch: sent_events.extend(json.loads(p) for p in batch),
@@ -1143,7 +1222,58 @@ def test_mcp_analytics_omits_non_uuid_project_names(
     session.close(timeout=2.0)
 
     assert len(sent_events) == 2
-    assert "project_id" not in sent_events[0]["properties"]
+    props = sent_events[0]["properties"]
+    assert props["organization_id"] == "org-1"
+    assert props["workspace_id"] == "ws-1"
+    assert "project_id" not in props
+    assert "external_user_id" not in props
+    assert "organization_name" not in props
+    assert "workspace_name" not in props
+
+
+def test_mcp_analytics_close_stays_bounded_and_stops_worker_when_queue_full() -> (
+    None
+):
+    """A full queue behind a stalled sender stays bounded and exits cleanly."""
+    in_sender = threading.Event()
+    release_sender = threading.Event()
+    sent_batches: List[List[str]] = []
+
+    def stalled_sender(batch: List[str]) -> None:
+        in_sender.set()
+        release_sender.wait(timeout=5.0)
+        sent_batches.append(batch)
+
+    session = mcp_analytics.MCPAnalyticsSession(
+        enabled=True,
+        user_id=uuid4(),
+        sender=stalled_sender,
+        queue_size=2,
+    )
+    session.record_server_started()
+    assert in_sender.wait(timeout=2.0)
+
+    # Fill the queue completely while the worker is blocked in `stalled_sender`.
+    from zenml_mcp.server import ToolCallEvent
+
+    for index in range(3):
+        session.record_tool_call(
+            ToolCallEvent(
+                tool_name=f"tool_{index}", success=True, duration_ms=1
+            )
+        )
+
+    started_close = time.monotonic()
+    session.close(timeout=0.05)
+    elapsed = time.monotonic() - started_close
+    assert elapsed < 0.5
+
+    # Once the stalled sender unblocks, the worker drains and exits cleanly.
+    release_sender.set()
+    assert session._worker is not None
+    session._worker.join(timeout=2.0)
+    assert not session._worker.is_alive()
+    assert sent_batches
 
 
 def test_mcp_analytics_default_sender_sets_mcp_source_context(
