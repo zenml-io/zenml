@@ -53,7 +53,11 @@ from zenml.webhooks import (
     WebhookPreValidationResult,
     get_webhook_provider,
 )
-from zenml.zen_server.auth import AuthContext, authorize
+from zenml.zen_server.auth import (
+    AuthContext,
+    authorize,
+    refuse_local_credentials_without_organization,
+)
 from zenml.zen_server.exceptions import error_response
 from zenml.zen_server.rbac.endpoint_utils import (
     verify_permissions_and_delete_entity,
@@ -347,6 +351,8 @@ def _receive_webhook_event(
         HTTPException: If the webhook cannot accept the event or the
             request fails authentication or payload validation.
     """
+    refuse_local_credentials_without_organization()
+
     try:
         config = zen_store().get_webhook_intake_config(
             webhook_id,

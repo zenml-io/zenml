@@ -722,15 +722,12 @@ class MLFlowModelRegistry(BaseModelRegistry):
                 == stage
             ):
                 continue
-            if created_after and not (
-                mlflow_model_version.creation_timestamp
-                >= created_after.timestamp()
-            ):
+            # MLflow timestamps are milliseconds, `datetime.timestamp()` is
+            # seconds.
+            created_at = int(mlflow_model_version.creation_timestamp) / 1e3
+            if created_after and not created_at >= created_after.timestamp():
                 continue
-            if created_before and not (
-                mlflow_model_version.creation_timestamp
-                <= created_before.timestamp()
-            ):
+            if created_before and not created_at <= created_before.timestamp():
                 continue
             try:
                 model_versions.append(

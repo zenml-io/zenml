@@ -105,7 +105,10 @@ server:
     # The name of the ZenML Pro workspace to use.
     workspaceName:
 
-    # The ID of the ZenML Pro organization to use.
+    # The ID of the ZenML Pro organization to use. If not specified, the server
+    # learns its organization and names from the ZenML Pro API at start, or at
+    # its first sign-in if its workspace has no organization yet, and keeps
+    # them current at every sign-in.
     organizationID:
 
     # The name of the ZenML Pro organization to use.
@@ -1319,6 +1322,16 @@ server:
     noProxy: "localhost,127.0.0.1,::1,fe80::/10,.svc,.svc.cluster.local"
     # Additional hostnames/domains/IPs/CIDRs to exclude from proxying
     additionalNoProxy: []
+
+  # Startup probe on the server's /health endpoint. While it runs, the liveness
+  # and readiness probes are held back, so a slow first start (a cold node, low
+  # CPU) is not restarted by the liveness probe. The server gets up to
+  # periodSeconds * failureThreshold seconds (5 minutes by default) to start.
+  startupProbe:
+    enabled: false
+    periodSeconds: 10
+    timeoutSeconds: 10
+    failureThreshold: 30
 
 serviceAccount:
   # Specifies whether a service account should be created
