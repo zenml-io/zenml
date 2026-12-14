@@ -947,6 +947,9 @@ def authenticate_external_user(
                     oidc_claims=external_user.oidc_claims,
                 ),
             )
+            user = store.get_user(
+                user_name_or_id=user.id, include_private=True
+            )
         else:
             # Update the service account information
             user = store.update_service_account(
