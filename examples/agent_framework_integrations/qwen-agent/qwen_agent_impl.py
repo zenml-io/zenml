@@ -63,7 +63,7 @@ class Calculator(BaseTool):
 
 # Initialize the LLM - uses OpenAI API by default
 llm_cfg = {
-    "model": "gpt-4o-mini",
+    "model": "gpt-6-luna",
     # Explicit OpenAI base URL ensures consistent behavior across environments
     "model_server": "https://api.openai.com/v1",
     "api_key": os.environ.get("OPENAI_API_KEY"),
