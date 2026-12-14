@@ -1665,6 +1665,9 @@ class ZenStoreInterface(ResourcePoolsStoreInterface, ABC):
 
         Returns:
             The status of the pipeline run.
+
+        Raises:
+            KeyError: If the pipeline run doesn't exist.
         """
 
     @abstractmethod
