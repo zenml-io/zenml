@@ -136,19 +136,23 @@ def wait_for_pipeline_run_to_finish(run_id: UUID) -> "PipelineRunResponse":
     Returns:
         Model of the finished run.
     """
+    client = Client()
     sleep_interval = 1
     max_sleep_interval = 64
 
     while True:
-        run = Client().get_pipeline_run(run_id)
-
-        if run.status.is_finished:
-            return run
+        status = client.zen_store.get_run_status(run_id)
+        if status.is_finished:
+            # A failed run can resume between the status check and this fetch.
+            run = client.get_pipeline_run(run_id)
+            status = run.status
+            if status.is_finished:
+                return run
 
         logger.info(
             "Waiting for pipeline run with ID %s to finish (current status: %s)",
             run_id,
-            run.status,
+            status,
         )
         time.sleep(sleep_interval)
         if sleep_interval < max_sleep_interval:

@@ -18,18 +18,28 @@ from uuid import uuid4
 import pytest
 from pytest_mock import MockerFixture
 
-from zenml.enums import TriggerRunConcurrency
+from zenml.constants import ARTIFACT_VERSIONS, TRIGGERS, WEBHOOKS
+from zenml.enums import ExecutionStatus, TriggerRunConcurrency
 from zenml.models import WebhookTriggerUpdate
 from zenml.zen_stores.rest_zen_store import (
-    ARTIFACT_VERSIONS,
-    TRIGGERS,
-    WEBHOOKS,
     RestZenStore,
     RestZenStoreConfiguration,
 )
 
 SERVER_URL = "https://server.example"
 SERVER_URL_WITH_SLASH = f"{SERVER_URL}/"
+
+
+def test_get_run_status_reads_status_endpoint(mocker: MockerFixture) -> None:
+    """The status endpoint returns a JSON string."""
+    store = mocker.Mock()
+    run_id = uuid4()
+    store.get.return_value = "running"
+
+    assert (
+        RestZenStore.get_run_status(store, run_id) is ExecutionStatus.RUNNING
+    )
+    store.get.assert_called_once_with(f"/runs/{run_id}/status")
 
 
 def test_rest_store_url_is_normalized_before_moving_credentials(
