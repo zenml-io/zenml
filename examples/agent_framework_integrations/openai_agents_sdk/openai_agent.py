@@ -49,6 +49,6 @@ agent = Agent(
     instructions="""You are a helpful travel assistant. You can provide weather information
     and general facts about cities around the world. When users ask about cities, use your
     available tools to get specific information. Be friendly and informative in your responses.""",
-    model="gpt-5-nano",
+    model="gpt-6-luna",
     tools=[get_weather, get_city_info],
 )

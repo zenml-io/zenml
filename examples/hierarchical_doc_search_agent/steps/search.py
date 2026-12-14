@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 
 # --- Configuration ---
 
-DEFAULT_MODEL = "openai:gpt-5-nano"
+DEFAULT_MODEL = "openai:gpt-6-luna"
 LLM_MODEL = os.getenv("LLM_MODEL", DEFAULT_MODEL)
 
 # Maximum characters for answer text (0 = unlimited)

@@ -1,6 +1,6 @@
 # LlamaIndex + ZenML
 
-LlamaIndex ReAct Agent integrated with ZenML for function calling and reasoning.
+LlamaIndex Function Agent integrated with ZenML for tool calling and orchestration.
 
 ## 🚀 Quick Run
 
@@ -41,7 +41,7 @@ curl -X POST http://localhost:8000/invoke \
 
 ## ✨ Features
 
-- **ReAct Agent**: Advanced reasoning and acting with LlamaIndex
+- **Function Agent**: Structured function calling with LlamaIndex
 - **Function Tools**: Weather lookup and tip calculator integrations
 - **Async Execution**: Proper async handling within ZenML steps
 - **Real-time Deployment**: Deploy as HTTP API for instant responses
