@@ -1,7 +1,7 @@
 """Add model deployment tracking [eaf456cd03f8].
 
 Revision ID: eaf456cd03f8
-Revises: 0.99.0
+Revises: 4e5dedaf7e9f
 Create Date: 2026-12-08 12:00:00.000000
 
 """
@@ -11,7 +11,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision = "eaf456cd03f8"
-down_revision = "0.99.0"
+down_revision = "4e5dedaf7e9f"
 branch_labels = None
 depends_on = None
 
