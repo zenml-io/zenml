@@ -76,6 +76,10 @@ class RunnerEntrypointConfiguration(BaseEntrypointConfiguration):
 
         This method runs or resumes the pipeline defined by the configured
         snapshot.
+
+        Raises:
+            RuntimeError: If the active stack is not the stack of the snapshot
+                or if the orchestrator is local.
         """
         snapshot = self.snapshot
         run = Client().get_pipeline_run(
@@ -83,7 +87,17 @@ class RunnerEntrypointConfiguration(BaseEntrypointConfiguration):
         )
 
         stack = Client().active_stack
-        assert snapshot.stack and stack.id == snapshot.stack.id
+        if not snapshot.stack or stack.id != snapshot.stack.id:
+            raise RuntimeError(
+                f"The active stack `{stack.id}` does not match the stack of "
+                f"snapshot `{snapshot.id}`"
+            )
+
+        if stack.orchestrator.config.is_local:
+            raise RuntimeError(
+                "Unable to run pipeline from the server with local "
+                f"orchestrator `{stack.orchestrator.name}`"
+            )
 
         resume = is_true_string_value(self.entrypoint_args.get(RESUME_OPTION))
         if resume:
