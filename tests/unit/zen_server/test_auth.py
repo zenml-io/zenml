@@ -267,6 +267,11 @@ def test_external_authentication_synchronizes_oidc_claims(
             updates.append(user_update)
             return existing_user
 
+        def get_user(self, user_name_or_id, include_private):
+            assert user_name_or_id == existing_user.id
+            assert include_private
+            return existing_user
+
     class Response:
         status_code = 200
 

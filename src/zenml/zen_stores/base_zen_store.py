@@ -332,7 +332,7 @@ class BaseZenStore(
                 )
 
         if active_project is None:
-            user = self.get_user()
+            user = self.get_user(include_private=True)
             if user.default_project_id:
                 try:
                     active_project = self.get_project(user.default_project_id)

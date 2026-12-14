@@ -316,7 +316,9 @@ class UserSchema(NamedSchema, table=True):
                 created=self.created,
                 updated=self.updated,
                 is_admin=self.is_admin,
-                default_project_id=self.default_project_id,
+                default_project_id=self.default_project_id
+                if include_private
+                else None,
                 avatar_url=self.avatar_url,
             ),
             metadata=metadata,
