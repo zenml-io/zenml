@@ -135,7 +135,10 @@ from zenml.config.pipeline_run_configuration import (
     ReplayRunConfiguration,
 )
 from zenml.config.secrets_store_config import SecretsStoreConfiguration
-from zenml.config.server_config import ServerConfiguration
+from zenml.config.server_config import (
+    ServerConfiguration,
+    ServerProConfiguration,
+)
 from zenml.config.source import Source
 from zenml.config.step_configurations import StepConfiguration, StepSpec
 from zenml.config.store_config import StoreConfiguration
@@ -302,6 +305,7 @@ from zenml.models import (
     ProjectScopedFilter,
     ProjectScopedRequest,
     ProjectUpdate,
+    ProWorkspaceIdentity,
     ResourceRequestFilter,
     ResourceRequestRequest,
     ResourceRequestResponse,
@@ -1975,6 +1979,70 @@ class SqlZenStore(BaseZenStore):
             raise RuntimeError("The server settings have not been initialized")
 
         return settings
+
+    def get_pro_organization_id(self) -> Optional[UUID]:
+        """Get the ZenML Pro organization this server belongs to.
+
+        Returns:
+            The organization from the environment or the learned one, or None
+            if this server has not learned it yet.
+        """
+        return self.get_pro_config().organization_id
+
+    def get_pro_config(self) -> ServerProConfiguration:
+        """Get the ZenML Pro configuration of this server.
+
+        A server deployed without an organization reads the learned identity
+        from the database on every call, because any process of the workspace
+        can change it.
+
+        Returns:
+            The ZenML Pro configuration, with the learned identity if the
+            environment has none.
+        """
+        pro_config = ServerProConfiguration.get_server_config()
+        if pro_config.organization_id is not None:
+            return pro_config
+
+        with Session(self.engine) as session:
+            identity = self._get_server_settings(
+                session=session
+            ).get_pro_identity(workspace_id=pro_config.workspace_id)
+        if identity is None:
+            return pro_config
+        return pro_config.model_copy(update=identity.model_dump())
+
+    def learn_pro_identity(self, identity: ProWorkspaceIdentity) -> None:
+        """Store the ZenML Pro identity reported for this server's workspace.
+
+        Only a server deployed without an organization stores one, whenever
+        its organization ID, organization name or workspace name changed. The
+        caller checks that the identity is for this server's workspace.
+
+        Args:
+            identity: The identity the ZenML Pro API reported.
+        """
+        pro_config = ServerProConfiguration.get_server_config()
+        if pro_config.organization_id is not None:
+            return
+
+        with Session(self.engine) as session:
+            settings = self._get_server_settings(session=session)
+            if (
+                settings.get_pro_identity(workspace_id=pro_config.workspace_id)
+                == identity
+            ):
+                return
+            session.execute(
+                update(ServerSettingsSchema).values(
+                    pro_workspace_id=pro_config.workspace_id,
+                    pro_organization_id=identity.organization_id,
+                    pro_organization_name=identity.organization_name,
+                    pro_workspace_name=identity.workspace_name,
+                    updated=utc_now(),
+                )
+            )
+            session.commit()
 
     def get_server_settings(
         self, hydrate: bool = True
@@ -7060,15 +7128,21 @@ class SqlZenStore(BaseZenStore):
             )
             root_run_id = parent_run.root_run_id or parent_run.id
 
+        # Read these before `_get_next_run_index` commits: reading the expired
+        # snapshot afterwards would open a read view before the insert, and
+        # with snapshot isolation (MariaDB) the insert's foreign key check on
+        # the pipeline row then fails because concurrent runs updated it.
+        pipeline_id = snapshot.pipeline_id
+        enable_heartbeat = snapshot.get_enable_heartbeat()
         index = self._get_next_run_index(
-            pipeline_id=snapshot.pipeline_id, session=session
+            pipeline_id=pipeline_id, session=session
         )
 
         new_run = PipelineRunSchema.from_request(
             pipeline_run,
-            pipeline_id=snapshot.pipeline_id,
+            pipeline_id=pipeline_id,
             index=index,
-            enable_heartbeat=snapshot.get_enable_heartbeat(),
+            enable_heartbeat=enable_heartbeat,
             root_run_id=root_run_id,
         )
 

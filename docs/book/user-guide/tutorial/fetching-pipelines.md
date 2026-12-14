@@ -154,6 +154,32 @@ pipeline_run = Client().get_pipeline_run("first_pipeline-2023_06_20-16_20_13_274
 Similar to pipelines, you can query runs by either ID, name, or name prefix, and you can also discover runs through the Client or CLI via the [`Client.list_pipeline_runs()`](https://sdkdocs.zenml.io/latest/core_code_docs/core-client.html#zenml.client.Client) or `zenml pipeline runs list` commands.
 {% endhint %}
 
+### Inspecting and Comparing Runs from the CLI
+
+You can inspect a single run or compare multiple runs directly from the command line without writing a Python script.
+
+Use `zenml pipeline runs describe` to view a run's status, timing, tags, pipeline parameters, per-step statuses, step metadata, and output artifact IDs and URIs:
+
+```bash
+# Render a formatted summary table for a run
+zenml pipeline runs describe <RUN_NAME_OR_ID>
+
+# Emit structured JSON for scripts or automation
+zenml pipeline runs describe <RUN_NAME_OR_ID> -o json
+```
+
+Use `zenml pipeline runs compare` to see differing parameters and metadata metrics side by side across explicit runs or the latest runs of a pipeline:
+
+```bash
+# Compare specific runs by name, ID, or prefix
+zenml pipeline runs compare <RUN_1> <RUN_2> --metrics accuracy,loss
+
+# Compare the last 5 completed runs of a pipeline and export to CSV
+zenml pipeline runs compare --pipeline training_pipeline --last 5 --status completed -o csv > comparison.csv
+```
+
+Pass `--all-params` to include parameters that stayed identical across the compared runs, or `-o json` / `-o yaml` / `-o tsv` to change the output format. By default, `compare` flattens nested metadata dictionaries with dot notation (for example, `train::evaluation_metrics.accuracy`) and auto-selects numeric and boolean values; pass `--metrics` to filter keys or include string metadata.
+
 ## Step 3: Examining Run Information
 
 Each run has a collection of useful information which can help you reproduce your runs. In the following, you can find a list of some of the most useful pipeline run information, but there is much more available. See the [`PipelineRunResponse`](https://sdkdocs.zenml.io/latest/core_code_docs/core-models.html#zenml.models.v2) definition for a comprehensive list.

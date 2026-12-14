@@ -6,24 +6,33 @@ from threading import RLock
 from typing import Any, Dict, Optional
 
 import requests
+from pydantic import ValidationError
 from requests.adapters import HTTPAdapter, Retry
 
 from zenml.config.server_config import ServerProConfiguration
 from zenml.exceptions import (
+    AuthorizationException,
     IllegalOperationError,
     SubscriptionUpgradeRequiredError,
 )
 from zenml.logger import get_logger
+from zenml.login.pro.workspace.models import WorkspaceRead
+from zenml.models import ProWorkspaceIdentity
 from zenml.utils.time_utils import utc_now
 from zenml.zen_server.utils import (
     get_system_metrics,
     get_zenml_headers,
     server_config,
+    zen_store,
 )
 
 logger = get_logger(__name__)
 
 _cloud_connection: Optional["ZenMLCloudConnection"] = None
+
+
+class ProAPICredentialsRefusedError(RuntimeError):
+    """Raised when the ZenML Pro API refuses this server's client credentials."""
 
 
 class ZenMLCloudConnection:
@@ -283,6 +292,8 @@ class ZenMLCloudConnection:
             The auth token.
 
         Raises:
+            ProAPICredentialsRefusedError: If the Cloud API refuses the
+                server's client credentials.
             RuntimeError: If the auth token can't be fetched.
         """
         if (
@@ -315,6 +326,14 @@ class ZenMLCloudConnection:
             )
             response.raise_for_status()
         except Exception as e:
+            if (
+                isinstance(e, requests.HTTPError)
+                and response.status_code == 401
+            ):
+                raise ProAPICredentialsRefusedError(
+                    f"The Cloud API refused the server's client credentials: "
+                    f"{e}"
+                )
             raise RuntimeError(
                 f"Error fetching auth token from the Cloud API: {e}"
             )
@@ -353,6 +372,93 @@ def cloud_connection() -> ZenMLCloudConnection:
     return _cloud_connection
 
 
+def validate_pro_workspace_identity(
+    reported: Optional[Any],
+) -> ProWorkspaceIdentity:
+    """Validate the workspace identity the ZenML Pro API reported.
+
+    Every answer of the ZenML Pro API about this server must name this
+    server's workspace.
+
+    Args:
+        reported: The workspace the ZenML Pro API reported, not yet
+            validated, or None if it reported none.
+
+    Returns:
+        The identity of this server's workspace.
+
+    Raises:
+        AuthorizationException: If the reported workspace is missing, invalid
+            or another one than this server's.
+    """
+    if reported is None:
+        raise AuthorizationException(
+            "The ZenML Pro API did not report a workspace."
+        )
+
+    try:
+        identity = ProWorkspaceIdentity.model_validate(reported)
+    except ValidationError as e:
+        # Only where and how it failed is logged, never the values it carried.
+        logger.error(
+            "Invalid ZenML Pro workspace identity: "
+            f"{[(error['loc'], error['type']) for error in e.errors()]}"
+        )
+        raise AuthorizationException(
+            "The ZenML Pro API reported an invalid workspace identity."
+        ) from None
+
+    workspace_id = server_config().get_external_server_id()
+    if identity.workspace_id != workspace_id:
+        logger.error(
+            f"The ZenML Pro API reported workspace {identity.workspace_id} "
+            f"instead of this server's workspace {workspace_id}."
+        )
+        raise AuthorizationException(
+            "The ZenML Pro API reported another workspace."
+        )
+
+    return identity
+
+
 def send_pro_workspace_status_update() -> None:
     """Send a workspace status update to the Cloud API."""
     cloud_connection().patch("/workspace_status")
+
+
+def learn_pro_identity_from_status_update() -> None:
+    """Learn the ZenML Pro identity from a workspace status update.
+
+    The Cloud API answers the update with the workspace and its organization.
+    It refuses the credentials of a server whose workspace has no
+    organization yet, and that server starts without one. Any other answer
+    that is not this server's workspace fails the start.
+
+    Raises:
+        ProAPICredentialsRefusedError: If the Cloud API refuses the
+            credentials of a server that knows its organization.
+    """
+    store = zen_store()
+    try:
+        response = cloud_connection().patch("/workspace_status")
+    except ProAPICredentialsRefusedError as e:
+        if store.get_pro_organization_id() is not None:
+            raise
+        logger.warning(
+            f"Starting workspace {server_config().get_external_server_id()} "
+            f"without a ZenML Pro organization: {e}"
+        )
+        return
+
+    try:
+        workspace = WorkspaceRead.model_validate(response.json())
+    except ValueError:
+        reported = None
+    else:
+        reported = {
+            "workspace_id": workspace.id,
+            "workspace_name": workspace.name,
+            "organization_id": workspace.organization_id,
+            "organization_name": workspace.organization_name,
+        }
+    store.learn_pro_identity(validate_pro_workspace_identity(reported))

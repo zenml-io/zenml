@@ -46,16 +46,12 @@ runs:
         "C:\Program Files\Git\bin\git.exe" config --global user.email "info@zenml.io"
         "C:\Program Files\Git\bin\git.exe" config --global user.name "ZenML
         GmbH"
-    - name: Install Terraform (Windows)
-      if: ${{ inputs.os == 'windows-latest' }}
-      shell: bash
-      run: choco install terraform -y
-    - name: Install Terraform (Mac)
-      if: ${{ inputs.os == 'macos-13' || inputs.os == 'macos-latest' }}
-      shell: bash
-      run: |
-        brew tap hashicorp/tap
-        brew install hashicorp/tap/terraform
+    - name: Install Terraform (Windows and Mac)
+      if: ${{ inputs.os == 'windows-latest' || inputs.os == 'macos-13' || inputs.os == 'macos-latest' }}
+      uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e  # v4.0.1
+      with:
+        terraform_version: 1.17.3
+        terraform_wrapper: false
     - name: Install ZenML and dependencies
       shell: bash
       run: |

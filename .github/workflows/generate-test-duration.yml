@@ -84,6 +84,9 @@ jobs:
             echo '::error::Refusing to check a PR that does not match the generated duration-only commit.'
             exit 1
           fi
+          # A failed review request must not block the label check below.
+          gh api --silent --method POST "repos/$GITHUB_REPOSITORY/pulls/$pr/requested_reviewers" \
+            -f 'reviewers[]=bcdurak' || echo '::warning::Could not request a review from bcdurak.'
           label_filter='[.labels[].name | select(. == "release-notes" or . == "no-release-notes")] | length == 1'
           check_id=$(gh api --method POST "repos/$GITHUB_REPOSITORY/check-runs" \
             -f name=check-label -f head_sha="$sha" -f status=in_progress --jq .id)

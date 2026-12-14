@@ -18,22 +18,20 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
-from zenml.config.server_config import ServerConfiguration
-from zenml.exceptions import SubscriptionUpgradeRequiredError
+from zenml.exceptions import (
+    IllegalOperationError,
+    SubscriptionUpgradeRequiredError,
+)
 from zenml.logger import get_logger
 from zenml.zen_server.cloud_utils import cloud_connection
 from zenml.zen_server.feature_gate.feature_gate_interface import (
     FeatureGateInterface,
 )
+from zenml.zen_server.utils import server_config, zen_store
 
 logger = get_logger(__name__)
 
-server_config = ServerConfiguration.get_server_config()
-
-ORGANIZATION_ID = server_config.metadata.get("organization_id", "unknown")
-
 USAGE_EVENT_ENDPOINT = "/usage-event"
-ENTITLEMENT_ENDPOINT = f"/organizations/{ORGANIZATION_ID}/entitlement"
 
 
 class RawUsageEvent(BaseModel):
@@ -73,10 +71,20 @@ class ZenMLCloudFeatureGateInterface(FeatureGateInterface):
 
         Raises:
             SubscriptionUpgradeRequiredError: in case a subscription limit is reached
+            IllegalOperationError: if the workspace's organization is not
+                known.
         """
+        organization_id = zen_store().get_pro_organization_id()
+        if organization_id is None:
+            raise IllegalOperationError(
+                "This workspace's ZenML Pro organization is not known yet. "
+                "Sign in through ZenML Pro and try again."
+            )
         try:
             response = self._connection.get(
-                endpoint=ENTITLEMENT_ENDPOINT + "/" + feature, params=None
+                endpoint=f"/organizations/{organization_id}/entitlement/"
+                f"{feature}",
+                params=None,
             )
         except SubscriptionUpgradeRequiredError:
             raise SubscriptionUpgradeRequiredError(
@@ -104,12 +112,20 @@ class ZenMLCloudFeatureGateInterface(FeatureGateInterface):
             resource_id: ID of the resource that was created/deleted.
             is_decrement: In case this event reports an actual decrement of usage
         """
+        organization_id = zen_store().get_pro_organization_id()
+        if organization_id is None:
+            logger.error(
+                f"Usage of `{feature}` by resource {resource_id} not "
+                "reported: this workspace's ZenML Pro organization is not "
+                "known."
+            )
+            return
         data = RawUsageEvent(
-            organization_id=ORGANIZATION_ID,
+            organization_id=str(organization_id),
             feature=feature,
             total=1 if not is_decrement else -1,
             metadata={
-                "workspace_id": str(server_config.get_external_server_id()),
+                "workspace_id": str(server_config().get_external_server_id()),
                 "resource_id": str(resource_id),
             },
         ).model_dump()

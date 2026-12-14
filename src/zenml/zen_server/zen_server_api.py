@@ -25,7 +25,7 @@ import os
 from asyncio.log import logger
 from contextlib import asynccontextmanager
 from genericpath import isfile
-from typing import Any, AsyncGenerator, List
+from typing import Any, AsyncGenerator, List, Optional
 
 from anyio import to_thread
 from fastapi import FastAPI, HTTPException, Request
@@ -39,6 +39,7 @@ from starlette.responses import (
 )
 
 import zenml
+from zenml.config.server_config import ServerProConfiguration
 from zenml.constants import (
     API,
     HEALTH,
@@ -48,7 +49,10 @@ from zenml.enums import AuthScheme
 from zenml.service_connectors.service_connector_registry import (
     service_connector_registry,
 )
-from zenml.zen_server.cloud_utils import send_pro_workspace_status_update
+from zenml.zen_server.cloud_utils import (
+    learn_pro_identity_from_status_update,
+    send_pro_workspace_status_update,
+)
 from zenml.zen_server.exceptions import error_detail
 from zenml.zen_server.middleware import add_middlewares
 from zenml.zen_server.otel import configure_otel, otel_span, shutdown_otel
@@ -188,7 +192,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         if cfg.is_pro_server:
             # Send a workspace status update to the Cloud API to indicate that the
             # ZenML server is running or to update the version and server URL.
-            send_pro_workspace_status_update()
+            if (
+                ServerProConfiguration.get_server_config().organization_id
+                is not None
+            ):
+                send_pro_workspace_status_update()
+            else:
+                learn_pro_identity_from_status_update()
 
         if logger.isEnabledFor(logging.DEBUG):
             start_event_loop_lag_monitor()
@@ -245,9 +255,13 @@ def validation_exception_handler(request: Any, exc: Exception) -> JSONResponse:
     return JSONResponse(error_detail(exc, ValueError), status_code=422)
 
 
-DASHBOARD_REDIRECT_URL = None
-if server_config().dashboard_url and server_config().is_pro_server:
-    DASHBOARD_REDIRECT_URL = server_config().dashboard_url
+DASHBOARD_REDIRECT_URL: Optional[str] = None
+if server_config().is_pro_server:
+    # The workspace ID, unlike its name, is always in the configuration.
+    _pro_config = ServerProConfiguration.get_server_config()
+    DASHBOARD_REDIRECT_URL = (
+        f"{_pro_config.dashboard_url}/workspaces/{_pro_config.workspace_id}"
+    )
 
 if not DASHBOARD_REDIRECT_URL:
     app.mount(

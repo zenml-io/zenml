@@ -68,7 +68,6 @@ rules:
   use-trusted-publishing:
     ignore:
       - publish_to_pypi_nightly.yml
-      - publish_to_pypi.yml
 
   # secrets-inherit: Intentional for ZenML's internal reusable workflow pattern
   # All ignored files are first-party workflows calling other first-party workflows
