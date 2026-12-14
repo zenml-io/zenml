@@ -14,6 +14,7 @@
 """Base class for all ZenML model deployers."""
 
 import contextlib
+import inspect
 from abc import ABC, abstractmethod
 from typing import (
     Any,
@@ -198,12 +199,26 @@ class BaseModelDeployer(StackComponent, ABC):
                 model_deployer_id=self.id,
                 previous_service_id=previous_service_id,
             )
+            # Custom model deployers might implement `perform_deploy_model`
+            # without the `continuous_deployment_mode` argument.
+            parameters = inspect.signature(
+                self.perform_deploy_model
+            ).parameters
+            kwargs: Dict[str, Any] = {}
+            if "continuous_deployment_mode" in parameters or any(
+                parameter.kind is inspect.Parameter.VAR_KEYWORD
+                for parameter in parameters.values()
+            ):
+                kwargs["continuous_deployment_mode"] = (
+                    continuous_deployment_mode
+                )
+
             try:
                 service = self.perform_deploy_model(
                     id=service_response.id,
                     config=config,
                     timeout=timeout,
-                    continuous_deployment_mode=continuous_deployment_mode,
+                    **kwargs,
                 )
             except Exception as e:
                 client.delete_service(service_response.id)

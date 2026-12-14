@@ -15,8 +15,10 @@
 
 from contextlib import ExitStack
 from typing import Any, Callable, Dict, List, Optional
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, create_autospec, patch
 from uuid import UUID, uuid4
+
+import pytest
 
 from zenml.enums import StackComponentType
 from zenml.model_deployers import base_model_deployer
@@ -46,9 +48,29 @@ def _model_deployer() -> BaseModelDeployer:
         )
 
 
+def _perform_deploy_model(
+    id: UUID,
+    config: ServiceConfig,
+    timeout: int = 0,
+    continuous_deployment_mode: bool = False,
+) -> None:
+    pass
+
+
+def _perform_deploy_model_without_mode(
+    id: UUID, config: ServiceConfig, timeout: int = 0
+) -> None:
+    pass
+
+
+def _perform_deploy_model_with_kwargs(id: UUID, **kwargs: Any) -> None:
+    pass
+
+
 def _deploy(
     model_deployer: BaseModelDeployer,
     existing_services: List[BaseService],
+    perform_deploy_model: Callable[..., Any] = _perform_deploy_model,
     **kwargs: Any,
 ) -> Dict[str, MagicMock]:
     mocks: Dict[str, MagicMock] = {}
@@ -78,7 +100,11 @@ def _deploy(
             )
         )
         mocks["perform_deploy_model"] = stack.enter_context(
-            patch.object(model_deployer, "perform_deploy_model", create=True)
+            patch.object(
+                model_deployer,
+                "perform_deploy_model",
+                create_autospec(perform_deploy_model),
+            )
         )
         mocks["delete_model_server"] = stack.enter_context(
             patch.object(model_deployer, "delete_model_server")
@@ -148,3 +174,36 @@ def test_continuous_deployment_mode_uses_replace_hook():
         create_service.call_args.kwargs["previous_service_id"]
         == existing_service.uuid
     )
+
+
+@pytest.mark.parametrize("continuous_deployment_mode", [False, True])
+@pytest.mark.parametrize(
+    "perform_deploy_model, accepts_mode",
+    [
+        (_perform_deploy_model, True),
+        (_perform_deploy_model_without_mode, False),
+        (_perform_deploy_model_with_kwargs, True),
+    ],
+)
+def test_continuous_deployment_mode_is_passed_only_if_accepted(
+    perform_deploy_model: Callable[..., Any],
+    accepts_mode: bool,
+    continuous_deployment_mode: bool,
+):
+    """Tests that deployers without the mode argument can still deploy."""
+    mocks = _deploy(
+        _model_deployer(),
+        [],
+        perform_deploy_model=perform_deploy_model,
+        continuous_deployment_mode=continuous_deployment_mode,
+    )
+
+    mocks["perform_deploy_model"].assert_called_once()
+    call_kwargs = mocks["perform_deploy_model"].call_args.kwargs
+    if accepts_mode:
+        assert (
+            call_kwargs["continuous_deployment_mode"]
+            is continuous_deployment_mode
+        )
+    else:
+        assert "continuous_deployment_mode" not in call_kwargs
