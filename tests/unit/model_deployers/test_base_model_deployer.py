@@ -103,7 +103,9 @@ def _deploy(
             patch.object(
                 model_deployer,
                 "perform_deploy_model",
-                create_autospec(perform_deploy_model),
+                perform_deploy_model
+                if isinstance(perform_deploy_model, MagicMock)
+                else create_autospec(perform_deploy_model),
             )
         )
         mocks["delete_model_server"] = stack.enter_context(
@@ -146,34 +148,64 @@ def test_continuous_deployment_mode_deletes_existing_service():
     ]
 
 
-def test_continuous_deployment_mode_uses_replace_hook():
-    """Tests that continuous deployment mode deploys through the replace hook."""
+def test_continuous_deployment_mode_uses_replacement_hooks():
+    """Tests that the replacement hooks run before and after the deployment."""
     model_deployer = _model_deployer()
     existing_service = MagicMock(uuid=uuid4())
+    calls = []
 
-    def replace_model_servers(
-        services: List[BaseService],
-        deploy: Callable[[Optional[UUID]], BaseService],
-    ) -> BaseService:
-        return deploy(services[0].uuid)
+    def prepare_replacement(services: List[BaseService]) -> Optional[UUID]:
+        calls.append("prepare")
+        return services[0].uuid
 
-    with patch.object(
-        model_deployer,
-        "replace_model_servers",
-        side_effect=replace_model_servers,
+    def perform_deploy_model(**kwargs: Any) -> MagicMock:
+        calls.append("deploy")
+        return MagicMock()
+
+    def finish_replacement(services: List[BaseService]) -> None:
+        assert services == [existing_service]
+        calls.append("finish")
+
+    with (
+        patch.object(
+            model_deployer, "prepare_replacement", prepare_replacement
+        ),
+        patch.object(model_deployer, "finish_replacement", finish_replacement),
     ):
         mocks = _deploy(
             model_deployer,
             [existing_service],
+            perform_deploy_model=MagicMock(side_effect=perform_deploy_model),
             continuous_deployment_mode=True,
         )
 
+    assert calls == ["prepare", "deploy", "finish"]
     mocks["delete_model_server"].assert_not_called()
     create_service = mocks["client"].return_value.create_service
     assert (
         create_service.call_args.kwargs["previous_service_id"]
         == existing_service.uuid
     )
+
+
+def test_failed_deployment_does_not_finish_replacement():
+    """Tests that a failed deployment does not finish the replacement."""
+    model_deployer = _model_deployer()
+
+    with (
+        patch.object(
+            model_deployer, "finish_replacement"
+        ) as finish_replacement,
+        pytest.raises(RuntimeError),
+    ):
+        _deploy(
+            model_deployer,
+            [MagicMock()],
+            perform_deploy_model=MagicMock(side_effect=ValueError("failed")),
+            continuous_deployment_mode=True,
+        )
+
+    finish_replacement.assert_not_called()
 
 
 @pytest.mark.parametrize("continuous_deployment_mode", [False, True])

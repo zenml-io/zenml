@@ -18,7 +18,6 @@ import inspect
 from abc import ABC, abstractmethod
 from typing import (
     Any,
-    Callable,
     ClassVar,
     Dict,
     Generator,
@@ -167,11 +166,15 @@ class BaseModelDeployer(StackComponent, ABC):
             artifact_version_id: The ID of the artifact version that the
                 service serves.
 
+        Raises:
+            RuntimeError: if the model deployment fails.
+
         Returns:
             The deployment Service object.
         """
         # Instantiate the client
         client = Client()
+        previous_service_id = None
         if not continuous_deployment_mode:
             # Find existing model server
             services = self.find_model_server(
@@ -183,98 +186,103 @@ class BaseModelDeployer(StackComponent, ABC):
                     f"Existing model server found for {config.name or config.model_name} with the exact same configuration. Returning the existing service named {services[0].config.service_name}."
                 )
                 return services[0]
-
-        def deploy(previous_service_id: Optional[UUID] = None) -> BaseService:
-            logger.info(
-                f"Deploying model server for {config.model_name} with the following configuration: {config.model_dump()}"
-            )
-            service_response = client.create_service(
-                config=config,
+        else:
+            # Find existing model server
+            services = self.find_model_server(
+                pipeline_name=config.pipeline_name,
+                pipeline_step_name=config.pipeline_step_name,
+                model_name=config.model_name,
                 service_type=service_type,
-                model_version_id=get_model_version_id_if_exists(
-                    config.model_name, config.model_version
-                ),
-                pipeline_run_id=get_pipeline_run_id_if_in_step(),
-                artifact_version_id=artifact_version_id,
-                model_deployer_id=self.id,
-                previous_service_id=previous_service_id,
             )
-            # Custom model deployers might implement `perform_deploy_model`
-            # without the `continuous_deployment_mode` argument.
-            parameters = inspect.signature(
-                self.perform_deploy_model
-            ).parameters
-            kwargs: Dict[str, Any] = {}
-            if "continuous_deployment_mode" in parameters or any(
-                parameter.kind is inspect.Parameter.VAR_KEYWORD
-                for parameter in parameters.values()
-            ):
-                kwargs["continuous_deployment_mode"] = (
-                    continuous_deployment_mode
+            if len(services) > 0:
+                logger.info(
+                    f"Existing model server found for {config.pipeline_name} and {config.pipeline_step_name}, since continuous deployment mode is enabled, replacing the existing service named {services[0].config.service_name}."
                 )
+                previous_service_id = self.prepare_replacement(services)
 
-            try:
-                service = self.perform_deploy_model(
-                    id=service_response.id,
-                    config=config,
-                    timeout=timeout,
-                    **kwargs,
-                )
-            except Exception as e:
-                client.delete_service(service_response.id)
-                raise RuntimeError(
-                    f"Failed to deploy model server for {config.model_name}: {e}"
-                ) from e
-            # Update the service in store
-            client.update_service(
-                id=service.uuid,
-                name=service.config.service_name,
-                service_source=service.model_dump().get("type"),
-                admin_state=service.admin_state,
-                status=service.status.model_dump(),
-                endpoint=service.endpoint.model_dump()
-                if service.endpoint
-                else None,
-                # labels=service.config.get_service_labels()  # TODO: fix labels in services and config
-                prediction_url=service.get_prediction_url(),
-                health_check_url=service.get_healthcheck_url(),
-            )
-            return service
-
-        if not continuous_deployment_mode:
-            return deploy()
-
-        services = self.find_model_server(
-            pipeline_name=config.pipeline_name,
-            pipeline_step_name=config.pipeline_step_name,
-            model_name=config.model_name,
-            service_type=service_type,
+        logger.info(
+            f"Deploying model server for {config.model_name} with the following configuration: {config.model_dump()}"
         )
-        return self.replace_model_servers(services, deploy)
+        service_response = client.create_service(
+            config=config,
+            service_type=service_type,
+            model_version_id=get_model_version_id_if_exists(
+                config.model_name, config.model_version
+            ),
+            pipeline_run_id=get_pipeline_run_id_if_in_step(),
+            artifact_version_id=artifact_version_id,
+            model_deployer_id=self.id,
+            previous_service_id=previous_service_id,
+        )
+        kwargs: Dict[str, Any] = {}
+        if self._accepts_continuous_deployment_mode():
+            kwargs["continuous_deployment_mode"] = continuous_deployment_mode
+        try:
+            service = self.perform_deploy_model(
+                id=service_response.id,
+                config=config,
+                timeout=timeout,
+                **kwargs,
+            )
+        except Exception as e:
+            client.delete_service(service_response.id)
+            raise RuntimeError(
+                f"Failed to deploy model server for {config.model_name}: {e}"
+            ) from e
+        # Update the service in store
+        client.update_service(
+            id=service.uuid,
+            name=service.config.service_name,
+            service_source=service.model_dump().get("type"),
+            admin_state=service.admin_state,
+            status=service.status.model_dump(),
+            endpoint=service.endpoint.model_dump()
+            if service.endpoint
+            else None,
+            # labels=service.config.get_service_labels()  # TODO: fix labels in services and config
+            prediction_url=service.get_prediction_url(),
+            health_check_url=service.get_healthcheck_url(),
+        )
+        if services:
+            self.finish_replacement(services)
+        return service
 
-    def replace_model_servers(
-        self,
-        services: List[BaseService],
-        deploy: Callable[[Optional[UUID]], BaseService],
-    ) -> BaseService:
-        """Replace existing model servers in continuous deployment mode.
+    def prepare_replacement(
+        self, services: List[BaseService]
+    ) -> Optional[UUID]:
+        """Prepare replacing model servers before the new one is deployed.
 
         Args:
             services: Existing model servers of the same pipeline, step and
                 model.
-            deploy: Deploys the new model server. Takes the ID of the model
-                server it replaces.
 
         Returns:
-            The new model server.
+            The ID of the model server to link as the replaced one.
         """
-        if services:
-            logger.info(
-                f"Existing model server found for {services[0].config.pipeline_name} and {services[0].config.pipeline_step_name}, since continuous deployment mode is enabled, replacing the existing service named {services[0].config.service_name}."
-            )
-            self.delete_model_server(services[0].uuid)
+        self.delete_model_server(services[0].uuid)
+        return None
 
-        return deploy(None)
+    def finish_replacement(self, services: List[BaseService]) -> None:
+        """Finish replacing model servers after the new one is deployed.
+
+        Args:
+            services: Existing model servers of the same pipeline, step and
+                model.
+        """
+
+    def _accepts_continuous_deployment_mode(self) -> bool:
+        """Whether `perform_deploy_model` accepts the continuous deployment mode.
+
+        Returns:
+            Whether `perform_deploy_model` accepts the continuous deployment
+            mode.
+        """
+        # Custom model deployers might implement the method without the argument.
+        parameters = inspect.signature(self.perform_deploy_model).parameters
+        return "continuous_deployment_mode" in parameters or any(
+            parameter.kind is inspect.Parameter.VAR_KEYWORD
+            for parameter in parameters.values()
+        )
 
     @abstractmethod
     def perform_deploy_model(
