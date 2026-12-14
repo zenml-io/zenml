@@ -16,7 +16,7 @@
 import os
 import tarfile
 import tempfile
-from typing import Callable, ClassVar, Dict, List, Optional, Type, cast
+from typing import ClassVar, Dict, List, Optional, Type, cast
 from uuid import UUID, uuid4
 
 import boto3
@@ -193,28 +193,30 @@ class SagemakerModelDeployer(BaseModelDeployer):
                 status=other_service.status.model_dump(),
             )
 
-    def replace_model_servers(
-        self,
-        services: List[BaseService],
-        deploy: Callable[[Optional[UUID]], BaseService],
-    ) -> BaseService:
-        """Deploy a new model server and stop the model servers it replaces.
+    def prepare_replacement(
+        self, services: List[BaseService]
+    ) -> Optional[UUID]:
+        """Get the running model server that the new one replaces.
 
         Args:
             services: Existing model servers of the same pipeline, step and
                 model.
-            deploy: Deploys the new model server. Takes the ID of the model
-                server it replaces.
 
         Returns:
-            The new model server.
+            The ID of the running model server.
         """
-        previous_service_id = next(
+        return next(
             (service.uuid for service in services if service.is_running),
             None,
         )
-        new_service = deploy(previous_service_id)
 
+    def finish_replacement(self, services: List[BaseService]) -> None:
+        """Stop the replaced model servers.
+
+        Args:
+            services: Existing model servers of the same pipeline, step and
+                model.
+        """
         client = Client()
         for service in services:
             self.perform_stop_model(service)
@@ -223,7 +225,6 @@ class SagemakerModelDeployer(BaseModelDeployer):
                 admin_state=service.admin_state,
                 status=service.status.model_dump(),
             )
-        return new_service
 
     def perform_deploy_model(
         self,

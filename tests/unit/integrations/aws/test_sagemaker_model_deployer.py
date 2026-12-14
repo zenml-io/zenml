@@ -440,13 +440,23 @@ def test_perform_deploy_model_failure_deletes_service_resources():
     perform_delete_model.assert_called_once()
 
 
-def test_replace_model_servers_stops_replaced_services():
-    """Tests that a continuous deployment stops the services it replaces."""
+def test_prepare_replacement_returns_running_service():
+    """Tests that a continuous deployment replaces the running service."""
     model_deployer = _model_deployer()
     stopped_service = MagicMock(is_running=False)
     running_service = MagicMock(is_running=True)
-    new_service = MagicMock()
-    deploy = MagicMock(return_value=new_service)
+
+    assert (
+        model_deployer.prepare_replacement([stopped_service, running_service])
+        == running_service.uuid
+    )
+    assert model_deployer.prepare_replacement([stopped_service]) is None
+
+
+def test_finish_replacement_stops_replaced_services():
+    """Tests that a continuous deployment stops the services it replaces."""
+    model_deployer = _model_deployer()
+    services = [MagicMock(), MagicMock()]
 
     with (
         patch.object(
@@ -456,16 +466,11 @@ def test_replace_model_servers_stops_replaced_services():
             "zenml.integrations.aws.model_deployers.sagemaker_model_deployer.Client"
         ) as client,
     ):
-        service = model_deployer.replace_model_servers(
-            [stopped_service, running_service], deploy
-        )
+        model_deployer.finish_replacement(services)
 
-    assert service is new_service
-    deploy.assert_called_once_with(running_service.uuid)
-    assert [call.args[0] for call in perform_stop_model.call_args_list] == [
-        stopped_service,
-        running_service,
-    ]
+    assert [
+        call.args[0] for call in perform_stop_model.call_args_list
+    ] == services
     assert client.return_value.update_service.call_count == 2
     client.return_value.delete_service.assert_not_called()
 
