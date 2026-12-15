@@ -100,8 +100,9 @@ class _sanitize_paths:
             IllegalOperationError: If the path is a local file and the server
                 is not configured to allow local file access.
         """
-        if path.startswith(IN_MEMORY_ARTIFACT_URI_PREFIX):
-            # No need to validate in-memory URIs
+        if self.allow_local_file_access and path.startswith(
+            IN_MEMORY_ARTIFACT_URI_PREFIX
+        ):
             return
 
         if not self.allow_local_file_access and not io_utils.is_remote(path):
@@ -137,7 +138,9 @@ class _sanitize_paths:
             # Neither string nor bytes, this is not a path
             return potential_path
 
-        if path.startswith(IN_MEMORY_ARTIFACT_URI_PREFIX):
+        if self.allow_local_file_access and path.startswith(
+            IN_MEMORY_ARTIFACT_URI_PREFIX
+        ):
             return path
 
         if io_utils.is_remote(path):
