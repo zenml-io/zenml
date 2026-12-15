@@ -182,7 +182,9 @@ def test_resource_name_is_unique_per_service():
     [
         ("InService", ServiceState.ACTIVE),
         ("Creating", ServiceState.PENDING_STARTUP),
-        ("Updating", ServiceState.PENDING_STARTUP),
+        ("Updating", ServiceState.ACTIVE),
+        ("SystemUpdating", ServiceState.ACTIVE),
+        ("RollingBack", ServiceState.ACTIVE),
         ("Deleting", ServiceState.PENDING_SHUTDOWN),
         ("Failed", ServiceState.ERROR),
         ("OutOfService", ServiceState.ERROR),

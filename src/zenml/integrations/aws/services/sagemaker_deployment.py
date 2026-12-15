@@ -58,6 +58,12 @@ MAX_RESOURCE_NAME_LENGTH = 63
 MAX_ENDPOINT_NAME_LENGTH = MAX_RESOURCE_NAME_LENGTH - UUID_SLICE_LENGTH - 1
 VARIANT_NAME = "AllTraffic"
 LOG_POLL_INTERVAL = 5
+SERVING_ENDPOINT_STATUSES = {
+    "InService",
+    "Updating",
+    "SystemUpdating",
+    "RollingBack",
+}
 ERROR_ENDPOINT_STATUSES = {"Failed", "OutOfService", "UpdateRollbackFailed"}
 
 
@@ -358,7 +364,7 @@ class SagemakerDeploymentService(BaseDeploymentService):
             return ServiceState.ACTIVE, ""
 
         status = endpoint["EndpointStatus"]
-        if status == "InService":
+        if status in SERVING_ENDPOINT_STATUSES:
             return ServiceState.ACTIVE, ""
         if status == "Deleting":
             return ServiceState.PENDING_SHUTDOWN, ""
