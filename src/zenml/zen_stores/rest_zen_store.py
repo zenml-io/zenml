@@ -118,6 +118,7 @@ from zenml.constants import (
     STACK_DEPLOYMENT,
     STACKS,
     STATISTICS,
+    STATUS,
     STEPS,
     TAG_RESOURCES,
     TAGS,
@@ -130,6 +131,7 @@ from zenml.constants import (
 )
 from zenml.enums import (
     APITokenType,
+    ExecutionStatus,
     OAuthGrantTypes,
     RunWaitConditionStatus,
     StackDeploymentProvider,
@@ -2218,6 +2220,17 @@ class RestZenStore(BaseZenStore):
                 "include_full_metadata": include_full_metadata,
             },
         )
+
+    def get_run_status(self, run_id: UUID) -> ExecutionStatus:
+        """Gets the status of a pipeline run.
+
+        Args:
+            run_id: The ID of the pipeline run.
+
+        Returns:
+            The status of the pipeline run.
+        """
+        return ExecutionStatus(self.get(f"{RUNS}/{run_id}{STATUS}"))
 
     def list_runs(
         self,

@@ -22,7 +22,11 @@ from zenml.config.pipeline_run_configuration import (
     PipelineRunConfiguration,
     ReplayRunConfiguration,
 )
-from zenml.enums import RunWaitConditionStatus, StackDeploymentProvider
+from zenml.enums import (
+    ExecutionStatus,
+    RunWaitConditionStatus,
+    StackDeploymentProvider,
+)
 from zenml.models import (
     TRIGGER_RETURN_TYPE_UNION,
     APIKeyFilter,
@@ -1650,6 +1654,20 @@ class ZenStoreInterface(ResourcePoolsStoreInterface, ABC):
 
         Raises:
             KeyError: if the pipeline run doesn't exist.
+        """
+
+    @abstractmethod
+    def get_run_status(self, run_id: UUID) -> ExecutionStatus:
+        """Gets the status of a pipeline run.
+
+        Args:
+            run_id: The ID of the pipeline run.
+
+        Returns:
+            The status of the pipeline run.
+
+        Raises:
+            KeyError: If the pipeline run doesn't exist.
         """
 
     @abstractmethod
