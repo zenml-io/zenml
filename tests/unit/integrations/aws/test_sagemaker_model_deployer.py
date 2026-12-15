@@ -111,6 +111,59 @@ def test_endpoint_name_is_shared_by_services_of_a_model():
     assert other_service.endpoint_name == service.endpoint_name
 
 
+def test_service_uses_stored_model_deployer():
+    """Tests that a service uses the model deployer that deployed it."""
+    service = SagemakerDeploymentService(
+        uuid=uuid4(), config=SagemakerServiceConfig(model_name="model")
+    )
+    model_deployer = _model_deployer()
+
+    with (
+        patch(
+            "zenml.integrations.aws.services.sagemaker_deployment.Client"
+        ) as client,
+        patch(
+            "zenml.integrations.aws.services.sagemaker_deployment.StackComponent.from_model",
+            return_value=model_deployer,
+        ),
+        patch.object(
+            SagemakerModelDeployer, "get_active_model_deployer"
+        ) as get_active_model_deployer,
+    ):
+        client.return_value.get_service.return_value.model_deployer_id = (
+            model_deployer.id
+        )
+        assert service.model_deployer is model_deployer
+
+    get_component = client.return_value.get_stack_component
+    assert (
+        get_component.call_args.kwargs["name_id_or_prefix"]
+        == model_deployer.id
+    )
+    get_active_model_deployer.assert_not_called()
+
+
+def test_service_without_stored_model_deployer_uses_active_stack():
+    """Tests that a service falls back to the active model deployer."""
+    service = SagemakerDeploymentService(
+        uuid=uuid4(), config=SagemakerServiceConfig(model_name="model")
+    )
+    model_deployer = _model_deployer()
+
+    with (
+        patch(
+            "zenml.integrations.aws.services.sagemaker_deployment.Client"
+        ) as client,
+        patch.object(
+            SagemakerModelDeployer,
+            "get_active_model_deployer",
+            return_value=model_deployer,
+        ),
+    ):
+        client.return_value.get_service.return_value.model_deployer_id = None
+        assert service.model_deployer is model_deployer
+
+
 def test_resource_name_is_unique_per_service():
     """Tests that each service of an endpoint owns its resources."""
     service = _service(MagicMock())

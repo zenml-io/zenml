@@ -32,7 +32,8 @@ import boto3
 from botocore.exceptions import ClientError
 from pydantic import Field, PrivateAttr
 
-from zenml.enums import ServiceState
+from zenml.client import Client
+from zenml.enums import ServiceState, StackComponentType
 from zenml.logger import get_logger
 from zenml.models.v2.misc.service import ServiceType
 from zenml.services import ServiceStatus
@@ -45,6 +46,7 @@ from zenml.services.service_endpoint import (
     ServiceEndpointConfig,
     ServiceEndpointStatus,
 )
+from zenml.stack import StackComponent
 
 if TYPE_CHECKING:
     from zenml.integrations.aws.model_deployers import SagemakerModelDeployer
@@ -174,10 +176,20 @@ class SagemakerDeploymentService(BaseDeploymentService):
         )
 
         if self._model_deployer is None:
-            self._model_deployer = cast(
-                SagemakerModelDeployer,
-                SagemakerModelDeployer.get_active_model_deployer(),
-            )
+            client = Client()
+            model_deployer_id = client.get_service(self.uuid).model_deployer_id
+            if model_deployer_id:
+                model_deployer = StackComponent.from_model(
+                    client.get_stack_component(
+                        StackComponentType.MODEL_DEPLOYER,
+                        name_id_or_prefix=model_deployer_id,
+                    )
+                )
+            else:
+                model_deployer = (
+                    SagemakerModelDeployer.get_active_model_deployer()
+                )
+            self._model_deployer = cast(SagemakerModelDeployer, model_deployer)
 
         return self._model_deployer
 
