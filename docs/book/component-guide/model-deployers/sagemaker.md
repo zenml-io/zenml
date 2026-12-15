@@ -219,3 +219,119 @@ zenml model-deployer models logs <MODEL_SERVER_ID>
 ```
 
 For more information and a full list of configurable attributes of the SageMaker Model Deployer, check out the [SDK Docs](https://sdkdocs.zenml.io/latest/integration_code_docs/integrations-aws.html).
+
+## Required IAM Permissions
+
+Two identities need permissions: the execution role that SageMaker assumes, and the credentials that the model deployer uses.
+
+### Execution Role Permissions (for SageMaker endpoints)
+
+Attach this policy to the role that you pass as `role`:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::your-model-archive-bucket/*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::your-model-archive-bucket"
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "ecr:GetAuthorizationToken",
+        "ecr:BatchCheckLayerAvailability",
+        "ecr:GetDownloadUrlForLayer",
+        "ecr:BatchGetImage"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogGroup",
+        "logs:CreateLogStream",
+        "logs:DescribeLogStreams",
+        "logs:PutLogEvents",
+        "cloudwatch:PutMetricData"
+      ],
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+The trust policy of the role must allow `sagemaker.amazonaws.com` to assume it.
+
+### Client Permissions (for model deployer usage)
+
+Attach this policy to the identity of the linked AWS Service Connector, or to the default AWS credentials of the environment if no connector is linked:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": [
+        "sagemaker:CreateModel",
+        "sagemaker:DescribeModel",
+        "sagemaker:DeleteModel",
+        "sagemaker:CreateEndpointConfig",
+        "sagemaker:DescribeEndpointConfig",
+        "sagemaker:DeleteEndpointConfig",
+        "sagemaker:CreateEndpoint",
+        "sagemaker:DescribeEndpoint",
+        "sagemaker:UpdateEndpoint",
+        "sagemaker:DeleteEndpoint",
+        "sagemaker:InvokeEndpoint"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::ACCOUNT-ID:role/EXECUTION-ROLE-NAME",
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": "sagemaker.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "s3:PutObject",
+        "s3:AbortMultipartUpload"
+      ],
+      "Resource": "arn:aws:s3:::your-model-archive-bucket/*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::your-model-archive-bucket"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "logs:FilterLogEvents",
+      "Resource": "arn:aws:logs:REGION:ACCOUNT-ID:log-group:/aws/sagemaker/Endpoints/*"
+    },
+    {
+      "Effect": "Allow",
+      "Action": "ecr:DescribeRepositories",
+      "Resource": "*"
+    }
+  ]
+}
+```
+
+* The S3 permissions are only needed for the packaging steps. If you don't configure a `bucket` and the default SageMaker bucket does not exist yet, `s3:CreateBucket` is needed as well.
+* `ecr:DescribeRepositories` is only needed for the MLflow packaging step.
+
+Replace `REGION`, `ACCOUNT-ID`, `EXECUTION-ROLE-NAME` and `your-model-archive-bucket` with your actual values.
