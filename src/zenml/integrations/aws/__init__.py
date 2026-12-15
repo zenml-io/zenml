@@ -28,6 +28,7 @@ AWS_SECRET_MANAGER_FLAVOR = "aws"
 AWS_CONTAINER_REGISTRY_FLAVOR = "aws"
 AWS_SAGEMAKER_STEP_OPERATOR_FLAVOR = "sagemaker"
 AWS_SAGEMAKER_ORCHESTRATOR_FLAVOR = "sagemaker"
+AWS_SAGEMAKER_MODEL_DEPLOYER_FLAVOR = "sagemaker"
 AWS_DEPLOYER_FLAVOR = "aws"
 
 # Service connector constants
@@ -66,6 +67,7 @@ class AWSIntegration(Integration):
             AWSContainerRegistryFlavor,
             AWSDeployerFlavor,
             AWSImageBuilderFlavor,
+            SagemakerModelDeployerFlavor,
             SagemakerOrchestratorFlavor,
             SagemakerStepOperatorFlavor,
         )
@@ -76,4 +78,5 @@ class AWSIntegration(Integration):
             AWSImageBuilderFlavor,
             SagemakerStepOperatorFlavor,
             SagemakerOrchestratorFlavor,
+            SagemakerModelDeployerFlavor,
         ]
