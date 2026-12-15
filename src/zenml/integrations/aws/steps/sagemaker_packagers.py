@@ -125,7 +125,14 @@ def get_mlflow_input_schema(schema: "Schema") -> Optional[Dict[str, Any]]:
             properties[column.name]["type"] = MLFLOW_JSON_SCHEMA_TYPES[
                 column.type.name
             ]
-        if column.required:
+
+        # Older MLflow versions only have `optional`, or neither attribute.
+        if hasattr(column, "required"):
+            is_required = column.required
+        else:
+            is_required = not getattr(column, "optional", False)
+
+        if is_required:
             required.append(column.name)
 
     record_schema = {
@@ -351,7 +358,6 @@ def sagemaker_mlflow_packager_step(
     """
     import mlflow
     from mlflow.artifacts import download_artifacts
-    from mlflow.environment_variables import MLFLOW_DEPLOYMENT_FLAVOR_NAME
     from mlflow.models import Model
     from mlflow.models.container import SERVING_ENVIRONMENT
     from mlflow.sagemaker import (
@@ -393,7 +399,7 @@ def sagemaker_mlflow_packager_step(
     )
     image_uri = f"{repository['repositoryUri']}:{mlflow.version.VERSION}"
     environment = {
-        MLFLOW_DEPLOYMENT_FLAVOR_NAME.name: "python_function",
+        "MLFLOW_DEPLOYMENT_FLAVOR_NAME": "python_function",
         SERVING_ENVIRONMENT: SAGEMAKER_SERVING_ENVIRONMENT,
     }
 

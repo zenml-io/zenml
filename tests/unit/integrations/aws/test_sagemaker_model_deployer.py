@@ -15,6 +15,7 @@
 import json
 import os
 import tarfile
+from types import SimpleNamespace
 from typing import Any, Dict, List, Tuple
 from unittest.mock import MagicMock, patch
 from uuid import UUID, uuid4
@@ -954,3 +955,19 @@ def test_get_mlflow_input_schema():
         },
         "required": ["dataframe_records"],
     }
+
+
+def test_get_mlflow_input_schema_old_mlflow_versions():
+    """Tests the required columns for MLflow columns without `required`."""
+    schema = MagicMock(
+        inputs=[
+            SimpleNamespace(name="x", type=None),
+            SimpleNamespace(name="y", type=None, optional=False),
+            SimpleNamespace(name="z", type=None, optional=True),
+        ]
+    )
+
+    input_schema = sagemaker_packagers.get_mlflow_input_schema(schema)
+
+    records = input_schema["properties"]["dataframe_records"]
+    assert records["items"]["required"] == ["x", "y"]
