@@ -40,7 +40,10 @@ from zenml.services.container.container_service_endpoint import (
     ContainerServiceEndpoint,
     ContainerServiceEndpointConfig,
 )
-from zenml.services.service import BaseDeploymentService
+from zenml.services.service import (
+    BaseDeploymentService,
+    DeploymentServiceConfig,
+)
 from zenml.services.service_endpoint import ServiceEndpointProtocol
 from zenml.services.service_monitor import (
     HTTPEndpointHealthMonitor,
@@ -52,7 +55,9 @@ logger = get_logger(__name__)
 BENTOML_CONTAINER_DEPLOYMENT_SERVICE_NAME = "bentoml-container-deployment"
 
 
-class BentoMLContainerDeploymentConfig(ContainerServiceConfig):
+class BentoMLContainerDeploymentConfig(
+    ContainerServiceConfig, DeploymentServiceConfig
+):
     """BentoML container deployment configuration."""
 
     model_name: str

@@ -23,6 +23,7 @@ from zenml.constants import (
     ARTIFACTS,
     MODEL_VERSION_ARTIFACTS,
     MODEL_VERSION_PIPELINE_RUNS,
+    MODEL_VERSION_STAGE_TRANSITIONS,
     MODEL_VERSIONS,
     MODELS,
     RUNS,
@@ -38,6 +39,8 @@ from zenml.models import (
     ModelVersionPipelineRunResponse,
     ModelVersionRequest,
     ModelVersionResponse,
+    ModelVersionStageTransitionFilter,
+    ModelVersionStageTransitionResponse,
     ModelVersionUpdate,
 )
 from zenml.models.v2.base.page import Page
@@ -474,3 +477,58 @@ def delete_model_version_pipeline_run_link(
         model_version_id=model_version_id,
         model_version_pipeline_run_link_name_or_id=model_version_pipeline_run_link_name_or_id,
     )
+
+
+##################################
+# Model Version Stage Transitions
+##################################
+
+model_version_stage_transitions_router = APIRouter(
+    prefix=API + VERSION_1 + MODEL_VERSION_STAGE_TRANSITIONS,
+    tags=["model_version_stage_transitions"],
+    responses={401: error_response},
+)
+
+
+@model_version_stage_transitions_router.get(
+    "",
+    responses={401: error_response, 404: error_response, 422: error_response},
+)
+@async_fastapi_endpoint_wrapper(deduplicate=True)
+def list_model_version_stage_transitions(
+    model_version_stage_transition_filter_model: ModelVersionStageTransitionFilter = Depends(
+        make_dependable(ModelVersionStageTransitionFilter)
+    ),
+    hydrate: bool = False,
+    auth_context: AuthContext = Security(authorize),
+) -> Page[ModelVersionStageTransitionResponse]:
+    """Get model version stage transitions according to query filters.
+
+    Args:
+        model_version_stage_transition_filter_model: Filter model used for
+            pagination, sorting, filtering.
+        hydrate: Flag deciding whether to hydrate the output model(s)
+            by including metadata fields in the response.
+        auth_context: The authentication context.
+
+    Returns:
+        The model version stage transitions according to query filters.
+    """
+    set_filter_project_scope(model_version_stage_transition_filter_model)
+    assert isinstance(
+        model_version_stage_transition_filter_model.project, UUID
+    )
+
+    allowed_model_ids = get_allowed_resource_ids(
+        resource_type=ResourceType.MODEL,
+        project_id=model_version_stage_transition_filter_model.project,
+    )
+    model_version_stage_transition_filter_model.configure_rbac(
+        authenticated_user_id=auth_context.user.id,
+        model_id=allowed_model_ids,
+    )
+    stage_transitions = zen_store().list_model_version_stage_transitions(
+        model_version_stage_transition_filter_model=model_version_stage_transition_filter_model,
+        hydrate=hydrate,
+    )
+    return dehydrate_page(stage_transitions)

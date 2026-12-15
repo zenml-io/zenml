@@ -52,6 +52,10 @@ from zenml.models import (
     ModelVersionResponseBody,
     ModelVersionResponseMetadata,
     ModelVersionResponseResources,
+    ModelVersionStageTransitionResponse,
+    ModelVersionStageTransitionResponseBody,
+    ModelVersionStageTransitionResponseMetadata,
+    ModelVersionStageTransitionResponseResources,
     Page,
 )
 from zenml.utils.time_utils import utc_now
@@ -406,6 +410,9 @@ class ModelVersionSchema(NamedSchema, RunMetadataInterface, table=True):
     )
     pipeline_runs: List["PipelineRunSchema"] = Relationship(
         back_populates="model_version",
+        sa_relationship_kwargs={
+            "foreign_keys": "[PipelineRunSchema.model_version_id]"
+        },
     )
     step_runs: List["StepRunSchema"] = Relationship(
         back_populates="model_version"
@@ -421,6 +428,15 @@ class ModelVersionSchema(NamedSchema, RunMetadataInterface, table=True):
     # therefore unique) in case there is no producer run or the version is not
     # numeric.
     producer_run_id_if_numeric: UUID
+
+    producer_run_id: Optional[UUID] = build_foreign_key_field(
+        source=__tablename__,
+        target=PipelineRunSchema.__tablename__,
+        source_column="producer_run_id",
+        target_column="id",
+        ondelete="SET NULL",
+        nullable=True,
+    )
 
     # Needed for cascade deletion behavior
     artifact_links: List["ModelVersionArtifactSchema"] = Relationship(
@@ -513,6 +529,7 @@ class ModelVersionSchema(NamedSchema, RunMetadataInterface, table=True):
             producer_run_id_if_numeric=producer_run_id
             if (producer_run_id and is_numeric)
             else id_,
+            producer_run_id=producer_run_id,
         )
 
     def to_model(
@@ -566,6 +583,7 @@ class ModelVersionSchema(NamedSchema, RunMetadataInterface, table=True):
             stage=self.stage,
             number=self.number,
             model=self.model.to_model(),
+            producer_run_id=self.producer_run_id,
         )
 
         return ModelVersionResponse(
@@ -759,4 +777,130 @@ class ModelVersionPipelineRunSchema(BaseSchema, table=True):
                 pipeline_run=self.pipeline_run.to_model(),
             ),
             metadata=BaseResponseMetadata() if include_metadata else None,
+        )
+
+
+class ModelVersionStageTransitionSchema(BaseSchema, table=True):
+    """SQL Model for model version stage transitions."""
+
+    __tablename__ = "model_version_stage_transition"
+
+    project_id: UUID = build_foreign_key_field(
+        source=__tablename__,
+        target=ProjectSchema.__tablename__,
+        source_column="project_id",
+        target_column="id",
+        ondelete="CASCADE",
+        nullable=False,
+    )
+    user_id: Optional[UUID] = build_foreign_key_field(
+        source=__tablename__,
+        target=UserSchema.__tablename__,
+        source_column="user_id",
+        target_column="id",
+        ondelete="SET NULL",
+        nullable=True,
+    )
+    user: Optional["UserSchema"] = Relationship()
+    model_id: UUID = build_foreign_key_field(
+        source=__tablename__,
+        target=ModelSchema.__tablename__,
+        source_column="model_id",
+        target_column="id",
+        ondelete="CASCADE",
+        nullable=False,
+    )
+    model_version_id: UUID = build_foreign_key_field(
+        source=__tablename__,
+        target=ModelVersionSchema.__tablename__,
+        source_column="model_version_id",
+        target_column="id",
+        ondelete="CASCADE",
+        nullable=False,
+    )
+    replaced_model_version_id: Optional[UUID] = build_foreign_key_field(
+        source=__tablename__,
+        target=ModelVersionSchema.__tablename__,
+        source_column="replaced_model_version_id",
+        target_column="id",
+        ondelete="SET NULL",
+        nullable=True,
+        custom_constraint_name="fk_model_version_stage_transition_replaced_model_version_id",
+    )
+    from_stage: Optional[str] = Field(sa_column=Column(TEXT, nullable=True))
+    to_stage: Optional[str] = Field(sa_column=Column(TEXT, nullable=True))
+
+    model_config = ConfigDict(protected_namespaces=())  # type: ignore[assignment]
+
+    @classmethod
+    def get_query_options(
+        cls,
+        include_metadata: bool = False,
+        include_resources: bool = False,
+        **kwargs: Any,
+    ) -> Sequence[ExecutableOption]:
+        """Get the query options for the schema.
+
+        Args:
+            include_metadata: Whether metadata will be included when converting
+                the schema to a model.
+            include_resources: Whether resources will be included when
+                converting the schema to a model.
+            **kwargs: Keyword arguments to allow schema specific logic
+
+        Returns:
+            A list of query options.
+        """
+        options = []
+
+        if include_resources:
+            options.append(
+                joinedload(jl_arg(ModelVersionStageTransitionSchema.user))
+            )
+
+        return options
+
+    def to_model(
+        self,
+        include_metadata: bool = False,
+        include_resources: bool = False,
+        **kwargs: Any,
+    ) -> ModelVersionStageTransitionResponse:
+        """Convert a `ModelVersionStageTransitionSchema` to a `ModelVersionStageTransitionResponse`.
+
+        Args:
+            include_metadata: Whether the metadata will be filled.
+            include_resources: Whether the resources will be filled.
+            **kwargs: Keyword arguments to allow schema specific logic
+
+        Returns:
+            The created `ModelVersionStageTransitionResponse`.
+        """
+        body = ModelVersionStageTransitionResponseBody(
+            user_id=self.user_id,
+            project_id=self.project_id,
+            created=self.created,
+            updated=self.updated,
+            model_id=self.model_id,
+            model_version_id=self.model_version_id,
+            from_stage=self.from_stage,
+            to_stage=self.to_stage,
+            replaced_model_version_id=self.replaced_model_version_id,
+        )
+
+        metadata = None
+        if include_metadata:
+            metadata = ModelVersionStageTransitionResponseMetadata()
+
+        resources = None
+        if include_resources:
+            resources = ModelVersionStageTransitionResponseResources(
+                user=self.user.to_model() if self.user else None,
+            )
+
+        return ModelVersionStageTransitionResponse(
+            id=self.id,
+            body=body,
+            metadata=metadata,
+            resources=resources,
         )

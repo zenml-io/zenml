@@ -121,6 +121,7 @@ class VLLMModelDeployer(BaseModelDeployer):
         id: UUID,
         config: ServiceConfig,
         timeout: int = DEFAULT_SERVICE_START_STOP_TIMEOUT,
+        continuous_deployment_mode: bool = False,
     ) -> BaseService:
         """Create a new vLLM deployment service or update an existing one.
 
@@ -157,6 +158,8 @@ class VLLMModelDeployer(BaseModelDeployer):
                 to be provisioned and successfully started or updated. If set
                 to 0, the method will return immediately after the vLLM
                 server is provisioned, without waiting for it to fully start.
+            continuous_deployment_mode: Whether the model is deployed in
+                continuous deployment mode.
 
         Returns:
             The ZenML vLLM deployment service object that can be used to

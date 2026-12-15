@@ -159,6 +159,13 @@ class ServiceConfig(BaseTypedModel):
         return labels
 
 
+class DeploymentServiceConfig(ServiceConfig):
+    """Deployment service configuration."""
+
+    input_schema: Optional[Dict[str, Any]] = None
+    output_schema: Optional[Dict[str, Any]] = None
+
+
 class BaseService(BaseTypedModel):
     """Base service class.
 

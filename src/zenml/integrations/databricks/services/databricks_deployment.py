@@ -41,7 +41,10 @@ from zenml.integrations.databricks.utils.databricks_utils import (
 from zenml.logger import get_logger
 from zenml.models.v2.misc.service import ServiceType
 from zenml.services import ServiceStatus
-from zenml.services.service import BaseDeploymentService, ServiceConfig
+from zenml.services.service import (
+    BaseDeploymentService,
+    DeploymentServiceConfig,
+)
 
 logger = get_logger(__name__)
 
@@ -53,7 +56,9 @@ POLLING_TIMEOUT = 1200
 UUID_SLICE_LENGTH: int = 8
 
 
-class DatabricksDeploymentConfig(DatabricksBaseConfig, ServiceConfig):
+class DatabricksDeploymentConfig(
+    DatabricksBaseConfig, DeploymentServiceConfig
+):
     """Databricks service configurations."""
 
     model_uri: Optional[str] = Field(

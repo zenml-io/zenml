@@ -147,6 +147,7 @@ def mlflow_model_deployer_step(
                 replace=True,
                 config=predictor_cfg,
                 timeout=timeout,
+                artifact_version_id=model.id,
                 service_type=MLFlowDeploymentService.SERVICE_TYPE,
             ),
         )

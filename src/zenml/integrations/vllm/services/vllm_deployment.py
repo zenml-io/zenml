@@ -29,7 +29,10 @@ from zenml.services import (
     LocalDaemonServiceEndpointConfig,
     ServiceEndpointProtocol,
 )
-from zenml.services.service import BaseDeploymentService
+from zenml.services.service import (
+    BaseDeploymentService,
+    DeploymentServiceConfig,
+)
 
 logger = get_logger(__name__)
 
@@ -71,7 +74,7 @@ class VLLMDeploymentEndpoint(LocalDaemonServiceEndpoint):
         return os.path.join(uri, self.config.prediction_url_path)
 
 
-class VLLMServiceConfig(LocalDaemonServiceConfig):
+class VLLMServiceConfig(LocalDaemonServiceConfig, DeploymentServiceConfig):
     """vLLM service configurations."""
 
     model: str

@@ -14,6 +14,7 @@
 """Base class for all ZenML model deployers."""
 
 import contextlib
+import inspect
 from abc import ABC, abstractmethod
 from typing import (
     Any,
@@ -130,6 +131,7 @@ class BaseModelDeployer(StackComponent, ABC):
         replace: bool = False,
         continuous_deployment_mode: bool = False,
         timeout: int = DEFAULT_DEPLOYMENT_START_STOP_TIMEOUT,
+        artifact_version_id: Optional[UUID] = None,
     ) -> BaseService:
         """Deploy a model.
 
@@ -161,6 +163,8 @@ class BaseModelDeployer(StackComponent, ABC):
                 to start serving the model.
             service_type: The type of the service to deploy. If not provided,
                 the default service type of the model deployer will be used.
+            artifact_version_id: The ID of the artifact version that the
+                service serves.
 
         Raises:
             RuntimeError: if the model deployment fails.
@@ -170,6 +174,7 @@ class BaseModelDeployer(StackComponent, ABC):
         """
         # Instantiate the client
         client = Client()
+        previous_service_id = None
         if not continuous_deployment_mode:
             # Find existing model server
             services = self.find_model_server(
@@ -193,8 +198,8 @@ class BaseModelDeployer(StackComponent, ABC):
                 logger.info(
                     f"Existing model server found for {config.pipeline_name} and {config.pipeline_step_name}, since continuous deployment mode is enabled, replacing the existing service named {services[0].config.service_name}."
                 )
-                service = services[0]
-                self.delete_model_server(service.uuid)
+                previous_service_id = self.prepare_replacement(services)
+
         logger.info(
             f"Deploying model server for {config.model_name} with the following configuration: {config.model_dump()}"
         )
@@ -204,12 +209,20 @@ class BaseModelDeployer(StackComponent, ABC):
             model_version_id=get_model_version_id_if_exists(
                 config.model_name, config.model_version
             ),
+            pipeline_run_id=get_pipeline_run_id_if_in_step(),
+            artifact_version_id=artifact_version_id,
+            model_deployer_id=self.id,
+            previous_service_id=previous_service_id,
         )
+        kwargs: Dict[str, Any] = {}
+        if self._accepts_continuous_deployment_mode():
+            kwargs["continuous_deployment_mode"] = continuous_deployment_mode
         try:
             service = self.perform_deploy_model(
                 id=service_response.id,
                 config=config,
                 timeout=timeout,
+                **kwargs,
             )
         except Exception as e:
             client.delete_service(service_response.id)
@@ -230,7 +243,46 @@ class BaseModelDeployer(StackComponent, ABC):
             prediction_url=service.get_prediction_url(),
             health_check_url=service.get_healthcheck_url(),
         )
+        if services:
+            self.finish_replacement(services)
         return service
+
+    def prepare_replacement(
+        self, services: List[BaseService]
+    ) -> Optional[UUID]:
+        """Prepare replacing model servers before the new one is deployed.
+
+        Args:
+            services: Existing model servers of the same pipeline, step and
+                model.
+
+        Returns:
+            The ID of the model server to link as the replaced one.
+        """
+        self.delete_model_server(services[0].uuid)
+        return None
+
+    def finish_replacement(self, services: List[BaseService]) -> None:
+        """Finish replacing model servers after the new one is deployed.
+
+        Args:
+            services: Existing model servers of the same pipeline, step and
+                model.
+        """
+
+    def _accepts_continuous_deployment_mode(self) -> bool:
+        """Whether `perform_deploy_model` accepts the continuous deployment mode.
+
+        Returns:
+            Whether `perform_deploy_model` accepts the continuous deployment
+            mode.
+        """
+        # Custom model deployers might implement the method without the argument.
+        parameters = inspect.signature(self.perform_deploy_model).parameters
+        return "continuous_deployment_mode" in parameters or any(
+            parameter.kind is inspect.Parameter.VAR_KEYWORD
+            for parameter in parameters.values()
+        )
 
     @abstractmethod
     def perform_deploy_model(
@@ -238,6 +290,7 @@ class BaseModelDeployer(StackComponent, ABC):
         id: UUID,
         config: ServiceConfig,
         timeout: int = DEFAULT_DEPLOYMENT_START_STOP_TIMEOUT,
+        continuous_deployment_mode: bool = False,
     ) -> BaseService:
         """Abstract method to deploy a model.
 
@@ -259,6 +312,8 @@ class BaseModelDeployer(StackComponent, ABC):
                 name, the model name, the model uri, the model type etc.
             timeout: The maximum time in seconds to wait for the model server
                 to start serving the model.
+            continuous_deployment_mode: Whether the model is deployed in
+                continuous deployment mode.
 
         Returns:
             The deployment Service object.
@@ -618,4 +673,17 @@ def get_model_version_id_if_exists(
                 model_name_or_id=model_name,
                 model_version_name_or_number_or_id=model_version,
             ).id
+    return None
+
+
+def get_pipeline_run_id_if_in_step() -> Optional[UUID]:
+    """Get the pipeline run id if called from inside a step.
+
+    Returns:
+        The pipeline run id if called from inside a step.
+    """
+    from zenml.steps.step_context import StepContext
+
+    if step_context := StepContext.get():
+        return step_context.pipeline_run.id
     return None
