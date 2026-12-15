@@ -1,0 +1,2264 @@
+<!doctype html>
+<html lang="en" data-app="kaizen">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="color-scheme" content="light dark" />
+<title>ZenML Run DAG Inspector</title>
+<style>
+  /* ZenML Labs theme: light ground, candlelit-stone dark. */
+  html[data-app="kaizen"] {
+    color-scheme: light;
+    --sans: "Rethink Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+    --ground: #F6F3EE; --card: #FFFFFF; --subtle: #FBFAF7; --muted: #F1EEE8;
+    --accent: #EFEBE4; --selected: #F7F8F3;
+    --ink: #413D37; --ink-muted: #6E6055; --ink-soft: #7C7368; --ink-tertiary: #8A7E72;
+    --ink-faint: #B5ACA0; --keycap: #5F574E;
+    --border: #E9E4DC; --input: #DCD7CF; --connector: #CFC8BE;
+    --primary: #5D7545; --primary-text: #5D7545; --primary-wash: #F3F6EE;
+    --primary-muted: #E7ECDF; --primary-border: #9DAE89;
+    --btn: #413D37; --btn-ink: #F6F3EE;
+    --ok: #308639; --ok-text: #157123; --ok-muted: #E7ECDF; --ok-mark: #2A9D3F;
+    --run: #5D7545; --run-text: #5D7545; --run-muted: #F3F6EE;
+    --queue: #006174; --queue-text: #006174; --queue-muted: rgba(0, 97, 116, 0.10);
+    --warn: #B07A1F; --warn-text: #8A5E14; --warn-muted: #FBF4E6;
+    --bad: #A33A3C; --bad-text: #A33A3C; --bad-muted: #F6ECE9; --bad-mark: #A33A3C; --bad-edge: #C9696A;
+    --neutral: #7C7368; --neutral-muted: #F1EEE8;
+    --edge: #8A7E72; --edge-sel: #5D7545;
+    --mark-tile: #F3F6EE; --mark-ink: #3C4C38;
+    --t-data: #8A5E14; --t-model: #B65916; --t-schema: #5F574E; --t-analysis: #157A8E;
+    --t-stats: #A5277B; --t-service: #4E6B3E; --t-other: #7255AE; --t-unknown: #B5ACA0;
+    --pop-shadow: 0 8px 24px rgba(65, 61, 55, 0.12), 0 1px 3px rgba(65, 61, 55, 0.08);
+  }
+  html[data-app="kaizen"][data-theme="dark"] {
+    color-scheme: dark;
+    --ground: #1C1A17; --card: #24211D; --subtle: #201E1A; --muted: #2E2A25;
+    --accent: #2E2A25; --selected: #2E2A25;
+    --ink: #F6F3EE; --ink-muted: #B5ACA0; --ink-soft: #B5ACA0; --ink-tertiary: #8A7E72;
+    --ink-faint: #5F574E; --keycap: #E9E4DC;
+    --border: #35302A; --input: #423C35; --connector: #4E483F;
+    --primary-text: #9DAE89; --primary-wash: #2B2B22; --primary-muted: #2F3A26; --primary-border: #3E472F;
+    --btn: #F6F3EE; --btn-ink: #1C1A17;
+    --ok-text: #9DAE89; --ok-muted: rgba(48, 134, 57, 0.14); --ok-mark: #48B95B;
+    --run-text: #9DAE89; --run-muted: #2B2B22;
+    --queue-text: #CDEDF5; --queue-muted: rgba(0, 97, 116, 0.28);
+    --warn-text: #D9B577; --warn-muted: #3A2F1C;
+    --bad-text: #C9696A; --bad-muted: #382522; --bad-mark: #C9696A;
+    --neutral: #B5ACA0; --neutral-muted: #2E2A25;
+    --edge-sel: #9DAE89;
+    --mark-tile: #2F3A26; --mark-ink: #9DAE89;
+    --t-data: #D9B577; --t-model: #F3934F; --t-schema: #E9E4DC; --t-analysis: #81CBD9;
+    --t-stats: #E160B6; --t-service: #9AAD82; --t-other: #A994D4; --t-unknown: #5F574E;
+    --pop-shadow: 0 8px 24px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.3);
+  }
+  @media (prefers-color-scheme: dark) {
+    html[data-app="kaizen"]:not([data-theme="light"]) {
+      color-scheme: dark;
+      --ground: #1C1A17; --card: #24211D; --subtle: #201E1A; --muted: #2E2A25;
+      --accent: #2E2A25; --selected: #2E2A25;
+      --ink: #F6F3EE; --ink-muted: #B5ACA0; --ink-soft: #B5ACA0; --ink-tertiary: #8A7E72;
+      --ink-faint: #5F574E; --keycap: #E9E4DC;
+      --border: #35302A; --input: #423C35; --connector: #4E483F;
+      --primary-text: #9DAE89; --primary-wash: #2B2B22; --primary-muted: #2F3A26; --primary-border: #3E472F;
+      --btn: #F6F3EE; --btn-ink: #1C1A17;
+      --ok-text: #9DAE89; --ok-muted: rgba(48, 134, 57, 0.14); --ok-mark: #48B95B;
+      --run-text: #9DAE89; --run-muted: #2B2B22;
+      --queue-text: #CDEDF5; --queue-muted: rgba(0, 97, 116, 0.28);
+      --warn-text: #D9B577; --warn-muted: #3A2F1C;
+      --bad-text: #C9696A; --bad-muted: #382522; --bad-mark: #C9696A;
+      --neutral: #B5ACA0; --neutral-muted: #2E2A25;
+      --edge-sel: #9DAE89;
+      --mark-tile: #2F3A26; --mark-ink: #9DAE89;
+      --t-data: #D9B577; --t-model: #F3934F; --t-schema: #E9E4DC; --t-analysis: #81CBD9;
+      --t-stats: #E160B6; --t-service: #9AAD82; --t-other: #A994D4; --t-unknown: #5F574E;
+      --pop-shadow: 0 8px 24px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.3);
+    }
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--ground); color: var(--ink);
+    font-family: var(--sans); font-size: 14px; line-height: 20px; font-weight: 400;
+    font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased;
+  }
+  button, input { font: inherit; color: inherit; }
+  [hidden] { display: none !important; }
+  .mono { font-family: var(--mono); }
+  .ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .muted { color: var(--ink-muted); }
+  .faint { color: var(--ink-tertiary); }
+  .ic { flex: none; display: block; }
+  :focus-visible { outline: 2px solid var(--primary-border); outline-offset: 1px; }
+
+  /* Controls */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    height: 28px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--input);
+    background: var(--card); color: var(--ink); font-size: 12px; font-weight: 500;
+    cursor: pointer; white-space: nowrap; transition: background-color .12s, border-color .12s;
+  }
+  .btn:hover { background: var(--muted); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .btn-primary { background: var(--btn); color: var(--btn-ink); border-color: var(--btn); }
+  .btn-primary:hover { background: var(--btn); opacity: .9; }
+  .btn-ghost { background: transparent; border-color: transparent; color: var(--ink-muted); }
+  .btn-ghost:hover { background: var(--muted); color: var(--ink); }
+  .btn-icon { width: 28px; padding: 0; }
+  .btn-sm { height: 24px; padding: 0 8px; border-radius: 4px; gap: 4px; }
+  .btn-sm.btn-icon { width: 24px; padding: 0; }
+  .seg {
+    display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px;
+    background: var(--muted); border: 1px solid var(--border);
+  }
+  .seg button {
+    display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 10px;
+    border: 1px solid transparent; border-radius: 4px; background: transparent;
+    color: var(--ink-muted); font-size: 12px; font-weight: 500; cursor: pointer;
+  }
+  .seg button:hover { color: var(--ink); }
+  .seg button[aria-pressed="true"] { background: var(--card); color: var(--ink); border-color: var(--border); }
+  .input {
+    height: 28px; padding: 0 10px; border: 1px solid var(--input); border-radius: 8px;
+    background: var(--card); color: var(--ink); font-size: 12px; outline: none;
+  }
+  .input:focus { border-color: var(--primary-border); }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px;
+    border-radius: 9999px; border: 1px solid var(--border); background: var(--subtle);
+    font-size: 12px; color: var(--ink-muted); max-width: 220px; min-width: 0;
+  }
+  .pill .k { color: var(--ink-tertiary); flex: none; }
+  .pill .v { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px;
+    border-radius: 4px; background: var(--muted); color: var(--ink-muted);
+    font-size: 10px; font-weight: 500; white-space: nowrap;
+  }
+  .chip.ok { background: var(--ok-muted); color: var(--ok-text); }
+  .chip.warn { background: var(--warn-muted); color: var(--warn-text); }
+  .chip.bad { background: var(--bad-muted); color: var(--bad-text); }
+  .chip.sage { background: var(--primary-wash); color: var(--primary-text); }
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px;
+    border-radius: 9999px; font-size: 12px; font-weight: 500; white-space: nowrap;
+  }
+  .badge .dot { width: 6px; height: 6px; border-radius: 9999px; background: currentColor; }
+  .s-completed { color: var(--ok-text); background: var(--ok-muted); }
+  .s-failed { color: var(--bad-text); background: var(--bad-muted); }
+  .s-running { color: var(--run-text); background: var(--run-muted); }
+  .s-running .dot { animation: pulse 1.4s ease-in-out infinite; }
+  .s-queued { color: var(--queue-text); background: var(--queue-muted); }
+  .s-warn { color: var(--warn-text); background: var(--warn-muted); }
+  .s-neutral { color: var(--neutral); background: var(--neutral-muted); }
+  .sdot { flex: none; width: 8px; height: 8px; border-radius: 9999px; }
+  .sdot.s-completed { background: var(--ok-mark); }
+  .sdot.s-failed { background: var(--bad-mark); }
+  .sdot.s-running { background: var(--run); }
+  .sdot.s-queued { background: var(--queue); }
+  .sdot.s-warn { background: var(--warn); }
+  .sdot.s-neutral { background: var(--neutral); }
+  .popover {
+    position: absolute; z-index: 30; background: var(--card); border: 1px solid var(--border);
+    border-radius: 12px; box-shadow: var(--pop-shadow);
+  }
+  .spin { animation: spin .9s linear infinite; transform-origin: 50% 50%; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes pulse { 50% { opacity: .35; } }
+
+  /* Top bar */
+  .topbar {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px;
+    padding: 10px 16px; background: var(--card); border-bottom: 1px solid var(--border);
+  }
+  .brand { display: flex; align-items: center; gap: 8px; flex: none; }
+  .brand-title { font-size: 14px; font-weight: 600; white-space: nowrap; }
+  .run-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+  .total { font-size: 12px; color: var(--ink-muted); display: inline-flex; align-items: center; gap: 4px; }
+  .spacer { flex: 1; }
+  .tools { display: flex; align-items: center; gap: 8px; flex: none; margin-left: auto; }
+  .preview-chip { height: 22px; }
+
+  /* Run picker */
+  .picker { position: relative; min-width: 0; }
+  .picker-btn { width: 260px; max-width: 100%; justify-content: space-between; padding: 0 8px 0 10px; }
+  .picker-btn .label { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .picker-btn .mono { font-size: 12px; }
+  .picker-pop { top: 34px; left: 0; width: 400px; max-width: calc(100vw - 32px); overflow: hidden; }
+  .picker-search { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); color: var(--ink-tertiary); }
+  .picker-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font-size: 12px; color: var(--ink); }
+  .picker-list { max-height: 320px; overflow: auto; padding: 4px; }
+  .picker-item {
+    display: grid; grid-template-columns: 8px 1fr auto; align-items: center; gap: 2px 10px;
+    width: 100%; padding: 6px 8px; border: 0; border-radius: 8px; background: transparent;
+    text-align: left; cursor: pointer;
+  }
+  .picker-item:hover { background: var(--muted); }
+  .picker-item[aria-selected="true"] { background: var(--selected); }
+  .picker-item .rn { font-family: var(--mono); font-size: 12px; color: var(--ink); }
+  .picker-item .rd { font-size: 10px; color: var(--ink-tertiary); }
+  .picker-item .rm { grid-column: 2 / 4; font-size: 10px; color: var(--ink-tertiary); }
+  .picker-empty { padding: 16px; font-size: 12px; color: var(--ink-tertiary); text-align: center; }
+
+  /* Body: stage + push drawer */
+  .body { position: relative; display: flex; height: 600px; min-height: 0; }
+  .stage { position: relative; flex: 1; min-width: 0; background: var(--subtle); overflow: hidden; }
+  .canvas {
+    position: absolute; inset: 0; cursor: grab; touch-action: none; user-select: none;
+    background-image: radial-gradient(circle, var(--connector) 1px, transparent 1.2px);
+    background-size: 20px 20px;
+  }
+  .canvas.dragging { cursor: grabbing; }
+  .world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  .edges { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+  .edge { fill: none; stroke: var(--edge); stroke-width: 1; }
+  .edge.into-running { stroke: var(--run); stroke-dasharray: 4 4; animation: dash .9s linear infinite; }
+  .edge.into-failed { stroke: var(--bad-edge); stroke-width: 1.5; }
+  .edge.dim { opacity: .55; }
+  .edge.is-selected { stroke: var(--edge-sel); stroke-width: 2; opacity: 1; }
+  @keyframes dash { to { stroke-dashoffset: -8; } }
+
+  .node { position: absolute; }
+  .step {
+    display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--card); cursor: pointer; overflow: hidden;
+    transition: border-color .12s, background-color .12s, opacity .12s;
+  }
+  .step:hover { border-color: var(--primary-border); }
+  .step .head { display: flex; align-items: center; gap: 8px; height: 38px; flex: none; padding: 0 10px 0 7px; }
+  .step .name { flex: 1; min-width: 0; font-family: var(--mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .step .dur { flex: none; font-size: 10px; color: var(--ink-tertiary); }
+  .step.pending { border-style: dashed; }
+  .step.dim { opacity: .55; }
+  .step.failed { border-color: color-mix(in srgb, var(--bad) 40%, var(--border)); }
+  .step.is-selected {
+    background: var(--selected); border-color: var(--primary);
+    outline: 1px solid var(--primary); outline-offset: -3px; opacity: 1;
+  }
+  .step .sweep { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; overflow: hidden; }
+  .step .sweep::after {
+    content: ""; position: absolute; top: 0; bottom: 0; width: 40%;
+    background: var(--run); animation: sweep 1.4s ease-in-out infinite;
+  }
+  @keyframes sweep { from { left: -40%; } to { left: 100%; } }
+  .fail-body { display: flex; flex-direction: column; gap: 8px; padding: 0 10px 10px 39px; }
+  .fail-msg {
+    margin: 0; font-size: 12px; line-height: 16px; color: var(--bad-text);
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .fail-actions { display: flex; gap: 6px; }
+  .tile { flex: none; display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 4px; }
+  .tile.sm { width: 20px; height: 20px; }
+  .tile-completed { background: var(--ok-muted); color: var(--ok-mark); }
+  .tile-failed { background: var(--bad-muted); color: var(--bad-mark); }
+  .tile-running { background: var(--run-muted); color: var(--run-text); }
+  .tile-queued { background: var(--queue-muted); color: var(--queue-text); }
+  .tile-warn { background: var(--warn-muted); color: var(--warn-text); }
+  .tile-neutral { background: var(--neutral-muted); color: var(--neutral); }
+  .artifact {
+    display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 3px;
+    border-radius: 9999px; border: 1px solid var(--border); background: var(--card);
+    cursor: pointer; font-family: var(--mono); font-size: 12px; color: var(--ink);
+    transition: border-color .12s, background-color .12s;
+  }
+  .artifact:hover { border-color: var(--primary-border); }
+  .artifact.is-selected { border-color: var(--primary); background: var(--selected); }
+  .artifact .aname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .amark {
+    flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px;
+    border-radius: 9999px; color: var(--tc); background: color-mix(in srgb, var(--tc) 15%, transparent);
+  }
+  .t-data { --tc: var(--t-data); } .t-model { --tc: var(--t-model); } .t-schema { --tc: var(--t-schema); }
+  .t-analysis { --tc: var(--t-analysis); } .t-stats { --tc: var(--t-stats); } .t-service { --tc: var(--t-service); }
+  .t-other { --tc: var(--t-other); } .t-unknown { --tc: var(--t-unknown); }
+
+  .ctl {
+    position: absolute; z-index: 5; display: flex; align-items: center; gap: 2px; padding: 2px;
+    background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+  }
+  .ctl-zoom { right: 12px; bottom: 12px; }
+  .ctl-legend { left: 12px; bottom: 12px; }
+  .zoom-val { min-width: 44px; text-align: center; font-size: 12px; color: var(--ink-muted); }
+  .legend-pop { left: 12px; bottom: 50px; width: 220px; padding: 8px; }
+  .legend-row { display: flex; align-items: center; gap: 8px; padding: 4px 6px; font-size: 12px; }
+  .legend-title { padding: 4px 6px 6px; font-size: 10px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-tertiary); }
+
+  .overlay { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; z-index: 8; background: var(--subtle); }
+  .state-card { max-width: 440px; display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
+  .state-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: var(--muted); color: var(--ink-muted); margin-bottom: 4px; }
+  .state-icon.bad { background: var(--bad-muted); color: var(--bad-text); }
+  .state-title { font-size: 16px; font-weight: 600; line-height: 24px; }
+  .state-text { font-size: 12px; line-height: 18px; color: var(--ink-muted); }
+  .state-text code { font-family: var(--mono); font-size: 12px; padding: 1px 4px; border-radius: 4px; background: var(--muted); }
+
+  /* Timeline */
+  .timeline { position: absolute; inset: 0; overflow: auto; padding: 16px; }
+  .tl { min-width: 560px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); overflow: hidden; }
+  .tl-head, .tl-row { display: grid; grid-template-columns: 220px 1fr 72px; align-items: center; }
+  .tl-head { height: 32px; border-bottom: 1px solid var(--border); font-size: 10px; color: var(--ink-tertiary); }
+  .tl-head .h { padding: 0 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+  .tl-axis { position: relative; height: 100%; }
+  .tl-tick { position: absolute; top: 0; bottom: 0; padding-left: 4px; line-height: 32px; border-left: 1px dashed var(--border); white-space: nowrap; }
+  .tl-body { position: relative; }
+  .tl-grid { position: absolute; top: 0; bottom: 0; left: 220px; right: 72px; pointer-events: none; }
+  .tl-grid span { position: absolute; top: 0; bottom: 0; border-left: 1px dashed var(--border); }
+  .tl-row { position: relative; height: 36px; border-bottom: 1px solid var(--border); cursor: pointer; }
+  .tl-row:last-child { border-bottom: 0; }
+  .tl-row:hover { background: var(--subtle); }
+  .tl-row.is-selected { background: var(--selected); }
+  .tl-row.dim { opacity: .55; }
+  .tl-name { display: flex; align-items: center; gap: 8px; padding: 0 12px; font-family: var(--mono); font-size: 12px; min-width: 0; }
+  .tl-track { position: relative; height: 100%; }
+  .tl-bar { position: absolute; top: 11px; height: 14px; border-radius: 4px; min-width: 3px; overflow: hidden; }
+  .bar-completed { background: var(--ok); }
+  .bar-failed { background: var(--bad); }
+  .bar-running { background: var(--run); }
+  .bar-running::after { content: ""; position: absolute; top: 0; bottom: 0; width: 40%; background: rgba(255, 255, 255, .35); animation: sweep 1.4s ease-in-out infinite; }
+  .bar-queued { background: var(--queue); }
+  .bar-warn { background: var(--warn); }
+  .bar-neutral { background: color-mix(in srgb, var(--neutral) 35%, transparent); border: 1px dashed var(--neutral); }
+  .tl-off { position: absolute; top: 9px; font-size: 10px; line-height: 18px; color: var(--ink-tertiary); white-space: nowrap; }
+  .tl-meta { padding-right: 12px; text-align: right; font-size: 12px; color: var(--ink-muted); }
+  .tl-skip { position: absolute; left: 8px; top: 9px; font-size: 10px; line-height: 18px; color: var(--ink-tertiary); }
+
+  /* Drawer */
+  .drawer { flex: none; width: 400px; display: flex; flex-direction: column; min-height: 0; background: var(--card); border-left: 1px solid var(--border); }
+  .dh { display: flex; align-items: flex-start; gap: 10px; padding: 12px 12px 12px 16px; border-bottom: 1px solid var(--border); }
+  .dh-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .dh-title { font-family: var(--mono); font-size: 14px; line-height: 20px; font-weight: 500; overflow-wrap: anywhere; }
+  .dh-sub { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 12px; color: var(--ink-tertiary); }
+  .back { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; font-size: 12px; color: var(--primary-text); cursor: pointer; }
+  .tabs { display: flex; gap: 4px; padding: 0 12px; border-bottom: 1px solid var(--border); }
+  .tab { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 8px; border: 0; background: none; font-size: 12px; font-weight: 500; color: var(--ink-muted); cursor: pointer; }
+  .tab:hover { color: var(--ink); }
+  .tab:disabled { opacity: .45; cursor: default; }
+  .tab[aria-selected="true"] { color: var(--ink); }
+  .tab[aria-selected="true"]::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px; border-radius: 9999px; background: var(--ink); }
+  .tab .count { font-size: 10px; color: var(--ink-tertiary); }
+  .dbody { flex: 1; min-height: 0; overflow: auto; padding: 16px; display: flex; flex-direction: column; gap: 20px; }
+  .dbody.flush { padding: 0; gap: 0; }
+  .dbody:not(.flush) > * { flex: none; }
+  .sec-title { margin: 0 0 8px; font-size: 10px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-tertiary); display: flex; align-items: center; gap: 6px; }
+  .kv { display: grid; grid-template-columns: 104px 1fr; gap: 8px 12px; margin: 0; font-size: 12px; line-height: 18px; }
+  .kv dt { color: var(--ink-tertiary); }
+  .kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+  .copyable { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+  .copy-btn { display: inline-grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--ink-tertiary); cursor: pointer; flex: none; }
+  .copy-btn:hover { background: var(--muted); color: var(--ink); }
+  .copy-btn.done { color: var(--ok-text); }
+  .tbl { width: 100%; border-collapse: collapse; font-size: 12px; line-height: 18px; table-layout: fixed; }
+  .tbl td { padding: 6px 0; border-bottom: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
+  .tbl tr:last-child td { border-bottom: 0; }
+  .tbl td.k { width: 42%; padding-right: 12px; font-family: var(--mono); color: var(--ink-muted); }
+  .tbl td.v { font-family: var(--mono); color: var(--ink); }
+  .empty-note { font-size: 12px; color: var(--ink-tertiary); }
+  .exc { border: 1px solid color-mix(in srgb, var(--bad) 28%, var(--border)); background: var(--bad-muted); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+  .exc-head { display: flex; align-items: flex-start; gap: 8px; color: var(--bad-text); }
+  .exc-msg { font-size: 12px; line-height: 18px; font-weight: 500; overflow-wrap: anywhere; }
+  .exc-tb { margin: 0; max-height: 200px; overflow: auto; padding: 8px 10px; border-radius: 4px; background: var(--card); border: 1px solid var(--border); font-family: var(--mono); font-size: 10px; line-height: 16px; white-space: pre; color: var(--ink-muted); }
+  .doc { font-size: 12px; line-height: 18px; color: var(--ink-muted); white-space: pre-wrap; }
+  .io-list { display: flex; flex-direction: column; gap: 6px; }
+  .io {
+    display: grid; grid-template-columns: 20px 1fr auto; align-items: center; gap: 2px 10px;
+    width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
+    background: var(--card); text-align: left; cursor: pointer; transition: border-color .12s, background-color .12s;
+  }
+  .io:hover { border-color: var(--primary-border); background: var(--subtle); }
+  .io .an { font-family: var(--mono); font-size: 12px; color: var(--ink); }
+  .io .am { grid-column: 2 / 4; font-size: 10px; line-height: 14px; color: var(--ink-tertiary); }
+  .toolbar { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+  .toolbar .search { position: relative; flex: 1; min-width: 0; }
+  .toolbar .search .ic { position: absolute; left: 8px; top: 7px; color: var(--ink-tertiary); }
+  .toolbar .search input { width: 100%; padding-left: 28px; }
+  .note { margin: 10px 12px 0; padding: 8px 10px; border-radius: 8px; background: var(--muted); font-size: 12px; line-height: 18px; color: var(--ink-muted); display: flex; gap: 8px; }
+  .note.bad { background: var(--bad-muted); color: var(--bad-text); }
+  .logview { margin: 10px 12px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--subtle); overflow: auto; flex: 1; min-height: 120px; }
+  .logview pre { margin: 0; padding: 8px 0; font-family: var(--mono); font-size: 12px; line-height: 18px; }
+  .ll { display: block; padding: 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .ll.err { color: var(--bad-text); background: color-mix(in srgb, var(--bad-muted) 60%, transparent); }
+  .ll.warn { color: var(--warn-text); }
+  .ll mark { background: var(--warn-muted); color: inherit; border-radius: 4px; outline: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); }
+  .code-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 12px; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--ink-muted); }
+  .codeview { margin: 10px 12px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--subtle); overflow: auto; flex: 1; min-height: 120px; }
+  .codeview pre { margin: 0; padding: 8px 0; font-family: var(--mono); font-size: 12px; line-height: 20px; min-width: max-content; }
+  .cl { display: flex; }
+  .cl .ln { flex: none; width: 48px; padding-right: 14px; text-align: right; color: var(--ink-faint); user-select: none; }
+  .cl .lc { white-space: pre; padding-right: 16px; color: var(--ink); }
+  .cl.hit { background: var(--bad-muted); }
+  .cl.hit .ln { color: var(--bad-text); font-weight: 500; }
+  .skel { height: 12px; border-radius: 4px; background: var(--muted); animation: pulse 1.4s ease-in-out infinite; }
+  .loading-row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink-tertiary); }
+  .err-box { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; padding: 12px; border-radius: 8px; background: var(--bad-muted); color: var(--bad-text); font-size: 12px; line-height: 18px; }
+  .viz { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--card); }
+  .viz-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 10px; border-bottom: 1px solid var(--border); background: var(--subtle); font-size: 10px; color: var(--ink-tertiary); text-transform: uppercase; letter-spacing: .06em; font-weight: 600; }
+  .viz-frame { display: block; width: 100%; height: 280px; border: 0; background: #FFFFFF; }
+  .viz-pre { margin: 0; padding: 10px 12px; max-height: 280px; overflow: auto; font-family: var(--mono); font-size: 12px; line-height: 18px; white-space: pre; color: var(--ink); }
+  .viz-md { padding: 10px 14px; max-height: 300px; overflow: auto; font-size: 12px; line-height: 18px; }
+  .viz-md h1, .viz-md h2, .viz-md h3 { margin: 8px 0 4px; font-size: 14px; line-height: 20px; font-weight: 600; }
+  .viz-md h1 { font-size: 16px; }
+  .viz-md p { margin: 4px 0; }
+  .viz-md ul { margin: 4px 0; padding-left: 18px; }
+  .viz-md code { font-family: var(--mono); padding: 1px 4px; border-radius: 4px; background: var(--muted); }
+  .viz-table { overflow: auto; max-height: 280px; }
+  .viz-table table { border-collapse: collapse; font-size: 12px; font-family: var(--mono); min-width: 100%; }
+  .viz-table th, .viz-table td { padding: 4px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+  .viz-table th { position: sticky; top: 0; background: var(--subtle); color: var(--ink-tertiary); font-weight: 500; }
+  .tc { display: inline-flex; align-items: center; gap: 6px; }
+
+  @media (max-width: 760px) {
+    .drawer { position: absolute; inset: 0; width: auto; z-index: 20; border-left: 0; }
+    .picker-btn { width: 220px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" style="width:24px;height:24px;border-radius:4px;background:var(--mark-tile);color:var(--mark-ink);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0" aria-hidden="true"><svg width="16" height="16" viewBox="93 92 260 251" fill="none"><path fill="currentColor" d="M221.18,253.41c1.1,0,2.3-.3,3.3-.7l117.8-56.4c6.2-3,10.3-9.4,10.3-16.3v-16.2c0-7-3.9-13.2-10.2-16.2l-110.3-52.8c-5.8-2.7-12.4-2.7-18.1,0h0l-110.4,52.8c-6.2,2.9-10.3,9.3-10.3,16.3v16.2c0,7,3.9,13.2,10.2,16.2l45.51,21.72s-33.55,16.01-44.73,21.35c-6.87,3.28-10.97,9.13-10.97,16.63v15.2c0,7,3.9,13.2,10.2,16.2l110.3,52.7c2.9,1.4,6,2.1,9.1,2.1s6.2-.7,9.1-2.1l110.4-52.7c6.2-3,10.3-9.4,10.3-16.3v-16.2c0-7-3.9-13.2-10.2-16.2l-24.4-11.6-17.7,8.6,35.4,16.9c.9.5,1.5,1.4,1.5,2.4v16.2c0,1-.6,2-1.5,2.4l-110.3,52.7c-1.6.7-3.3.7-4.9,0l-110.3-52.7c-.9-.5-1.5-1.4-1.5-2.4v-15.2c0-1.5,1.2-2.6,2.6-2.6,0,0,82.35,0,109.8,0ZM108.68,180.01v-16.2c0-1,.6-1.9,1.5-2.4l110.4-52.7c1.6-.7,3.3-.7,4.9,0l110.3,52.7c.9.5,1.5,1.4,1.5,2.4v16.2c0,1-.6,2-1.5,2.4l-110.3,52.7c-1.6.7-3.3.7-4.9,0l-110.4-52.7c-.9-.5-1.5-1.4-1.5-2.4Z"/></svg></span>
+      <span class="brand-title">Run DAG Inspector</span>
+    </div>
+    <div class="picker" id="picker"></div>
+    <div class="run-meta" id="run-meta"></div>
+    <div class="tools">
+      <span id="demo-chip" hidden></span>
+      <div class="seg" id="view-seg" role="group" aria-label="View">
+        <button type="button" data-act="view" data-view="dag" aria-pressed="true">DAG</button>
+        <button type="button" data-act="view" data-view="timeline" aria-pressed="false">Timeline</button>
+      </div>
+      <div class="seg" id="theme-seg" role="group" aria-label="Theme" hidden></div>
+      <button type="button" class="btn btn-icon" id="open-dash" data-act="open-dashboard" title="Open in the ZenML dashboard" hidden></button>
+      <button type="button" class="btn btn-icon" id="refresh" data-act="refresh" title="Refresh"></button>
+    </div>
+  </header>
+  <div class="body">
+    <main class="stage" id="stage">
+      <div class="canvas" id="canvas">
+        <div class="world" id="world"></div>
+      </div>
+      <div class="ctl ctl-legend legend-wrap" id="legend-ctl">
+        <button type="button" class="btn btn-ghost btn-sm" data-act="legend" id="legend-btn"></button>
+      </div>
+      <div class="popover legend-pop legend-wrap" id="legend-pop" hidden></div>
+      <div class="ctl ctl-zoom" id="zoom-ctl">
+        <button type="button" class="btn btn-ghost btn-sm btn-icon" data-act="zoom-out" title="Zoom out" id="zoom-out"></button>
+        <span class="zoom-val" id="zoom-val">100%</span>
+        <button type="button" class="btn btn-ghost btn-sm btn-icon" data-act="zoom-in" title="Zoom in" id="zoom-in"></button>
+        <button type="button" class="btn btn-ghost btn-sm" data-act="fit" id="zoom-fit">Fit</button>
+      </div>
+      <div class="timeline" id="timeline" hidden></div>
+      <div class="overlay" id="overlay" hidden></div>
+    </main>
+    <aside class="drawer" id="drawer" hidden aria-label="Inspector"></aside>
+  </div>
+</div>
+<script type="module">
+/* {{EXT_APPS}} */
+
+// ===================================================================
+// Environment: a preview with sample data only when `?demo=1` is asked.
+// ===================================================================
+const SEARCH = (() => {
+  try { return String(globalThis.location?.search ?? ""); } catch { return ""; }
+})();
+const DEMO = (() => {
+  try {
+    const standalone = globalThis.window != null && globalThis.window.parent === globalThis.window;
+    return standalone && new URLSearchParams(SEARCH).get("demo") === "1";
+  } catch { return false; }
+})();
+
+// ===================================================================
+// Icons (Lucide, 24px grid, stroke 2)
+// ===================================================================
+const ICONS = {
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  spinner: '<path d="M21 12a9 9 0 1 1-6.219-8.56"/>',
+  history: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
+  stop: '<rect width="12" height="12" x="6" y="6" rx="1"/>',
+  skip: '<circle cx="12" cy="12" r="9"/><path d="m5.6 5.6 12.8 12.8"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  retry: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+  pause: '<rect x="14" y="5" width="4" height="14" rx="1"/><rect x="6" y="5" width="4" height="14" rx="1"/>',
+  pending: '<circle cx="12" cy="12" r="8" stroke-dasharray="3 3"/>',
+  refresh: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  chevron: '<path d="m6 9 6 6 6-6"/>',
+  left: '<path d="m15 18-6-6 6-6"/>',
+  copy: '<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+  logs: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/>',
+  code: '<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>',
+  plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+  minus: '<path d="M5 12h14"/>',
+  layers: '<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>',
+  workflow: '<rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/>',
+  alert: '<circle cx="12" cy="12" r="9"/><path d="M12 8v4"/><path d="M12 16h.01"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+  external: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
+  moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+  timer: '<path d="M10 2h4"/><path d="M12 14l3-3"/><circle cx="12" cy="14" r="8"/>',
+  arrowRight: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+  // Artifact type glyphs
+  tData: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/><path d="M12 3v18"/>',
+  tModel: '<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
+  tSchema: '<path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1"/><path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"/>',
+  tAnalysis: '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="m19 9-5 5-4-4-3 3"/>',
+  tStats: '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
+  tService: '<rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/>',
+  tOther: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>',
+  tUnknown: '<circle cx="12" cy="12" r="3"/>',
+};
+function icon(name, size = 14, cls = "") {
+  return `<svg class="ic ${cls}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] ?? ""}</svg>`;
+}
+
+// ===================================================================
+// Small helpers
+// ===================================================================
+const $ = (id) => document.getElementById(id);
+const ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ESCAPES[c]);
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const avg = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
+const nameOf = (ref) => (ref == null ? null : typeof ref === "string" ? ref : ref.name ?? ref.id ?? null);
+const shortId = (id) => (id ? String(id).slice(0, 8) : "—");
+const titleCase = (s) => String(s).replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
+
+function parseTime(value) {
+  if (!value) return null;
+  let text = String(value);
+  if (!/[zZ]$|[+-]\d\d:?\d\d$/.test(text)) text += "Z";
+  const t = Date.parse(text);
+  return Number.isFinite(t) ? t : null;
+}
+function fmtDur(seconds) {
+  if (seconds == null || !Number.isFinite(Number(seconds))) return "—";
+  const s = Math.max(0, Number(seconds));
+  if (s < 1) return `${Math.round(s * 1000)}ms`;
+  if (s < 10) return `${s.toFixed(1)}s`;
+  if (s < 60) return `${Math.floor(s)}s`;
+  const m = Math.floor(s / 60), r = Math.floor(s % 60);
+  if (m < 60) return r ? `${m}m ${r}s` : `${m}m`;
+  const h = Math.floor(m / 60), mm = m % 60;
+  return mm ? `${h}h ${mm}m` : `${h}h`;
+}
+function fmtTime(value) {
+  const t = parseTime(value);
+  if (t == null) return "—";
+  return new Date(t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+function timeAgo(value) {
+  const t = parseTime(value);
+  if (t == null) return "";
+  const s = Math.round((Date.now() - t) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 86400)}d ago`;
+}
+function fmtValue(value) {
+  if (value == null) return "—";
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
+const STATUS = {
+  completed: { cls: "completed", icon: "check", label: "Completed" },
+  failed: { cls: "failed", icon: "x", label: "Failed" },
+  running: { cls: "running", icon: "spinner", label: "Running" },
+  resuming: { cls: "running", icon: "spinner", label: "Resuming" },
+  initializing: { cls: "queued", icon: "clock", label: "Initializing" },
+  provisioning: { cls: "queued", icon: "clock", label: "Provisioning" },
+  queued: { cls: "queued", icon: "clock", label: "Queued" },
+  cached: { cls: "neutral", icon: "history", label: "Cached" },
+  skipped: { cls: "neutral", icon: "skip", label: "Skipped" },
+  stopped: { cls: "neutral", icon: "stop", label: "Stopped" },
+  cancelled: { cls: "neutral", icon: "stop", label: "Cancelled" },
+  stopping: { cls: "warn", icon: "stop", label: "Stopping" },
+  cancelling: { cls: "warn", icon: "stop", label: "Cancelling" },
+  retrying: { cls: "warn", icon: "retry", label: "Retrying" },
+  retried: { cls: "warn", icon: "retry", label: "Retried" },
+  paused: { cls: "warn", icon: "pause", label: "Paused" },
+};
+function statusOf(value) {
+  const key = String(value ?? "").toLowerCase();
+  return STATUS[key] ?? { cls: "neutral", icon: "pending", label: key ? titleCase(key) : "Not started" };
+}
+const ACTIVE = new Set(["running", "resuming", "initializing", "provisioning", "queued", "retrying", "stopping", "cancelling"]);
+const DONE_OK = new Set(["completed", "cached"]);
+function statusIcon(st, size = 14) {
+  return icon(st.icon, size, st.icon === "spinner" ? "spin" : "");
+}
+function badge(status) {
+  const st = statusOf(status);
+  return `<span class="badge s-${st.cls}"><span class="dot"></span>${esc(st.label)}</span>`;
+}
+
+const ATYPES = {
+  DataArtifact: { key: "data", label: "Data", glyph: "tData" },
+  ModelArtifact: { key: "model", label: "Model", glyph: "tModel" },
+  SchemaArtifact: { key: "schema", label: "Schema", glyph: "tSchema" },
+  DataAnalysisArtifact: { key: "analysis", label: "Analysis", glyph: "tAnalysis" },
+  StatisticsArtifact: { key: "stats", label: "Statistics", glyph: "tStats" },
+  ServiceArtifact: { key: "service", label: "Service", glyph: "tService" },
+  BaseArtifact: { key: "other", label: "Other", glyph: "tOther" },
+};
+const LEGEND = ["DataArtifact", "ModelArtifact", "SchemaArtifact", "DataAnalysisArtifact", "StatisticsArtifact", "ServiceArtifact", "BaseArtifact"];
+function atype(type) {
+  if (!type) return { key: "unknown", label: "Type not loaded yet", glyph: "tUnknown" };
+  return ATYPES[type] ?? ATYPES.BaseArtifact;
+}
+function amark(type) {
+  const t = atype(type);
+  return `<span class="amark t-${t.key}" title="${esc(t.label)}">${icon(t.glyph, 12)}</span>`;
+}
+
+// ===================================================================
+// Talking to the MCP host
+// ===================================================================
+class ToolError extends Error {
+  constructor(kind, message) { super(message); this.kind = kind; }
+}
+
+const app = DEMO ? null : new App({ name: "ZenML Run DAG Inspector", version: "1.0.0" });
+
+// The arguments of the tool call that opened this view. The host sends them
+// after `ui/initialize`, possibly after the first fetch has already left.
+let openedIn = {};
+let inputSeen = false;
+let markInputSeen = () => {};
+const inputArrived = new Promise((resolve) => { markInputSeen = resolve; });
+
+function waitForInput(ms) {
+  let timer;
+  return Promise.race([inputArrived, new Promise((resolve) => { timer = setTimeout(resolve, ms); })])
+    .finally(() => clearTimeout(timer));
+}
+
+/** Only `workspace` travels from what opened the view into each tool call. */
+function withWorkspace(args) {
+  const payload = { ...args };
+  if (openedIn.workspace != null) payload.workspace = openedIn.workspace;
+  return payload;
+}
+
+/** Call a tool in the workspace the view was opened in, asking again once the
+ * host has named it if the first call left before it did. */
+async function callOpenedIn(name, args) {
+  const sentWorkspace = openedIn.workspace;
+  const result = await app.callServerTool({ name, arguments: withWorkspace(args) });
+  if (result?.isError) {
+    if (!inputSeen) await waitForInput(3000);
+    if (sentWorkspace !== openedIn.workspace) return callOpenedIn(name, args);
+  }
+  return result;
+}
+
+function parseToolResult(result) {
+  if (!result) return null;
+  const structured = result.structuredContent ?? result.structured_content;
+  if (structured != null) return structured;
+  if (Array.isArray(result.content)) {
+    for (const part of result.content) {
+      if (part?.type === "text") {
+        try { return JSON.parse(part.text); } catch { return part.text; }
+      }
+    }
+  }
+  return null;
+}
+
+async function callTool(name, args = {}) {
+  if (DEMO) return demoCall(name, args);
+  let timer;
+  try {
+    const result = await Promise.race([
+      callOpenedIn(name, args),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new ToolError("timeout", "ZenML took too long to answer. Try Refresh.")), 45000);
+      }),
+    ]);
+    const data = parseToolResult(result);
+    if (data && typeof data === "object" && data.error && typeof data.error === "object") {
+      throw new ToolError(String(data.error.kind ?? "error"), String(data.error.message ?? "The tool call failed."));
+    }
+    if (result?.isError) {
+      throw new ToolError("error", typeof data === "string" && data ? data : "The tool call failed.");
+    }
+    return data;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function openLink(url) {
+  if (!url) return;
+  if (DEMO) { try { globalThis.open?.(url, "_blank", "noopener"); } catch {} return; }
+  app.openLink?.({ url }).catch?.(() => {});
+}
+
+// ===================================================================
+// Theme: system preference, host context, or the preview toggle
+// ===================================================================
+function setTheme(theme) {
+  if (theme === "dark" || theme === "light") document.documentElement.dataset.theme = theme;
+  renderThemeSeg();
+}
+function currentTheme() {
+  const set = document.documentElement.dataset.theme;
+  if (set === "dark" || set === "light") return set;
+  try { return globalThis.matchMedia?.("(prefers-color-scheme: dark)")?.matches ? "dark" : "light"; } catch { return "light"; }
+}
+function applyHostContext(ctx) {
+  if (!ctx || typeof ctx !== "object") return;
+  if (ctx.theme === "dark" || ctx.theme === "light") setTheme(ctx.theme);
+  const vars = ctx.styles?.variables;
+  if (vars && typeof vars === "object") {
+    for (const [key, value] of Object.entries(vars)) {
+      if (typeof key === "string" && key.startsWith("--") && typeof value === "string") {
+        document.documentElement.style.setProperty(key, value);
+      }
+    }
+  }
+}
+function renderThemeSeg() {
+  const seg = $("theme-seg");
+  if (!DEMO) return;
+  const t = currentTheme();
+  seg.hidden = false;
+  seg.innerHTML =
+    `<button type="button" data-act="theme" data-theme="light" aria-pressed="${t === "light"}" title="Light preview" aria-label="Light preview">${icon("sun", 12)}</button>` +
+    `<button type="button" data-act="theme" data-theme="dark" aria-pressed="${t === "dark"}" title="Dark preview" aria-label="Dark preview">${icon("moon", 12)}</button>`;
+}
+
+// ===================================================================
+// State
+// ===================================================================
+const state = {
+  runs: [], runsLoading: false, runsError: null, runsLoaded: false,
+  run: null, runId: null, runLoading: false, runError: null, userPicked: false,
+  view: "dag",
+  sel: null,            // selected graph node id
+  drawer: null,         // { kind: "step", step, tab } | { kind: "artifact", id, back }
+  pickerOpen: false, pickerQuery: "",
+  legendOpen: false,
+  graph: null, graphSig: "",
+  logFilter: "",
+};
+const cache = {
+  details: new Map(),      // step_run_id -> entry
+  logs: new Map(),         // step_run_id -> entry
+  code: new Map(),         // step_run_id -> entry
+  artifacts: new Map(),    // artifact_version_id -> entry
+  runArtifacts: new Map(), // run id -> entry
+};
+function clearCaches() { for (const map of Object.values(cache)) map.clear(); }
+
+/** Fetch once per key; a failed fetch is tried again next time it is asked. */
+function loadOnce(map, key, fetcher) {
+  const have = map.get(key);
+  if (have && have.status !== "error") return have.promise;
+  const entry = { status: "loading", data: null, error: null };
+  entry.promise = fetcher().then(
+    (data) => { entry.status = "ok"; entry.data = data; return data; },
+    (error) => { entry.status = "error"; entry.error = error; return null; },
+  );
+  map.set(key, entry);
+  return entry.promise;
+}
+
+const steps = () => (Array.isArray(state.run?.steps) ? state.run.steps : []);
+const stepByName = (name) => steps().find((s) => s.name === name) ?? null;
+const stepById = (id) => steps().find((s) => s.step_run_id === id) ?? null;
+const detailOf = (step) => (step?.step_run_id ? cache.details.get(step.step_run_id) : null);
+const detailData = (step) => { const d = detailOf(step); return d?.status === "ok" ? d.data : null; };
+
+function stepDuration(step) {
+  if (step?.duration_seconds != null) return Number(step.duration_seconds);
+  const start = parseTime(step?.start_time);
+  if (start != null && ACTIVE.has(String(step.status))) return (Date.now() - start) / 1000;
+  return null;
+}
+function runDuration(run) {
+  if (!run) return null;
+  if (run.duration_seconds != null) return Number(run.duration_seconds);
+  const start = parseTime(run.start_time);
+  if (start != null && ACTIVE.has(String(run.status))) return (Date.now() - start) / 1000;
+  return null;
+}
+function exceptionTitle(exc) {
+  if (!exc) return null;
+  const message = String(exc.message ?? "").trim();
+  const last = String(exc.traceback ?? "").trim().split("\n").pop() ?? "";
+  const kind = /^([A-Za-z_][\w.]*(?:Error|Exception|Interrupt|Exit)):/.exec(last)?.[1];
+  const first = message.split("\n")[0];
+  if (kind && first && !first.startsWith(kind)) return `${kind}: ${first}`;
+  return first || last || null;
+}
+function stepException(step) {
+  const det = detailData(step);
+  if (det?.exception) return det.exception;
+  const runExc = state.run?.exception;
+  if (runExc && (runExc.step === step.name || (!runExc.step && steps().filter((s) => s.status === "failed").length === 1))) return runExc;
+  return null;
+}
+
+// ===================================================================
+// Graph: steps and the artifacts between them, laid out in layers
+// ===================================================================
+const STEP_W = 240, STEP_H = 40, FAIL_H = 114, PILL_H = 28, HGAP = 25, VGAP = 28, PAD = 40;
+
+function pillWidth(name) { return Math.round(clamp(44 + String(name).length * 7.3, 96, 220)); }
+
+/** The artifact versions of the run's output named `output` of `step`. */
+function outputVersions(step, output) {
+  const det = detailData(step);
+  const fromDetail = det?.outputs?.[output];
+  if (Array.isArray(fromDetail) && fromDetail.length) return fromDetail.map((v) => ({ id: v.artifact_version_id, type: v.type, name: v.artifact }));
+  const listed = cache.runArtifacts.get(state.run?.id);
+  if (listed?.status !== "ok" || !step?.step_run_id) return [];
+  const produced = (listed.data ?? []).filter((a) => a.producer_step_run_id === step.step_run_id);
+  const named = produced.filter((a) => a.artifact === output || String(a.artifact ?? "").endsWith(`::${output}`));
+  const pick = named.length ? named : (produced.length === 1 && (step.output_artifacts ?? []).length === 1 ? produced : []);
+  return pick.map((a) => ({ id: a.id, type: a.type, name: a.artifact }));
+}
+
+/** Whether `consumer` reads `output` of `producer`; unknown counts as yes. */
+function consumes(consumer, producer, output, outputs) {
+  if (outputs.length === 1) return true;
+  const det = detailData(consumer);
+  if (!det || !det.inputs || typeof det.inputs !== "object") return true;
+  const ids = new Set(outputVersions(producer, output).map((v) => v.id).filter(Boolean));
+  for (const [inputName, versions] of Object.entries(det.inputs)) {
+    for (const v of Array.isArray(versions) ? versions : []) {
+      if (ids.has(v.artifact_version_id)) return true;
+      const artifact = String(v.artifact ?? "");
+      if (artifact === output || artifact.endsWith(`::${output}`)) return true;
+    }
+    if (inputName === output && !ids.size) return true;
+  }
+  return false;
+}
+
+function buildGraph(run) {
+  const list = Array.isArray(run?.steps) ? run.steps : [];
+  const byName = new Map(list.map((s) => [s.name, s]));
+  const nodes = [];
+  const index = new Map();
+  const add = (node) => { node.idx = nodes.length; nodes.push(node); index.set(node.id, node); };
+  const failedNames = new Set(list.filter((s) => s.status === "failed").map((s) => s.name));
+  for (const s of list) add({ id: `s|${s.name}`, kind: "step", step: s, w: STEP_W, h: failedNames.has(s.name) ? FAIL_H : STEP_H });
+  for (const s of list) {
+    for (const o of s.output_artifacts ?? []) {
+      const versions = outputVersions(s, o);
+      add({ id: `a|${s.name}|${o}`, kind: "artifact", producer: s.name, name: o, type: versions[0]?.type ?? null, versionId: versions[0]?.id ?? null, w: pillWidth(o), h: PILL_H });
+    }
+  }
+  const edges = [];
+  const seen = new Set();
+  const link = (from, to) => {
+    const key = `${from}>${to}`;
+    if (seen.has(key) || !index.has(from) || !index.has(to)) return;
+    seen.add(key);
+    edges.push({ from, to });
+  };
+  for (const s of list) for (const o of s.output_artifacts ?? []) link(`s|${s.name}`, `a|${s.name}|${o}`);
+  for (const d of list) {
+    for (const u of d.upstream_steps ?? []) {
+      const up = byName.get(u);
+      if (!up) continue;
+      const outs = up.output_artifacts ?? [];
+      const used = outs.filter((o) => consumes(d, up, o, outs));
+      if (used.length) used.forEach((o) => link(`a|${u}|${o}`, `s|${d.name}`));
+      else link(`s|${u}`, `s|${d.name}`);
+    }
+  }
+  // Steps downstream of a failure that did not run are dimmed.
+  const downstream = new Map(list.map((s) => [s.name, []]));
+  for (const d of list) for (const u of d.upstream_steps ?? []) downstream.get(u)?.push(d.name);
+  const dim = new Set();
+  const queue = [...failedNames];
+  while (queue.length) {
+    const name = queue.shift();
+    for (const next of downstream.get(name) ?? []) {
+      if (dim.has(next)) continue;
+      dim.add(next);
+      queue.push(next);
+    }
+  }
+  for (const n of nodes) {
+    if (n.kind === "step") n.dim = dim.has(n.step.name) && !DONE_OK.has(n.step.status) && !ACTIVE.has(n.step.status) && n.step.status !== "failed";
+    else n.dim = dim.has(n.producer) && byName.get(n.producer)?.status !== "completed";
+  }
+  return layout(nodes, edges, index);
+}
+
+/** A layered (Sugiyama) layout: longest-path ranks, dummy nodes on long
+ * edges, barycenter ordering, then positions pulled toward neighbours. */
+function layout(nodes, edges, index) {
+  const succ = new Map(nodes.map((n) => [n.id, []]));
+  const pred = new Map(nodes.map((n) => [n.id, []]));
+  for (const e of edges) { succ.get(e.from).push(e.to); pred.get(e.to).push(e.from); }
+  // Topological order (Kahn); a cycle, which a run graph never has, is appended.
+  const indeg = new Map(nodes.map((n) => [n.id, pred.get(n.id).length]));
+  const order = [];
+  const queue = nodes.filter((n) => !indeg.get(n.id)).map((n) => n.id);
+  while (queue.length) {
+    const id = queue.shift();
+    order.push(id);
+    for (const t of succ.get(id)) { indeg.set(t, indeg.get(t) - 1); if (!indeg.get(t)) queue.push(t); }
+  }
+  const placed = new Set(order);
+  for (const n of nodes) if (!placed.has(n.id)) order.push(n.id);
+  const rank = new Map();
+  for (const id of order) {
+    let r = 0;
+    for (const p of pred.get(id)) if (rank.has(p)) r = Math.max(r, rank.get(p) + 1);
+    rank.set(id, r);
+  }
+  // Pull sources down next to their first consumer.
+  for (const id of [...order].reverse()) {
+    if (pred.get(id).length || !succ.get(id).length) continue;
+    rank.set(id, Math.max(0, Math.min(...succ.get(id).map((t) => rank.get(t))) - 1));
+  }
+  const all = new Map(nodes.map((n) => [n.id, n]));
+  const up = new Map(nodes.map((n) => [n.id, []]));
+  const down = new Map(nodes.map((n) => [n.id, []]));
+  let dummies = 0;
+  for (const e of edges) {
+    const chain = [e.from];
+    for (let r = rank.get(e.from) + 1; r < rank.get(e.to); r += 1) {
+      const id = `d|${dummies++}`;
+      all.set(id, { id, dummy: true, w: 8, h: 0 });
+      rank.set(id, r);
+      up.set(id, []); down.set(id, []);
+      chain.push(id);
+    }
+    chain.push(e.to);
+    for (let i = 0; i + 1 < chain.length; i += 1) { down.get(chain[i]).push(chain[i + 1]); up.get(chain[i + 1]).push(chain[i]); }
+    e.chain = chain;
+  }
+  const depth = Math.max(0, ...rank.values());
+  const layers = Array.from({ length: depth + 1 }, () => []);
+  const firstSeen = new Map(order.map((id, i) => [id, i]));
+  for (const id of all.keys()) layers[rank.get(id)].push(id);
+  for (const L of layers) L.sort((a, b) => (firstSeen.get(a) ?? 1e9) - (firstSeen.get(b) ?? 1e9));
+  // Crossing reduction: barycenter sweeps, down then up.
+  const pos = new Map();
+  const index0 = () => layers.forEach((L) => L.forEach((id, i) => pos.set(id, i)));
+  index0();
+  for (let iter = 0; iter < 8; iter += 1) {
+    const goingDown = iter % 2 === 0;
+    const seq = goingDown ? layers.slice(1) : layers.slice(0, -1).reverse();
+    for (const L of seq) {
+      const bc = new Map(L.map((id) => {
+        const nb = (goingDown ? up : down).get(id);
+        return [id, nb.length ? avg(nb.map((n) => pos.get(n))) : pos.get(id)];
+      }));
+      L.sort((a, b) => bc.get(a) - bc.get(b));
+      L.forEach((id, i) => pos.set(id, i));
+    }
+  }
+  // X: pack each layer, then pull every node toward its neighbours' centre.
+  const W = (id) => all.get(id).w;
+  const X = new Map();
+  for (const L of layers) {
+    let x = 0;
+    for (const id of L) { X.set(id, x + W(id) / 2); x += W(id) + HGAP; }
+    const shift = (x - HGAP) / 2;
+    for (const id of L) X.set(id, X.get(id) - shift);
+  }
+  const place = (L, desired) => {
+    const xs = desired.slice();
+    for (let i = 1; i < L.length; i += 1) {
+      const min = xs[i - 1] + (W(L[i - 1]) + W(L[i])) / 2 + HGAP;
+      if (xs[i] < min) xs[i] = min;
+    }
+    const shift = avg(desired.map((d, i) => d - xs[i]));
+    L.forEach((id, i) => X.set(id, xs[i] + shift));
+  };
+  for (let iter = 0; iter < 16; iter += 1) {
+    const goingDown = iter % 2 === 0;
+    const both = iter >= 12;
+    const seq = goingDown ? layers.slice(1) : layers.slice(0, -1).reverse();
+    for (const L of seq) {
+      const desired = L.map((id) => {
+        const nb = both ? [...up.get(id), ...down.get(id)] : (goingDown ? up : down).get(id);
+        return nb.length ? avg(nb.map((n) => X.get(n))) : X.get(id);
+      });
+      place(L, desired);
+    }
+  }
+  // Y: one band per layer, as tall as its tallest node.
+  const bandH = layers.map((L) => Math.max(PILL_H, ...L.map((id) => all.get(id).h)));
+  const bandTop = [];
+  let y = PAD;
+  for (let r = 0; r <= depth; r += 1) { bandTop.push(y); y += bandH[r] + VGAP; }
+  let minLeft = Infinity, maxRight = -Infinity;
+  for (const [id, x] of X) { minLeft = Math.min(minLeft, x - W(id) / 2); maxRight = Math.max(maxRight, x + W(id) / 2); }
+  const dx = PAD - (Number.isFinite(minLeft) ? minLeft : 0);
+  for (const [id, node] of all) {
+    node.x = X.get(id) + dx;
+    const r = rank.get(id);
+    node.rank = r;
+    node.y = bandTop[r] + (bandH[r] - node.h) / 2;
+  }
+  // Orthogonal edges, turning halfway between layers, with 4px corners.
+  for (const e of edges) {
+    let d = "";
+    for (let i = 0; i + 1 < e.chain.length; i += 1) {
+      const a = all.get(e.chain[i]), b = all.get(e.chain[i + 1]);
+      const x1 = a.x, y1 = a.dummy ? bandTop[a.rank] + bandH[a.rank] : a.y + a.h;
+      const x2 = b.x, y2 = b.dummy ? bandTop[b.rank] : b.y;
+      const ym = bandTop[a.rank] + bandH[a.rank] + VGAP / 2;
+      if (i === 0) d += `M${x1} ${y1}`;
+      d += elbow(x1, y1, x2, y2, ym);
+    }
+    e.d = d;
+  }
+  const width = Math.max(320, (Number.isFinite(maxRight) ? maxRight + dx : 0) + PAD);
+  const height = Math.max(200, y - VGAP + PAD);
+  return { nodes, edges, index, width, height };
+}
+
+function elbow(x1, y1, x2, y2, ym) {
+  if (Math.abs(x1 - x2) < 0.5) return ` L${x2} ${y2}`;
+  const r = Math.max(0, Math.min(4, Math.abs(x2 - x1) / 2, ym - y1, y2 - ym));
+  const dir = x2 > x1 ? 1 : -1;
+  return ` L${x1} ${ym - r} Q${x1} ${ym} ${x1 + dir * r} ${ym} L${x2 - dir * r} ${ym} Q${x2} ${ym} ${x2} ${ym + r} L${x2} ${y2}`;
+}
+
+function rebuildGraph() {
+  if (!state.run) { state.graph = null; state.graphSig = ""; return; }
+  const graph = buildGraph(state.run);
+  const sig = graph.edges.map((e) => `${e.from}>${e.to}`).join(",") + "#" + graph.nodes.map((n) => `${n.id}:${n.h}`).join(",");
+  state.graph = graph;
+  state.graphSig = sig;
+}
+
+// ===================================================================
+// Rendering
+// ===================================================================
+function renderAll() { renderTopbar(); renderStage(); renderDrawer(); }
+
+function renderTopbar() {
+  renderPicker();
+  const run = state.run;
+  const meta = $("run-meta");
+  if (!run) {
+    meta.innerHTML = state.runLoading ? `<span class="loading-row">${icon("spinner", 12, "spin")}Loading run…</span>` : "";
+  } else {
+    const pipeline = nameOf(run.pipeline);
+    const stack = nameOf(run.stack);
+    const dur = runDuration(run);
+    meta.innerHTML = [
+      badge(run.status),
+      pipeline ? `<span class="pill" title="Pipeline"><span class="k">${icon("workflow", 12)}</span><span class="v">${esc(pipeline)}</span></span>` : "",
+      stack ? `<span class="pill" title="Stack"><span class="k">${icon("layers", 12)}</span><span class="v">${esc(stack)}</span></span>` : "",
+      dur != null ? `<span class="total" title="Total duration">${icon("timer", 12)}${esc(fmtDur(dur))}</span>` : "",
+    ].join("");
+  }
+  for (const button of $("view-seg").querySelectorAll("button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.view === state.view));
+  }
+  const dash = $("open-dash");
+  dash.hidden = !run?.dashboard_url;
+  dash.innerHTML = icon("external", 14);
+  const refresh = $("refresh");
+  refresh.innerHTML = icon("refresh", 14, state.runsLoading || state.runLoading ? "spin" : "");
+  if (DEMO) {
+    const chip = $("demo-chip");
+    chip.hidden = false;
+    chip.className = "chip sage preview-chip";
+    chip.textContent = "Preview";
+    chip.title = "Sample data: this view is not connected to a ZenML server.";
+  }
+  renderThemeSeg();
+}
+
+function filteredRuns() {
+  const q = state.pickerQuery.trim().toLowerCase();
+  if (!q) return state.runs;
+  return state.runs.filter((r) => [r.name, nameOf(r.pipeline), nameOf(r.stack), r.status, r.id].some((v) => String(v ?? "").toLowerCase().includes(q)));
+}
+function pickerItems() {
+  const runs = filteredRuns();
+  if (!runs.length) {
+    return `<div class="picker-empty">${state.runs.length ? "No run matches that search." : state.runsLoading ? "Loading runs…" : "No pipeline runs in this project yet."}</div>`;
+  }
+  return runs.map((r) => {
+    const st = statusOf(r.status);
+    const dur = r.duration_seconds != null ? fmtDur(r.duration_seconds) : "";
+    return `<button type="button" class="picker-item" role="option" aria-selected="${r.id === state.runId}" data-act="pick-run" data-id="${esc(r.id)}">
+      <span class="sdot s-${st.cls}" title="${esc(st.label)}"></span>
+      <span class="rn ell">${esc(r.name ?? r.id)}</span>
+      <span class="rd">${esc(dur)}</span>
+      <span class="rm ell">${esc([nameOf(r.pipeline), nameOf(r.stack), timeAgo(r.created)].filter(Boolean).join(" · "))}</span>
+    </button>`;
+  }).join("");
+}
+function renderPicker() {
+  const picker = $("picker");
+  const run = state.run;
+  const st = statusOf(run?.status);
+  const label = run
+    ? `<span class="label"><span class="sdot s-${st.cls}"></span><span class="mono ell">${esc(run.name ?? run.id)}</span></span>`
+    : `<span class="label muted">${state.runsLoading ? "Loading runs…" : "Select a run"}</span>`;
+  picker.innerHTML =
+    `<button type="button" class="btn picker-btn" data-act="picker" aria-haspopup="listbox" aria-expanded="${state.pickerOpen}">${label}${icon("chevron", 14)}</button>` +
+    (state.pickerOpen
+      ? `<div class="popover picker-pop" role="dialog" aria-label="Choose a pipeline run">
+          <label class="picker-search">${icon("search", 14)}<input id="picker-q" type="text" placeholder="Search runs, pipelines, stacks" value="${esc(state.pickerQuery)}" autocomplete="off" /></label>
+          <div class="picker-list" id="picker-list" role="listbox">${pickerItems()}</div>
+        </div>`
+      : "");
+  if (state.pickerOpen) requestAnimationFrame(() => { try { $("picker-q")?.focus?.(); } catch {} });
+}
+
+function overlay(html) {
+  const el = $("overlay");
+  el.hidden = !html;
+  el.innerHTML = html || "";
+}
+function stateCard(kind, title, text, action) {
+  const iconName = kind === "error" ? "alert" : kind === "loading" ? "spinner" : "workflow";
+  return `<div class="state-card"><div class="state-icon ${kind === "error" ? "bad" : ""}">${icon(iconName, 20, kind === "loading" ? "spin" : "")}</div>
+    <div class="state-title">${esc(title)}</div>${text ? `<div class="state-text">${text}</div>` : ""}${action ?? ""}</div>`;
+}
+
+function renderStage() {
+  const canvas = $("canvas"), timeline = $("timeline");
+  const showControls = (on) => { $("zoom-ctl").hidden = !on; $("legend-ctl").hidden = !on; if (!on) $("legend-pop").hidden = true; };
+  if (!state.run) {
+    canvas.hidden = true; timeline.hidden = true; showControls(false);
+    if (state.runError) {
+      overlay(stateCard("error", "Couldn't load this run", esc(state.runError.message), `<button type="button" class="btn" data-act="refresh">${icon("refresh", 12)}Try again</button>`));
+    } else if (state.runsError && !state.runs.length) {
+      overlay(stateCard("error", "Couldn't list pipeline runs", esc(state.runsError.message), `<button type="button" class="btn" data-act="refresh">${icon("refresh", 12)}Try again</button>`));
+    } else if (state.runLoading || state.runsLoading || !state.runsLoaded) {
+      overlay(stateCard("loading", "Loading pipeline runs", ""));
+    } else {
+      overlay(stateCard("empty", "No pipeline runs yet", "Run a pipeline, for example with <code>python run.py</code>, then press Refresh to inspect its DAG here."));
+    }
+    return;
+  }
+  if (state.runError) {
+    overlay(stateCard("error", "Couldn't load this run", esc(state.runError.message), `<button type="button" class="btn" data-act="refresh">${icon("refresh", 12)}Try again</button>`));
+  } else if (!steps().length) {
+    overlay(stateCard("empty", "This run has no steps yet", "ZenML records steps as the orchestrator starts them. Refresh in a moment."));
+  } else {
+    overlay("");
+  }
+  if (state.view === "dag") {
+    canvas.hidden = false; timeline.hidden = true; showControls(true);
+    renderDag();
+  } else {
+    canvas.hidden = true; timeline.hidden = false; showControls(false);
+    renderTimeline();
+  }
+}
+
+function edgeClass(e, g) {
+  const target = g.index.get(e.to), source = g.index.get(e.from);
+  const cls = ["edge"];
+  if (target?.kind === "step") {
+    const st = statusOf(target.step.status).cls;
+    if (st === "running") cls.push("into-running");
+    else if (target.step.status === "failed") cls.push("into-failed");
+  }
+  if (target?.dim) cls.push("dim");
+  if (state.sel && (e.from === state.sel || e.to === state.sel)) cls.push("is-selected");
+  return cls.join(" ");
+}
+
+function failureMessage(step) {
+  return exceptionTitle(stepException(step));
+}
+
+function stepCard(n) {
+  const s = n.step, st = statusOf(s.status);
+  const dur = stepDuration(s);
+  const failed = n.h > STEP_H;
+  const cls = ["node", "step", failed && "failed", n.dim && "dim", !s.step_run_id && "pending", state.sel === n.id && "is-selected"].filter(Boolean).join(" ");
+  let body = "";
+  if (failed) {
+    const msg = failureMessage(s) ?? "This step failed. Open its logs to see why.";
+    body = `<div class="fail-body"><p class="fail-msg" title="${esc(msg)}">${esc(msg)}</p><div class="fail-actions">
+      <button type="button" class="btn btn-sm" data-act="step-tab" data-name="${esc(s.name)}" data-tab="logs">${icon("logs", 12)}Logs</button>
+      <button type="button" class="btn btn-sm" data-act="step-tab" data-name="${esc(s.name)}" data-tab="code">${icon("code", 12)}Code</button>
+    </div></div>`;
+  }
+  return `<div class="${cls}" role="button" tabindex="0" data-act="step" data-name="${esc(s.name)}" aria-label="${esc(`${s.name}, ${st.label}`)}"
+    style="left:${n.x - n.w / 2}px;top:${n.y}px;width:${n.w}px;height:${n.h}px">
+    <div class="head"><span class="tile tile-${st.cls}" title="${esc(st.label)}">${statusIcon(st)}</span><span class="name" title="${esc(s.name)}">${esc(s.name)}</span><span class="dur">${dur != null ? esc(fmtDur(dur)) : ""}</span></div>
+    ${body}${st.cls === "running" ? '<span class="sweep"></span>' : ""}</div>`;
+}
+
+function artifactPill(n) {
+  const t = atype(n.type);
+  const cls = ["node", "artifact", n.dim && "dim", state.sel === n.id && "is-selected"].filter(Boolean).join(" ");
+  return `<div class="${cls}" role="button" tabindex="0" data-act="dag-artifact" data-node="${n.idx}" title="${esc(`${n.name} · ${t.label}`)}"
+    style="left:${n.x - n.w / 2}px;top:${n.y}px;width:${n.w}px">${amark(n.type)}<span class="aname">${esc(n.name)}</span></div>`;
+}
+
+function renderDag() {
+  const g = state.graph;
+  const world = $("world");
+  if (!g) { world.innerHTML = ""; return; }
+  const ordered = [...g.edges].sort((a, b) => Number(Boolean(state.sel && (a.from === state.sel || a.to === state.sel))) - Number(Boolean(state.sel && (b.from === state.sel || b.to === state.sel))));
+  const paths = ordered.map((e) => `<path class="${edgeClass(e, g)}" d="${e.d}"/>`).join("");
+  const nodes = g.nodes.map((n) => (n.kind === "step" ? stepCard(n) : artifactPill(n))).join("");
+  world.style.width = `${g.width}px`;
+  world.style.height = `${g.height}px`;
+  world.innerHTML = `<svg class="edges" width="${g.width}" height="${g.height}" viewBox="0 0 ${g.width} ${g.height}">${paths}</svg>${nodes}`;
+  $("legend-btn").innerHTML = `${icon("tData", 12)}Artifact types`;
+  $("zoom-out").innerHTML = icon("minus", 14);
+  $("zoom-in").innerHTML = icon("plus", 14);
+  renderLegend();
+  applyView();
+}
+
+function renderLegend() {
+  const pop = $("legend-pop");
+  pop.hidden = !state.legendOpen || state.view !== "dag";
+  if (pop.hidden) return;
+  pop.innerHTML = `<div class="legend-title">Artifact types</div>` +
+    LEGEND.map((type) => `<div class="legend-row">${amark(type)}<span>${esc(ATYPES[type].label)}</span></div>`).join("");
+}
+
+function niceStep(total) {
+  const steps = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400, 28800, 86400];
+  const want = total / 5;
+  return steps.find((s) => s >= want) ?? steps[steps.length - 1];
+}
+
+function renderTimeline() {
+  const el = $("timeline");
+  const run = state.run;
+  const rows = steps().map((s) => ({ s, start: parseTime(s.start_time), dur: stepDuration(s) }));
+  const started = rows.filter((r) => r.start != null);
+  if (!started.length) {
+    el.innerHTML = `<div class="overlay" style="position:relative;min-height:100%">${stateCard("empty", "No step has started yet", "The timeline fills in as steps start.")}</div>`;
+    return;
+  }
+  const t0 = Math.min(...started.map((r) => r.start), parseTime(run.start_time) ?? Infinity);
+  const t1 = Math.max(...started.map((r) => r.start + (r.dur ?? 0) * 1000), parseTime(run.end_time) ?? -Infinity);
+  const total = Math.max(1, (t1 - t0) / 1000);
+  const tick = niceStep(total);
+  const ticks = [];
+  for (let t = 0; t <= total + 1e-6; t += tick) ticks.push(t);
+  const pct = (seconds) => (seconds / total) * 100;
+  rows.sort((a, b) => (a.start ?? Infinity) - (b.start ?? Infinity) || String(a.s.name).localeCompare(String(b.s.name)));
+  const dimmed = new Set((state.graph?.nodes ?? []).filter((n) => n.kind === "step" && n.dim).map((n) => n.step.name));
+  const body = rows.map(({ s, start, dur }) => {
+    const st = statusOf(s.status);
+    const sel = state.sel === `s|${s.name}`;
+    let track;
+    if (start == null) {
+      track = `<span class="tl-skip">${esc(st.label === "Not started" ? "not started" : st.label.toLowerCase())}</span>`;
+    } else {
+      const offset = (start - t0) / 1000;
+      const left = pct(offset), width = Math.max(0.4, pct(dur ?? 0));
+      const label = offset < 0.5 ? "+0s" : `+${fmtDur(offset)}`;
+      const labelPos = left + width > 78 ? `right:calc(${(100 - left).toFixed(3)}% + 6px)` : `left:calc(${(left + width).toFixed(3)}% + 6px)`;
+      track = `<span class="tl-bar bar-${st.cls}" style="left:${left.toFixed(3)}%;width:${width.toFixed(3)}%" title="${esc(`${s.name}: starts ${label}, runs ${fmtDur(dur)}`)}"></span><span class="tl-off" style="${labelPos}">${esc(label)}</span>`;
+    }
+    return `<div class="tl-row${sel ? " is-selected" : ""}${dimmed.has(s.name) ? " dim" : ""}" role="button" tabindex="0" data-act="step" data-name="${esc(s.name)}">
+      <div class="tl-name"><span class="tile sm tile-${st.cls}">${statusIcon(st, 12)}</span><span class="ell" title="${esc(s.name)}">${esc(s.name)}</span></div>
+      <div class="tl-track">${track}</div>
+      <div class="tl-meta">${dur != null ? esc(fmtDur(dur)) : "—"}</div>
+    </div>`;
+  }).join("");
+  el.innerHTML = `<div class="tl">
+    <div class="tl-head"><span class="h">Step</span><div class="tl-axis">${ticks.map((t) => `<span class="tl-tick" style="left:${pct(t).toFixed(3)}%">${esc(t === 0 ? "0s" : fmtDur(t))}</span>`).join("")}</div><span class="h" style="text-align:right">Time</span></div>
+    <div class="tl-body"><div class="tl-grid">${ticks.slice(1).map((t) => `<span style="left:${pct(t).toFixed(3)}%"></span>`).join("")}</div>${body}</div>
+  </div>`;
+}
+
+// ----- Drawer ------------------------------------------------------
+function copyBtn(value, label = "Copy") {
+  return `<button type="button" class="copy-btn" data-act="copy" data-copy="${esc(value)}" title="${esc(label)}" aria-label="${esc(label)}">${icon("copy", 12)}</button>`;
+}
+function kvTable(obj, empty) {
+  const entries = obj && typeof obj === "object" ? Object.entries(obj) : [];
+  if (!entries.length) return `<div class="empty-note">${esc(empty)}</div>`;
+  return `<table class="tbl"><tbody>${entries.map(([k, v]) => `<tr><td class="k">${esc(k)}</td><td class="v">${esc(fmtValue(v))}</td></tr>`).join("")}</tbody></table>`;
+}
+function loadingBlock(text) {
+  return `<div class="loading-row">${icon("spinner", 12, "spin")}${esc(text)}</div><div class="skel" style="width:80%"></div><div class="skel" style="width:60%"></div>`;
+}
+function errorBlock(error, act, extra = "") {
+  return `<div class="err-box"><div>${esc(error?.message ?? "Something went wrong.")}</div><button type="button" class="btn btn-sm" data-act="${act}" ${extra}>${icon("refresh", 12)}Try again</button></div>`;
+}
+
+function renderDrawer() {
+  const el = $("drawer");
+  const d = state.drawer;
+  el.hidden = !d;
+  if (!d) { el.innerHTML = ""; return; }
+  el.innerHTML = d.kind === "step" ? stepDrawer(d) : artifactDrawer(d);
+  if (d.kind === "step" && d.tab === "code") {
+    requestAnimationFrame(() => { try { $("code-hit")?.scrollIntoView?.({ block: "center" }); } catch {} });
+  }
+}
+
+function stepDrawer(d) {
+  const step = stepByName(d.step);
+  if (!step) return `<div class="dh"><div class="dh-main"><div class="dh-title">${esc(d.step)}</div></div>${closeBtn()}</div><div class="dbody"><div class="empty-note">This step is not in the selected run.</div></div>`;
+  const st = statusOf(step.status);
+  const dur = stepDuration(step);
+  const has = Boolean(step.step_run_id);
+  const det = detailData(step);
+  const ioCount = det ? Object.values(det.inputs ?? {}).flat().length + Object.values(det.outputs ?? {}).flat().length : null;
+  const tab = (id, label, extra = "") => `<button type="button" class="tab" role="tab" aria-selected="${d.tab === id}" data-act="tab" data-tab="${id}" ${has ? "" : "disabled"}>${label}${extra}</button>`;
+  const head = `<div class="dh">
+    <span class="tile tile-${st.cls}">${statusIcon(st)}</span>
+    <div class="dh-main">
+      <div class="dh-title">${esc(step.name)}</div>
+      <div class="dh-sub">${badge(step.status)}<span>${esc(dur != null ? fmtDur(dur) : "no duration yet")}</span></div>
+    </div>${closeBtn()}</div>
+    <div class="tabs" role="tablist">${tab("overview", "Overview")}${tab("io", "I/O", ioCount != null ? ` <span class="count">${ioCount}</span>` : "")}${tab("logs", "Logs")}${tab("code", "Code")}</div>`;
+  if (!has) {
+    return head + `<div class="dbody"><div class="empty-note">This step has not started, so ZenML has no step run to read yet. Its logs, code and artifacts appear once it runs.</div>
+      ${step.upstream_steps?.length ? `<div><div class="sec-title">Waits for</div><div class="io-list">${step.upstream_steps.map((u) => `<button type="button" class="io" data-act="step" data-name="${esc(u)}"><span class="tile sm tile-${statusOf(stepByName(u)?.status).cls}">${statusIcon(statusOf(stepByName(u)?.status), 12)}</span><span class="an">${esc(u)}</span><span></span></button>`).join("")}</div></div>` : ""}</div>`;
+  }
+  if (d.tab === "logs") return head + logsTab(step);
+  if (d.tab === "code") return head + codeTab(step);
+  if (d.tab === "io") return head + `<div class="dbody">${ioTab(step)}</div>`;
+  return head + `<div class="dbody">${overviewTab(step)}</div>`;
+}
+function closeBtn() {
+  return `<button type="button" class="btn btn-ghost btn-sm btn-icon" data-act="close" title="Close" aria-label="Close">${icon("x", 14)}</button>`;
+}
+
+function exceptionBox(exc, step) {
+  if (!exc) return "";
+  const line = Number.isInteger(exc.user_code_line) ? exc.user_code_line + 1 : null;
+  return `<div class="exc">
+    <div class="exc-head">${icon("alert", 14)}<div class="exc-msg">${esc(exceptionTitle(exc) ?? "The step raised an exception.")}</div></div>
+    ${line != null ? `<div><button type="button" class="btn btn-sm" data-act="step-tab" data-name="${esc(step.name)}" data-tab="code">${icon("code", 12)}Show line ${line} in the code</button></div>` : ""}
+    ${exc.traceback ? `<pre class="exc-tb">${esc(exc.traceback)}</pre>` : ""}
+    ${exc.traceback_truncated ? `<div class="empty-note">Only the end of the traceback is shown.</div>` : ""}
+  </div>`;
+}
+
+function overviewTab(step) {
+  const entry = detailOf(step);
+  if (!entry || entry.status === "loading") {
+    const exc = stepException(step);
+    return (exc ? exceptionBox(exc, step) : "") + `<div>${loadingBlock("Reading the step run…")}</div>`;
+  }
+  if (entry.status === "error") return errorBlock(entry.error, "retry-detail");
+  const det = entry.data ?? {};
+  const chips = [];
+  if (det.enable_cache === true) chips.push(`<span class="chip sage">Cache enabled</span>`);
+  if (det.enable_cache === false) chips.push(`<span class="chip">Cache disabled</span>`);
+  if (det.cached_from_step_run_id) chips.push(`<span class="chip" title="${esc(det.cached_from_step_run_id)}">${icon("history", 10)}Cached from ${esc(shortId(det.cached_from_step_run_id))}</span>`);
+  if (Number(det.retry_attempt) > 1) chips.push(`<span class="chip warn">Attempt ${esc(det.retry_attempt)}</span>`);
+  return `
+    ${exceptionBox(det.exception, step)}
+    <section><div class="sec-title">Step run</div><dl class="kv">
+      <dt>Status</dt><dd>${badge(det.status ?? step.status)}${chips.join("")}</dd>
+      <dt>Duration</dt><dd>${esc(fmtDur(det.duration_seconds ?? stepDuration(step)))}</dd>
+      <dt>Started</dt><dd>${esc(fmtTime(det.start_time ?? step.start_time))}</dd>
+      <dt>Finished</dt><dd>${esc(fmtTime(det.end_time))}</dd>
+      <dt>Step run ID</dt><dd><span class="copyable"><span class="mono ell">${esc(det.id ?? step.step_run_id)}</span>${copyBtn(det.id ?? step.step_run_id, "Copy step run ID")}</span></dd>
+      ${det.source ? `<dt>Source</dt><dd><span class="mono">${esc(det.source)}</span></dd>` : ""}
+    </dl></section>
+    ${det.docstring ? `<section><div class="sec-title">Docstring</div><div class="doc">${esc(det.docstring)}</div></section>` : ""}
+    <section><div class="sec-title">Parameters</div>${kvTable(det.parameters, "This step takes no parameters.")}</section>
+    <section><div class="sec-title">Metadata</div>${kvTable(det.metadata, "No metadata was logged for this step.")}</section>`;
+}
+
+function ioRows(group, step, direction) {
+  const rows = [];
+  for (const [slot, versions] of Object.entries(group ?? {})) {
+    for (const v of Array.isArray(versions) ? versions : []) {
+      const t = atype(v.type);
+      const name = v.artifact ?? slot;
+      rows.push(`<button type="button" class="io" data-act="open-artifact" data-id="${esc(v.artifact_version_id)}" data-back="${esc(step.name)}">
+        ${amark(v.type)}<span class="an ell">${esc(name)}</span><span class="chip">v${esc(v.version ?? "?")}</span>
+        <span class="am ell">${esc(t.label)}${slot !== name ? ` · ${direction === "in" ? "input" : "output"} ${esc(slot)}` : ""} · ${esc(shortId(v.artifact_version_id))}</span>
+      </button>`);
+    }
+  }
+  return rows;
+}
+function ioTab(step) {
+  const entry = detailOf(step);
+  if (!entry || entry.status === "loading") return loadingBlock("Reading inputs and outputs…");
+  if (entry.status === "error") return errorBlock(entry.error, "retry-detail");
+  const det = entry.data ?? {};
+  const ins = ioRows(det.inputs, step, "in");
+  const outs = ioRows(det.outputs, step, "out");
+  return `<section><div class="sec-title">${icon("arrowRight", 10)}Inputs <span class="count">${ins.length}</span></div>${ins.length ? `<div class="io-list">${ins.join("")}</div>` : `<div class="empty-note">This step reads no artifacts.</div>`}</section>
+    <section><div class="sec-title">Outputs <span class="count">${outs.length}</span></div>${outs.length ? `<div class="io-list">${outs.join("")}</div>` : `<div class="empty-note">${step.status === "failed" ? "The step failed before saving any output." : "This step saved no artifacts."}</div>`}</section>`;
+}
+
+function logClass(line) {
+  if (/\b(ERROR|CRITICAL|Traceback|Exception|Error:)/.test(line)) return "err";
+  if (/\bWARN(ING)?\b/.test(line)) return "warn";
+  return "";
+}
+function logLinesHtml(text, filter) {
+  const lines = String(text ?? "").split("\n");
+  const q = filter.trim().toLowerCase();
+  const shown = q ? lines.filter((l) => l.toLowerCase().includes(q)) : lines;
+  if (!shown.length || (shown.length === 1 && !shown[0])) return { html: `<div class="empty-note" style="padding:12px">${q ? "No line matches that filter." : "No log lines."}</div>`, count: 0, total: lines.length };
+  const mark = (line) => {
+    if (!q) return esc(line);
+    const at = line.toLowerCase().indexOf(q);
+    return at < 0 ? esc(line) : esc(line.slice(0, at)) + `<mark>${esc(line.slice(at, at + q.length))}</mark>` + esc(line.slice(at + q.length));
+  };
+  return { html: `<pre>${shown.map((l) => `<span class="ll ${logClass(l)}">${mark(l) || " "}</span>`).join("")}</pre>`, count: shown.length, total: lines.length };
+}
+function logsTab(step) {
+  const entry = cache.logs.get(step.step_run_id);
+  if (!entry || entry.status === "loading") return `<div class="dbody">${loadingBlock("Reading the step's logs…")}</div>`;
+  if (entry.status === "error") return `<div class="dbody">${errorBlock(entry.error, "retry-logs")}</div>`;
+  const data = entry.data ?? {};
+  const { html, count, total } = logLinesHtml(data.logs, state.logFilter);
+  const notes = [data.note].filter(Boolean);
+  return `<div class="dbody flush">
+    <div class="toolbar">
+      <label class="search">${icon("search", 14)}<input class="input" id="log-filter" type="text" placeholder="Filter lines" value="${esc(state.logFilter)}" autocomplete="off" /></label>
+      <span class="faint" style="font-size:12px" id="log-count">${esc(state.logFilter ? `${count} of ${total}` : `${total} lines`)}</span>
+      <button type="button" class="btn btn-sm" data-act="copy-logs">${icon("copy", 12)}Copy</button>
+    </div>
+    ${notes.length ? `<div class="note">${icon("info", 14)}<span>${esc(notes.join(" "))}</span></div>` : data.truncated ? `<div class="note">${icon("info", 14)}<span>Only the newest lines are shown.</span></div>` : ""}
+    <div class="logview" id="log-lines">${html}</div>
+  </div>`;
+}
+
+function codeTab(step) {
+  const entry = cache.code.get(step.step_run_id);
+  if (!entry || entry.status === "loading") return `<div class="dbody">${loadingBlock("Reading the step's source code…")}</div>`;
+  if (entry.status === "error") return `<div class="dbody">${errorBlock(entry.error, "retry-code")}</div>`;
+  const data = entry.data ?? {};
+  if (data.source_code == null) return `<div class="dbody"><div class="empty-note">ZenML stored no source code for this step.</div></div>`;
+  const exc = step.status === "failed" ? stepException(step) : null;
+  const hit = Number.isInteger(exc?.user_code_line) ? exc.user_code_line + 1 : null;
+  const first = Number(data.first_line ?? 1);
+  const lines = String(data.source_code).replace(/\n$/, "").split("\n");
+  const body = lines.map((line, i) => {
+    const n = first + i;
+    const isHit = n === hit;
+    return `<div class="cl${isHit ? " hit" : ""}"${isHit ? ' id="code-hit"' : ""}><span class="ln">${n}</span><span class="lc">${esc(line) || " "}</span></div>`;
+  }).join("");
+  return `<div class="dbody flush">
+    <div class="code-head">${icon("code", 14)}<span class="mono ell" title="${esc(data.source ?? data.module ?? "")}">${esc(data.source ?? data.module ?? step.name)}</span>
+      ${data.total_lines ? `<span class="chip">${esc(data.total_lines)} lines</span>` : ""}
+      ${data.code_hash ? `<span class="chip" title="Code hash">#${esc(String(data.code_hash).slice(0, 8))}</span>` : ""}
+      <span class="spacer"></span><button type="button" class="btn btn-sm" data-act="copy-code">${icon("copy", 12)}Copy</button></div>
+    ${hit != null ? `<div class="note bad">${icon("alert", 14)}<span>Line ${hit} raised the exception: ${esc(exceptionTitle(exc) ?? "")}</span></div>` : ""}
+    ${data.note ? `<div class="note">${icon("info", 14)}<span>${esc(data.note)}</span></div>` : ""}
+    <div class="codeview"><pre>${body}</pre></div>
+  </div>`;
+}
+
+function artifactDrawer(d) {
+  const entry = cache.artifacts.get(d.id);
+  const back = d.back ? `<button type="button" class="back" data-act="step" data-name="${esc(d.back)}">${icon("left", 12)}${esc(d.back)}</button>` : "";
+  if (d.error) {
+    return `<div class="dh"><div class="dh-main">${back}<div class="dh-title">${esc(d.label ?? "Artifact")}</div></div>${closeBtn()}</div><div class="dbody">${errorBlock(d.error, "retry-artifact")}</div>`;
+  }
+  if (!d.id || !entry || entry.status === "loading") {
+    return `<div class="dh">${amark(d.type ?? null)}<div class="dh-main">${back}<div class="dh-title">${esc(d.label ?? "Artifact")}</div><div class="dh-sub">Artifact version</div></div>${closeBtn()}</div><div class="dbody">${loadingBlock("Reading the artifact version…")}</div>`;
+  }
+  if (entry.status === "error") {
+    return `<div class="dh"><div class="dh-main">${back}<div class="dh-title">${esc(d.label ?? "Artifact")}</div></div>${closeBtn()}</div><div class="dbody">${errorBlock(entry.error, "retry-artifact")}</div>`;
+  }
+  const a = entry.data ?? {};
+  const t = atype(a.type);
+  const producer = stepById(a.producer_step_run_id);
+  return `<div class="dh">${amark(a.type)}
+    <div class="dh-main">${back}
+      <div class="dh-title">${esc(a.artifact ?? d.label ?? "Artifact")} <span class="chip">v${esc(a.version ?? "?")}</span></div>
+      <div class="dh-sub"><span>${esc(t.label)} artifact</span>${a.data_type ? `<span>·</span><span class="mono ell" title="${esc(a.data_type)}">${esc(a.data_type)}</span>` : ""}</div>
+    </div>${closeBtn()}</div>
+    <div class="dbody">
+      <section><dl class="kv">
+        <dt>Version ID</dt><dd><span class="copyable"><span class="mono ell">${esc(a.id)}</span>${copyBtn(a.id, "Copy artifact version ID")}</span></dd>
+        <dt>Type</dt><dd><span class="tc">${amark(a.type)}${esc(a.type ?? "—")}</span></dd>
+        ${a.data_type ? `<dt>Data type</dt><dd><span class="mono">${esc(a.data_type)}</span></dd>` : ""}
+        <dt>Producer</dt><dd>${producer ? `<button type="button" class="back" data-act="step" data-name="${esc(producer.name)}">${esc(producer.name)}</button>` : `<span class="mono">${esc(shortId(a.producer_step_run_id))}</span>`}</dd>
+        ${a.uri ? `<dt>URI</dt><dd><span class="copyable"><span class="mono" style="overflow-wrap:anywhere">${esc(a.uri)}</span>${copyBtn(a.uri, "Copy URI")}</span></dd>` : ""}
+      </dl></section>
+      ${visualization(a)}
+      <section><div class="sec-title">Metadata</div>${kvTable(a.metadata, "No metadata was logged for this artifact.")}</section>
+    </div>`;
+}
+
+function visualization(a) {
+  const types = Array.isArray(a.visualization_types) ? a.visualization_types : [];
+  if (a.visualization_unavailable) return `<section><div class="sec-title">Visualization</div><div class="note" style="margin:0">${icon("info", 14)}<span>${esc(a.visualization_unavailable)}</span></div></section>`;
+  const v = a.visualization;
+  if (!v) {
+    if (!types.length) return "";
+    return `<section><div class="sec-title">Visualization</div><div class="empty-note">${types.every((t) => t === "image") ? "This artifact has an image visualization. Open it in the ZenML dashboard to view it." : "No preview is available here."}</div></section>`;
+  }
+  const kind = String(v.type ?? "").toLowerCase();
+  let inner;
+  if (kind === "html") inner = `<iframe class="viz-frame" sandbox="" referrerpolicy="no-referrer" title="Artifact visualization" srcdoc="${esc(v.value)}"></iframe>`;
+  else if (kind === "markdown") inner = `<div class="viz-md">${markdown(v.value)}</div>`;
+  else if (kind === "csv") inner = csvTable(v.value);
+  else if (kind === "json") {
+    let text = String(v.value ?? "");
+    try { text = JSON.stringify(JSON.parse(text), null, 2); } catch {}
+    inner = `<pre class="viz-pre">${esc(text)}</pre>`;
+  } else inner = `<pre class="viz-pre">${esc(v.value)}</pre>`;
+  return `<section><div class="sec-title">Visualization</div><div class="viz"><div class="viz-head"><span>${esc(kind || "text")} preview</span>${v.truncated ? "<span>cut short</span>" : ""}</div>${inner}</div></section>`;
+}
+function inlineMd(text) {
+  return esc(text).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/(^|\W)\*([^*]+)\*(?=\W|$)/g, "$1<em>$2</em>");
+}
+function markdown(src) {
+  const out = [];
+  let list = null, table = null, fence = null;
+  const flush = () => {
+    if (list) { out.push(`<ul>${list.map((i) => `<li>${inlineMd(i)}</li>`).join("")}</ul>`); list = null; }
+    if (table) {
+      const rows = table.filter((r) => !/^\s*\|?\s*:?-{2,}/.test(r)).map((r) => r.replace(/^\s*\||\|\s*$/g, "").split("|").map((c) => c.trim()));
+      const [head, ...rest] = rows;
+      out.push(`<div class="viz-table"><table><thead><tr>${(head ?? []).map((c) => `<th>${inlineMd(c)}</th>`).join("")}</tr></thead><tbody>${rest.map((r) => `<tr>${r.map((c) => `<td>${inlineMd(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`);
+      table = null;
+    }
+  };
+  for (const line of String(src ?? "").split("\n")) {
+    if (fence !== null) {
+      if (/^```/.test(line)) { out.push(`<pre class="viz-pre">${esc(fence.join("\n"))}</pre>`); fence = null; } else fence.push(line);
+      continue;
+    }
+    if (/^```/.test(line)) { flush(); fence = []; continue; }
+    const h = /^(#{1,3})\s+(.*)$/.exec(line);
+    if (h) { flush(); out.push(`<h${h[1].length}>${inlineMd(h[2])}</h${h[1].length}>`); continue; }
+    if (/^\s*[-*]\s+/.test(line)) { if (table) flush(); (list ??= []).push(line.replace(/^\s*[-*]\s+/, "")); continue; }
+    if (/^\s*\|/.test(line)) { if (list) flush(); (table ??= []).push(line); continue; }
+    flush();
+    if (line.trim()) out.push(`<p>${inlineMd(line)}</p>`);
+  }
+  if (fence !== null) out.push(`<pre class="viz-pre">${esc(fence.join("\n"))}</pre>`);
+  flush();
+  return out.join("");
+}
+function csvRow(line) {
+  const cells = [];
+  let cur = "", quoted = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const c = line[i];
+    if (quoted) {
+      if (c === '"' && line[i + 1] === '"') { cur += '"'; i += 1; }
+      else if (c === '"') quoted = false;
+      else cur += c;
+    } else if (c === '"') quoted = true;
+    else if (c === ",") { cells.push(cur); cur = ""; }
+    else cur += c;
+  }
+  cells.push(cur);
+  return cells;
+}
+function csvTable(text) {
+  const lines = String(text ?? "").split(/\r?\n/).filter((l) => l.length).slice(0, 51);
+  if (!lines.length) return `<pre class="viz-pre"></pre>`;
+  const [head, ...rows] = lines.map(csvRow);
+  return `<div class="viz-table"><table><thead><tr>${head.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+}
+
+// ===================================================================
+// Pan and zoom
+// ===================================================================
+const view = { x: 0, y: 0, k: 1 };
+function applyView() {
+  $("world").style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.k})`;
+  const canvas = $("canvas");
+  canvas.style.backgroundPosition = `${view.x}px ${view.y}px`;
+  canvas.style.backgroundSize = `${20 * view.k}px ${20 * view.k}px`;
+  $("zoom-val").textContent = `${Math.round(view.k * 100)}%`;
+}
+function canvasSize() {
+  const canvas = $("canvas");
+  return { W: Number(canvas.clientWidth) || 800, H: Number(canvas.clientHeight) || 560 };
+}
+/** Fit the whole graph; a first view keeps text readable and starts at the top. */
+function fitView({ minScale = 0.3 } = {}) {
+  const g = state.graph;
+  if (!g) return;
+  const { W, H } = canvasSize();
+  const k = clamp(Math.min((W - 32) / g.width, (H - 32) / g.height, 1), minScale, 1);
+  view.k = k;
+  view.x = (W - g.width * k) / 2;
+  view.y = g.height * k > H - 16 ? 8 : (H - g.height * k) / 2;
+  applyView();
+}
+function zoomAt(cx, cy, k) {
+  const next = clamp(k, 0.25, 2.5);
+  const wx = (cx - view.x) / view.k, wy = (cy - view.y) / view.k;
+  view.k = next;
+  view.x = cx - wx * next;
+  view.y = cy - wy * next;
+  applyView();
+}
+function zoomBy(factor) { const { W, H } = canvasSize(); zoomAt(W / 2, H / 2, view.k * factor); }
+function ensureVisible(nodeId) {
+  const n = state.graph?.index.get(nodeId);
+  if (!n || state.view !== "dag") return;
+  const { W, H } = canvasSize();
+  const left = view.x + (n.x - n.w / 2) * view.k, right = view.x + (n.x + n.w / 2) * view.k;
+  const top = view.y + n.y * view.k, bottom = view.y + (n.y + n.h) * view.k;
+  if (left >= 8 && right <= W - 8 && top >= 8 && bottom <= H - 8) return;
+  view.x = W / 2 - n.x * view.k;
+  view.y = H / 2 - (n.y + n.h / 2) * view.k;
+  applyView();
+}
+
+function wireCanvas() {
+  const canvas = $("canvas");
+  let drag = null;
+  canvas.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || e.target.closest?.(".node")) return;
+    drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, moved: false };
+    canvas.setPointerCapture?.(e.pointerId);
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 3) return;
+    drag.moved = true;
+    canvas.classList.add("dragging");
+    view.x = drag.vx + dx; view.y = drag.vy + dy;
+    applyView();
+  });
+  const end = () => {
+    if (!drag) return;
+    const clicked = !drag.moved;
+    drag = null;
+    canvas.classList.remove("dragging");
+    if (clicked && (state.sel || state.drawer)) { state.sel = null; state.drawer = null; renderDrawer(); renderDag(); }
+  };
+  canvas.addEventListener("pointerup", end);
+  canvas.addEventListener("pointercancel", end);
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const rect = canvas.getBoundingClientRect();
+    const factor = Math.exp(-clamp(e.deltaY, -100, 100) * 0.0025);
+    zoomAt(e.clientX - rect.left, e.clientY - rect.top, view.k * factor);
+  }, { passive: false });
+}
+
+// ===================================================================
+// Loading data
+// ===================================================================
+let loadSeq = 0;
+let pollTimer = null;
+
+async function refresh({ hard = false } = {}) {
+  const seq = ++loadSeq;
+  if (hard) clearCaches();
+  const target = state.userPicked ? state.runId : (openedIn.run ?? state.runId ?? null);
+  state.runsLoading = true;
+  state.runsError = null;
+  renderTopbar();
+  if (!state.run) renderStage();
+  const listing = callTool("zenml_list_pipeline_runs", { size: 50 }).then((d) => ({ ok: true, d }), (e) => ({ ok: false, e }));
+  const runLoad = target ? loadRun(target, seq) : null;
+  const res = await listing;
+  if (seq !== loadSeq) return;
+  state.runsLoading = false;
+  state.runsLoaded = true;
+  if (res.ok) state.runs = Array.isArray(res.d?.items) ? res.d.items : [];
+  else state.runsError = res.e;
+  if (runLoad) {
+    renderTopbar();
+    if (!state.run) renderStage();
+    await runLoad;
+    return;
+  }
+  const first = state.runs[0];
+  if (first) await loadRun(first.id, seq);
+  else renderAll();
+}
+
+async function loadRun(ref, seq, { keepView = false } = {}) {
+  state.runLoading = true;
+  state.runError = null;
+  renderTopbar();
+  try {
+    const run = await callTool("zenml_get_pipeline_run", { run: ref });
+    if (seq !== loadSeq) return;
+    if (!run || typeof run !== "object" || !run.id) throw new ToolError("invalid", "ZenML returned no run.");
+    const changed = state.run?.id !== run.id;
+    state.run = run;
+    state.runId = run.id;
+    state.runLoading = false;
+    if (changed) { state.sel = null; state.drawer = null; state.logFilter = ""; }
+    rebuildGraph();
+    renderAll();
+    if (changed || !keepView) requestAnimationFrame(() => fitView({ minScale: 0.85 }));
+    afterRunLoaded(run, seq);
+  } catch (error) {
+    if (seq !== loadSeq) return;
+    state.runLoading = false;
+    state.runError = error;
+    renderAll();
+  }
+}
+
+function afterRunLoaded(run, seq) {
+  loadOnce(cache.runArtifacts, run.id, async () => {
+    const page = await callTool("zenml_list_artifact_versions", { run: run.id, size: 200 });
+    return Array.isArray(page?.items) ? page.items : [];
+  }).then(() => { if (seq === loadSeq && state.run?.id === run.id) regraph(); });
+  // Resolve which output each consumer reads where a producer has several.
+  const byName = new Map(steps().map((s) => [s.name, s]));
+  const ambiguous = steps().filter((d) => d.step_run_id && (d.upstream_steps ?? []).some((u) => (byName.get(u)?.output_artifacts ?? []).length > 1));
+  for (const d of ambiguous.slice(0, 12)) loadStepDetail(d, { quiet: true });
+  for (const s of steps().filter((x) => x.status === "failed" && x.step_run_id)) loadStepDetail(s, { quiet: true });
+  reloadOpenDrawer();
+  clearTimeout(pollTimer);
+  if (ACTIVE.has(String(run.status))) {
+    pollTimer = setTimeout(() => {
+      if (state.run?.id !== run.id || seq !== loadSeq) return;
+      for (const s of steps()) if (!DONE_OK.has(s.status) && s.step_run_id) { cache.details.delete(s.step_run_id); cache.logs.delete(s.step_run_id); }
+      loadRun(run.id, seq, { keepView: true });
+    }, 10000);
+  }
+}
+
+/** Rebuild the graph after new facts; re-render only what changed. */
+function regraph() {
+  const before = state.graphSig;
+  rebuildGraph();
+  if (state.view === "dag") renderDag(); else renderTimeline();
+  if (before !== state.graphSig && state.sel && !state.graph?.index.get(state.sel)) state.sel = null;
+}
+
+function reloadOpenDrawer() {
+  if (!state.drawer) return;
+  if (state.drawer.kind === "step") {
+    const step = stepByName(state.drawer.step);
+    if (!step?.step_run_id) return;
+    loadStepDetail(step);
+    if (state.drawer.tab === "logs") loadLogs(step);
+    if (state.drawer.tab === "code") loadCode(step);
+  } else if (state.drawer.kind === "artifact" && state.drawer.id) {
+    const artId = state.drawer.id;
+    loadOnce(cache.artifacts, artId, () => callTool("zenml_get_artifact_version", { artifact_version_id: artId, include_visualization: true }))
+      .then(() => { if (state.drawer?.kind === "artifact" && state.drawer.id === artId) renderDrawer(); });
+  }
+}
+
+function loadStepDetail(step, { quiet = false } = {}) {
+  if (!step?.step_run_id) return Promise.resolve(null);
+  const runId = state.run?.id;
+  const had = cache.details.get(step.step_run_id);
+  const promise = loadOnce(cache.details, step.step_run_id, () => callTool("zenml_get_step_run", { step_run_id: step.step_run_id }));
+  if (had?.status === "ok") return promise;
+  return promise.then((data) => {
+    if (state.run?.id !== runId) return data;
+    regraph();
+    if (!quiet || state.drawer?.kind === "step") renderDrawer();
+    return data;
+  });
+}
+function loadLogs(step) {
+  return loadOnce(cache.logs, step.step_run_id, () => callTool("zenml_get_step_logs", { step_run_id: step.step_run_id, tail: 500 })).then(() => renderDrawer());
+}
+function loadCode(step) {
+  return loadOnce(cache.code, step.step_run_id, () => callTool("zenml_get_step_code", { step_run_id: step.step_run_id })).then(() => renderDrawer());
+}
+
+// ===================================================================
+// Actions
+// ===================================================================
+async function selectStep(name, tab) {
+  const step = stepByName(name);
+  if (!step) return;
+  const sameStep = state.drawer?.kind === "step" && state.drawer.step === name;
+  if (!sameStep) state.logFilter = "";
+  state.sel = `s|${name}`;
+  state.drawer = { kind: "step", step: name, tab: tab ?? (sameStep ? state.drawer.tab : "overview") };
+  if (state.view === "dag") renderDag(); else renderTimeline();
+  renderDrawer();
+  requestAnimationFrame(() => ensureVisible(state.sel));
+  if (!step.step_run_id) return;
+  const work = [loadStepDetail(step)];
+  if (state.drawer.tab === "logs") work.push(loadLogs(step));
+  if (state.drawer.tab === "code") work.push(loadCode(step));
+  await Promise.all(work);
+}
+
+async function showTab(tab) {
+  if (state.drawer?.kind !== "step") return;
+  state.drawer.tab = tab;
+  renderDrawer();
+  const step = stepByName(state.drawer.step);
+  if (!step?.step_run_id) return;
+  if (tab === "logs") await loadLogs(step);
+  else if (tab === "code") await loadCode(step);
+  else await loadStepDetail(step);
+}
+
+async function openArtifactVersion(id, { back = null, label = null, type = null } = {}) {
+  if (!id) return;
+  const node = state.graph?.nodes.find((n) => n.kind === "artifact" && n.versionId === id);
+  if (node) state.sel = node.id;
+  state.drawer = { kind: "artifact", id, back, label, type };
+  if (state.view === "dag") renderDag();
+  renderDrawer();
+  await loadOnce(cache.artifacts, id, () => callTool("zenml_get_artifact_version", { artifact_version_id: id, include_visualization: true }));
+  if (state.drawer?.kind === "artifact" && state.drawer.id === id) renderDrawer();
+}
+
+/** An artifact pill on the DAG names an output; find its version, then open it. */
+async function openDagArtifact(node) {
+  if (!node) return;
+  state.sel = node.id;
+  state.drawer = { kind: "artifact", id: null, back: null, label: node.name, type: node.type };
+  renderDag();
+  renderDrawer();
+  requestAnimationFrame(() => ensureVisible(node.id));
+  const producer = stepByName(node.producer);
+  const runId = state.run?.id;
+  let id = outputVersions(producer, node.name)[0]?.id ?? null;
+  try {
+    if (!id && runId) {
+      await loadOnce(cache.runArtifacts, runId, async () => {
+        const page = await callTool("zenml_list_artifact_versions", { run: runId, size: 200 });
+        return Array.isArray(page?.items) ? page.items : [];
+      });
+      id = outputVersions(producer, node.name)[0]?.id ?? null;
+    }
+    if (!id && producer?.step_run_id) {
+      await loadStepDetail(producer, { quiet: true });
+      id = outputVersions(producer, node.name)[0]?.id ?? null;
+    }
+  } catch {}
+  if (state.drawer?.kind !== "artifact" || state.sel !== node.id) return;
+  if (!id) {
+    state.drawer.error = new ToolError("not_found", `ZenML has no saved version of ${node.name} for this run yet.`);
+    renderDrawer();
+    return;
+  }
+  node.versionId = id;
+  await openArtifactVersion(id, { label: node.name, type: node.type });
+}
+
+async function pickRun(id) {
+  state.pickerOpen = false;
+  state.pickerQuery = "";
+  if (id === state.runId) { renderPicker(); return; }
+  state.userPicked = true;
+  state.runId = id;
+  state.sel = null;
+  state.drawer = null;
+  const seq = ++loadSeq;
+  renderAll();
+  await loadRun(id, seq);
+}
+
+async function copyText(text, button) {
+  let ok = false;
+  try { await navigator.clipboard.writeText(String(text)); ok = true; } catch {}
+  if (!ok) {
+    try {
+      const area = document.createElement("textarea");
+      area.value = String(text);
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed"; area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      ok = document.execCommand("copy");
+      area.remove();
+    } catch {}
+  }
+  if (button && ok) {
+    const before = button.innerHTML;
+    button.classList.add("done");
+    button.innerHTML = button.classList.contains("copy-btn") ? icon("check", 12) : `${icon("check", 12)}Copied`;
+    setTimeout(() => { button.classList.remove("done"); button.innerHTML = before; }, 1200);
+  }
+}
+
+function onClick(e) {
+  const target = e.target;
+  if (!target?.closest) return;
+  if (!target.closest("#picker") && state.pickerOpen) { state.pickerOpen = false; renderPicker(); }
+  if (!target.closest(".legend-wrap") && state.legendOpen) { state.legendOpen = false; renderLegend(); }
+  const el = target.closest("[data-act]");
+  if (!el || el.disabled) return;
+  const act = el.dataset.act;
+  switch (act) {
+    case "picker": state.pickerOpen = !state.pickerOpen; renderPicker(); break;
+    case "pick-run": pickRun(el.dataset.id); break;
+    case "view":
+      state.view = el.dataset.view === "timeline" ? "timeline" : "dag";
+      state.legendOpen = false;
+      renderTopbar(); renderStage();
+      if (state.view === "dag") requestAnimationFrame(() => fitView({ minScale: 0.85 }));
+      break;
+    case "refresh": refresh({ hard: true }); break;
+    case "open-dashboard": openLink(state.run?.dashboard_url); break;
+    case "theme": setTheme(el.dataset.theme); break;
+    case "legend": state.legendOpen = !state.legendOpen; renderLegend(); break;
+    case "zoom-in": zoomBy(1.2); break;
+    case "zoom-out": zoomBy(1 / 1.2); break;
+    case "fit": fitView(); break;
+    case "step": e.stopPropagation(); selectStep(el.dataset.name); break;
+    case "step-tab": e.stopPropagation(); selectStep(el.dataset.name, el.dataset.tab); break;
+    case "dag-artifact": openDagArtifact(state.graph?.nodes[Number(el.dataset.node)]); break;
+    case "open-artifact": openArtifactVersion(el.dataset.id, { back: el.dataset.back || null }); break;
+    case "tab": showTab(el.dataset.tab); break;
+    case "close": state.drawer = null; state.sel = null; renderDrawer(); if (state.view === "dag") renderDag(); else renderTimeline(); break;
+    case "copy": copyText(el.dataset.copy, el); break;
+    case "copy-logs": { const s = stepByName(state.drawer?.step); copyText(cache.logs.get(s?.step_run_id)?.data?.logs ?? "", el); break; }
+    case "copy-code": { const s = stepByName(state.drawer?.step); copyText(cache.code.get(s?.step_run_id)?.data?.source_code ?? "", el); break; }
+    case "retry-detail": { const s = stepByName(state.drawer?.step); if (s) { renderDrawer(); loadStepDetail(s); } break; }
+    case "retry-logs": { const s = stepByName(state.drawer?.step); if (s) { loadLogs(s); renderDrawer(); } break; }
+    case "retry-code": { const s = stepByName(state.drawer?.step); if (s) { loadCode(s); renderDrawer(); } break; }
+    case "retry-artifact": {
+      const d = state.drawer;
+      if (d?.id) openArtifactVersion(d.id, { back: d.back, label: d.label, type: d.type });
+      else if (state.sel) openDagArtifact(state.graph?.index.get(state.sel));
+      break;
+    }
+    default: break;
+  }
+}
+
+function onInput(e) {
+  const t = e.target;
+  if (t?.id === "picker-q") {
+    state.pickerQuery = t.value;
+    $("picker-list").innerHTML = pickerItems();
+  } else if (t?.id === "log-filter") {
+    state.logFilter = t.value;
+    const s = stepByName(state.drawer?.step);
+    const { html, count, total } = logLinesHtml(cache.logs.get(s?.step_run_id)?.data?.logs, state.logFilter);
+    $("log-lines").innerHTML = html;
+    $("log-count").textContent = state.logFilter ? `${count} of ${total}` : `${total} lines`;
+  }
+}
+
+function onKey(e) {
+  if (e.key === "Escape") {
+    if (state.pickerOpen) { state.pickerOpen = false; renderPicker(); return; }
+    if (state.legendOpen) { state.legendOpen = false; renderLegend(); return; }
+    if (state.drawer) { state.drawer = null; state.sel = null; renderDrawer(); if (state.view === "dag") renderDag(); else renderTimeline(); }
+    return;
+  }
+  const t = e.target;
+  if ((e.key === "Enter" || e.key === " ") && t?.dataset?.act && t.tagName !== "BUTTON" && t.tagName !== "INPUT") {
+    e.preventDefault();
+    t.click();
+  }
+  if (e.key === "Enter" && t?.id === "picker-q") {
+    const first = filteredRuns()[0];
+    if (first) pickRun(first.id);
+  }
+}
+
+document.addEventListener("click", onClick);
+document.addEventListener("input", onInput);
+document.addEventListener("keydown", onKey);
+wireCanvas();
+
+// ===================================================================
+// Preview data (`?demo=1` only): a failed training run and a clean
+// inference run of a customer-churn project.
+// ===================================================================
+function demoFixtures() {
+  const now = Date.now();
+  const iso = (ms) => new Date(ms).toISOString().replace(/\.\d+Z$/, "");
+  const uid = (n) => `${(0x5e3a9c10 + n).toString(16)}-7c1d-4b8e-9f2a-${(0x1b4c7d2e9a30 + n * 7919).toString(16).slice(-12).padStart(12, "0")}`;
+  const runs = [];
+  const details = {}, logs = {}, code = {}, artifacts = {};
+  let counter = 0;
+  const makeRun = ({ pipeline, stack, startedAgoMin, status, spec }) => {
+    const runId = uid(++counter * 100);
+    const t0 = now - startedAgoMin * 60000;
+    const stamp = new Date(t0).toISOString().slice(0, 19).replace(/[-:]/g, "_").replace("T", "-");
+    const out = [];
+    let runEnd = t0;
+    const versions = {};
+    for (const s of spec) {
+      const id = uid(++counter);
+      const start = s.at != null ? t0 + s.at * 1000 : null;
+      if (start != null && s.dur != null) runEnd = Math.max(runEnd, start + s.dur * 1000);
+      const outputs = {};
+      for (const [name, type, dataType, extra] of s.outputs ?? []) {
+        const vid = uid(++counter);
+        versions[`${s.name}/${name}`] = vid;
+        const version = String(extra?.version ?? 1 + (counter % 23));
+        outputs[name] = [{ artifact_version_id: vid, artifact: name, version, type }];
+        artifacts[vid] = {
+          id: vid, artifact: name, version, type, data_type: dataType,
+          producer_step_run_id: id, producer_pipeline_run_id: runId,
+          metadata: extra?.metadata ?? {}, visualization_types: extra?.viz ? [extra.viz.type] : [],
+          visualization: extra?.viz ? { type: extra.viz.type, value: extra.viz.value, truncated: false } : undefined,
+          uri: `s3://zenml-prod-artifacts/${pipeline}/${s.name}/${name}/${vid.slice(0, 8)}`,
+          created: iso(start ?? t0),
+        };
+      }
+      out.push({ s, id, start, outputs });
+    }
+    const stepList = out.map(({ s, id, start, outputs }) => ({
+      name: s.name, step_run_id: id, status: s.status,
+      start_time: start != null ? iso(start) : null,
+      duration_seconds: s.dur ?? null,
+      upstream_steps: [...(s.after ?? [])].sort(),
+      output_artifacts: Object.keys(outputs).sort(),
+    }));
+    for (const { s, id, start, outputs } of out) {
+      const inputs = {};
+      for (const [slot, ref] of Object.entries(s.inputs ?? {})) {
+        const vid = versions[ref];
+        if (vid) inputs[slot] = [{ artifact_version_id: vid, artifact: artifacts[vid].artifact, version: artifacts[vid].version, type: artifacts[vid].type }];
+      }
+      details[id] = {
+        id, name: s.name, status: s.status,
+        start_time: start != null ? iso(start) : null,
+        end_time: start != null && s.dur != null ? iso(start + s.dur * 1000) : null,
+        duration_seconds: s.dur ?? null, pipeline_run_id: runId,
+        parameters: s.params ?? {}, enable_cache: s.cache ?? true,
+        cached_from_step_run_id: s.status === "cached" ? uid(9000 + counter) : null,
+        upstream_steps: s.after ?? [], source: `steps.${s.name}.${s.name}`, docstring: s.doc ?? null,
+        inputs, outputs, exception: s.exception ?? null, retry_attempt: 1, metadata: s.metadata ?? {},
+      };
+      logs[id] = s.logs ?? [];
+      code[id] = s.code ?? `from zenml import step\n\n\n@step\ndef ${s.name}() -> None:\n    """${s.doc ?? "A pipeline step."}"""\n    ...\n`;
+    }
+    const failed = stepList.filter((s) => s.status === "failed");
+    const failedSpec = spec.find((s) => s.status === "failed");
+    runs.push({
+      id: runId, name: `${pipeline}-${stamp}`, status, status_reason: null,
+      pipeline: { id: uid(7000 + counter), name: pipeline }, stack: { id: uid(8000 + counter), name: stack },
+      created: iso(t0), updated: iso(runEnd), start_time: iso(t0), end_time: iso(runEnd),
+      duration_seconds: (runEnd - t0) / 1000, dashboard_url: null, index: 40 + counter,
+      steps: stepList, failed_steps: failed.map((s) => s.name),
+      exception: failedSpec?.exception ? { ...failedSpec.exception, step: failedSpec.name } : null,
+      parameters: {}, metadata: {},
+    });
+  };
+
+  const log = (offsetSec, startMs, lines) => lines.map(([dt, level, msg]) => `${new Date(startMs + (offsetSec + dt) * 1000).toISOString().slice(11, 19)} ${level.padEnd(7)} ${msg}`);
+  const csv = "customer_id,tenure_months,monthly_charges,contract,churned\nC-10293,4,89.10,month-to-month,yes\nC-10294,51,56.25,two-year,no\nC-10295,17,74.40,one-year,no\nC-10296,2,99.65,month-to-month,yes\nC-10297,38,45.30,one-year,no\nC-10298,63,108.15,two-year,no";
+  const trainCode = `from typing import Annotated
+
+import pandas as pd
+import xgboost as xgb
+from zenml import step
+
+
+@step(enable_cache=False)
+def train_xgboost(
+    train: pd.DataFrame,
+    max_depth: int = 6,
+    learning_rate: float = 0.08,
+    n_estimators: int = 400,
+) -> Annotated[xgb.XGBClassifier, "xgb_model"]:
+    """Train a gradient-boosted churn classifier."""
+    X = train.drop(columns=["churned"])
+    y = train["churned"]
+    X_train, X_val = X.iloc[:-5000], X.iloc[-5000:]
+    y_train, y_val = y.iloc[:-5000], y.iloc[-5000:]
+
+    model = xgb.XGBClassifier(
+        max_depth=max_depth,
+        learning_rate=learning_rate,
+        n_estimators=n_estimators,
+        eval_metric="logloss",
+    )
+    model.fit(X_train, y_train, eval_set=[(X_val, y_val)], verbose=False)
+    return model
+`;
+  const failLine = trainCode.split("\n").findIndex((l) => l.includes("model.fit("));
+  const trainStart = now - 18 * 60000;
+  const exception = {
+    message: "Invalid classes inferred from unique values of `y`.  Expected: [0 1], got ['no' 'yes']",
+    user_code_line: failLine,
+    source: "steps.train_xgboost.train_xgboost",
+    traceback: `Traceback (most recent call last):
+  File "/app/zenml/orchestrators/step_launcher.py", line 398, in _run_step
+    self._run_step_without_step_operator(...)
+  File "/app/zenml/orchestrators/step_runner.py", line 214, in run
+    return_values = step_instance.call_entrypoint(**function_params)
+  File "/app/steps/train_xgboost.py", line ${failLine + 1}, in train_xgboost
+    model.fit(X_train, y_train, eval_set=[(X_val, y_val)], verbose=False)
+  File "/usr/local/lib/python3.11/site-packages/xgboost/core.py", line 730, in inner_f
+    return func(**kwargs)
+  File "/usr/local/lib/python3.11/site-packages/xgboost/sklearn.py", line 1471, in fit
+    raise ValueError(
+ValueError: Invalid classes inferred from unique values of \`y\`.  Expected: [0 1], got ['no' 'yes']`,
+    traceback_truncated: false,
+  };
+  makeRun({
+    pipeline: "customer_churn_training", stack: "prod-aws-kubernetes", startedAgoMin: 18, status: "failed",
+    spec: [
+      { name: "load_data", status: "completed", at: 0, dur: 14.2, doc: "Load the latest customer snapshot from the warehouse.",
+        params: { table: "analytics.customers_daily", snapshot_date: "2026-12-15", sample_fraction: 1.0 },
+        metadata: { rows: 48211, columns: 21, source_bytes: "18.4 MB" },
+        outputs: [["raw_data", "DataArtifact", "pandas.core.frame.DataFrame", { metadata: { shape: "[48211, 21]", storage_size: "18.4 MB" }, viz: { type: "csv", value: csv } }]],
+        logs: log(0, trainStart, [[0.2, "INFO", "Step load_data has started."], [0.9, "INFO", "Connecting to warehouse analytics (read-only)…"], [6.4, "INFO", "Query returned 48,211 rows in 5.3s"], [13.8, "INFO", "Saved raw_data (pandas.DataFrame, 18.4 MB)"], [14.2, "INFO", "Step load_data has finished in 14.2s."]]) },
+      { name: "validate_data", status: "cached", at: 15, dur: 0.8, after: ["load_data"], inputs: { dataset: "load_data/raw_data" },
+        doc: "Check the snapshot against the expected schema.", params: { fail_on_drift: false },
+        outputs: [
+          ["data_schema", "SchemaArtifact", "builtins.dict", { metadata: { fields: 21, nullable_fields: 3 }, viz: { type: "json", value: JSON.stringify({ customer_id: "string", tenure_months: "int64", monthly_charges: "float64", contract: { enum: ["month-to-month", "one-year", "two-year"] }, churned: { enum: ["no", "yes"] } }) } }],
+          ["data_profile", "StatisticsArtifact", "zenml.integrations.evidently.DataProfile", { metadata: { missing_values: 412, duplicate_rows: 0 }, viz: { type: "html", value: "<style>body{font:12px system-ui;margin:12px;color:#413D37}table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #E9E4DC;padding:4px 6px;text-align:left}th{color:#8A7E72;font-weight:500}</style><h3 style='margin:0 0 8px;font-size:14px'>Data profile</h3><table><tr><th>Column</th><th>Mean</th><th>Missing</th></tr><tr><td>tenure_months</td><td>32.4</td><td>0</td></tr><tr><td>monthly_charges</td><td>64.76</td><td>0</td></tr><tr><td>total_charges</td><td>2283.3</td><td>412</td></tr></table>" } }],
+        ],
+        logs: log(15, trainStart, [[0, "INFO", "Using cached version of step validate_data."]]) },
+      { name: "engineer_features", status: "completed", at: 16.5, dur: 48.3, after: ["load_data", "validate_data"], inputs: { raw: "load_data/raw_data", schema: "validate_data/data_schema" },
+        doc: "Encode categoricals and derive tenure buckets.", params: { one_hot: ["contract", "payment_method"], tenure_buckets: [6, 12, 24, 48] },
+        metadata: { feature_count: 46 },
+        outputs: [["features", "DataArtifact", "pandas.core.frame.DataFrame", { metadata: { shape: "[48211, 46]" } }]],
+        logs: log(16.5, trainStart, [[0.1, "INFO", "Step engineer_features has started."], [12, "INFO", "One-hot encoded 2 columns -> 9 features"], [31, "WARNING", "total_charges has 412 missing values; filling with median 1397.48"], [48.3, "INFO", "Step engineer_features has finished in 48.3s."]]) },
+      { name: "split_dataset", status: "completed", at: 65.4, dur: 6.1, after: ["engineer_features"], inputs: { features: "engineer_features/features" },
+        params: { test_size: 0.2, random_state: 42, stratify: "churned" },
+        outputs: [["train_set", "DataArtifact", "pandas.core.frame.DataFrame", { metadata: { rows: 38568 } }], ["test_set", "DataArtifact", "pandas.core.frame.DataFrame", { metadata: { rows: 9643 } }]],
+        logs: log(65.4, trainStart, [[0.1, "INFO", "Step split_dataset has started."], [5.9, "INFO", "train: 38,568 rows, test: 9,643 rows (stratified on churned)"], [6.1, "INFO", "Step split_dataset has finished in 6.1s."]]) },
+      { name: "train_baseline", status: "completed", at: 72.1, dur: 131.7, after: ["split_dataset"], inputs: { train: "split_dataset/train_set" },
+        doc: "Fit a logistic-regression baseline.", params: { C: 0.5, max_iter: 2000, class_weight: "balanced" },
+        metadata: { train_accuracy: 0.842, train_f1: 0.711 },
+        outputs: [["baseline_model", "ModelArtifact", "sklearn.linear_model._logistic.LogisticRegression", { metadata: { accuracy: 0.842, f1: 0.711, coefficients: 46 }, viz: { type: "markdown", value: "# Baseline model card\n\n**Model:** logistic regression (`C=0.5`, balanced classes)\n\n| Metric | Train |\n| --- | --- |\n| Accuracy | 0.842 |\n| F1 | 0.711 |\n\n- Trained on 38,568 rows\n- 46 features" } }]],
+        logs: log(72.1, trainStart, [[0.1, "INFO", "Step train_baseline has started."], [60, "INFO", "Converged after 1,312 iterations"], [131.2, "INFO", "accuracy=0.842 f1=0.711"], [131.7, "INFO", "Step train_baseline has finished in 2m 11s."]]) },
+      { name: "train_xgboost", status: "failed", at: 72.3, dur: 19.4, after: ["split_dataset"], inputs: { train: "split_dataset/train_set" }, cache: false,
+        doc: "Train a gradient-boosted churn classifier.", params: { max_depth: 6, learning_rate: 0.08, n_estimators: 400 },
+        exception, code: trainCode,
+        logs: [
+          ...log(72.3, trainStart, [[0.1, "INFO", "Step train_xgboost has started."], [0.4, "INFO", "Preparing 38,568 training rows with 46 features"], [2.7, "INFO", "XGBoost 2.1.3, tree_method=hist, device=cpu"], [18.9, "ERROR", "Failed to run step train_xgboost."]]),
+          ...exception.traceback.split("\n"),
+          ...log(72.3, trainStart, [[19.4, "ERROR", "Step train_xgboost failed after 19.4s."]]),
+        ] },
+      { name: "evaluate_models", status: "skipped", after: ["train_baseline", "train_xgboost", "split_dataset"], inputs: { baseline: "train_baseline/baseline_model", test: "split_dataset/test_set" },
+        doc: "Compare both models on the held-out set and pick a winner.", params: { primary_metric: "f1" } },
+    ],
+  });
+  makeRun({
+    pipeline: "customer_churn_inference", stack: "prod-aws-kubernetes", startedAgoMin: 95, status: "completed",
+    spec: [
+      { name: "load_inference_batch", status: "completed", at: 0, dur: 9.6, params: { window: "1d" },
+        outputs: [["batch", "DataArtifact", "pandas.core.frame.DataFrame", { metadata: { rows: 1824 }, viz: { type: "csv", value: csv } }]],
+        logs: log(0, now - 95 * 60000, [[0.1, "INFO", "Step load_inference_batch has started."], [9.6, "INFO", "Loaded 1,824 customers active in the last day"]]) },
+      { name: "load_production_model", status: "cached", at: 0.4, dur: 0.6,
+        outputs: [["model", "ModelArtifact", "sklearn.linear_model._logistic.LogisticRegression", { version: 7, metadata: { stage: "production", accuracy: 0.851 } }]],
+        logs: log(0.4, now - 95 * 60000, [[0, "INFO", "Using cached version of step load_production_model."]]) },
+      { name: "predict", status: "completed", at: 10.3, dur: 4.2, after: ["load_inference_batch", "load_production_model"], inputs: { batch: "load_inference_batch/batch", model: "load_production_model/model" },
+        metadata: { predicted_churners: 213 },
+        outputs: [["predictions", "DataArtifact", "pandas.core.frame.DataFrame", { metadata: { rows: 1824, positive_rate: 0.117 } }]],
+        logs: log(10.3, now - 95 * 60000, [[0.1, "INFO", "Step predict has started."], [4.1, "INFO", "213 of 1,824 customers flagged as likely to churn"]]) },
+      { name: "drift_report", status: "completed", at: 10.4, dur: 22.8, after: ["load_inference_batch"], inputs: { batch: "load_inference_batch/batch" },
+        outputs: [["drift", "DataAnalysisArtifact", "zenml.types.HTMLString", { metadata: { drifted_columns: 1, share_drifted: 0.048 }, viz: { type: "html", value: "<style>body{font:12px system-ui;margin:12px;color:#413D37}.r{display:flex;justify-content:space-between;border-bottom:1px solid #E9E4DC;padding:6px 0}.d{color:#A33A3C}</style><h3 style='margin:0 0 8px;font-size:14px'>Data drift: 1 of 21 columns</h3><div class='r'><span>monthly_charges</span><span class='d'>drift (p=0.003)</span></div><div class='r'><span>tenure_months</span><span>stable</span></div><div class='r'><span>contract</span><span>stable</span></div>" } }]],
+        logs: log(10.4, now - 95 * 60000, [[0.1, "INFO", "Step drift_report has started."], [20.2, "WARNING", "Column monthly_charges drifted (p=0.003)"], [22.8, "INFO", "Step drift_report has finished in 22.8s."]]) },
+    ],
+  });
+  return { runs, details, logs, code, artifacts };
+}
+
+let DEMO_DATA = null;
+async function demoCall(name, args) {
+  DEMO_DATA ??= demoFixtures();
+  const D = DEMO_DATA;
+  await new Promise((resolve) => setTimeout(resolve, 160 + Math.random() * 240));
+  switch (name) {
+    case "zenml_list_pipeline_runs":
+      return { items: D.runs.map(({ steps: _s, exception: _e, failed_steps: _f, parameters: _p, metadata: _m, ...summary }) => summary), page: 1, total_pages: 1, total: D.runs.length };
+    case "zenml_get_pipeline_run": {
+      const run = D.runs.find((r) => r.id === args.run || r.name === args.run);
+      if (!run) throw new ToolError("not_found", `No pipeline run named ${args.run}.`);
+      return run;
+    }
+    case "zenml_get_step_run": {
+      const d = D.details[args.step_run_id];
+      if (!d) throw new ToolError("not_found", "No such step run.");
+      return d;
+    }
+    case "zenml_get_step_logs": {
+      const lines = D.logs[args.step_run_id] ?? [];
+      return { step_run_id: args.step_run_id, total_lines: lines.length, shown_lines: lines.length, logs: lines.join("\n"), truncated: false, cursor: null, note: lines.length ? null : "No logs are stored for this step (it may not have started, or step logs are disabled or not retained)." };
+    }
+    case "zenml_get_step_code": {
+      const src = D.code[args.step_run_id];
+      const d = D.details[args.step_run_id];
+      return { step_run_id: args.step_run_id, step: d?.name, source: d?.source, module: d?.source?.split(".").slice(0, -1).join("."), code_hash: "9f2c4e1ab7d3", source_code: src, first_line: 1, last_line: src.split("\n").length, total_lines: src.split("\n").length - 1, truncated: false };
+    }
+    case "zenml_list_artifact_versions": {
+      const items = Object.values(D.artifacts).filter((a) => a.producer_pipeline_run_id === args.run).map((a) => ({ id: a.id, artifact: a.artifact, version: a.version, type: a.type, producer_step_run_id: a.producer_step_run_id, created: a.created }));
+      return { items, page: 1, total_pages: 1, total: items.length };
+    }
+    case "zenml_get_artifact_version": {
+      const a = D.artifacts[args.artifact_version_id];
+      if (!a) throw new ToolError("not_found", "No such artifact version.");
+      return a;
+    }
+    default:
+      throw new ToolError("unknown_tool", `The preview has no data for ${name}.`);
+  }
+}
+
+// ===================================================================
+// Start
+// ===================================================================
+renderAll();
+let hasFetched = false;
+if (DEMO) {
+  // Preview links may pick the theme, view, step, tab and artifact: ?demo=1&theme=dark&view=timeline&step=train_xgboost&tab=code
+  const params = new URLSearchParams(SEARCH);
+  if (params.get("theme")) setTheme(params.get("theme"));
+  if (params.get("view") === "timeline") state.view = "timeline";
+  hasFetched = true;
+  refresh().then(() => {
+    const step = params.get("step");
+    if (step) selectStep(step, params.get("tab") ?? undefined);
+    const artifact = params.get("artifact");
+    if (artifact) openDagArtifact(state.graph?.nodes.find((n) => n.kind === "artifact" && n.name === artifact));
+  });
+} else {
+  app.ontoolinput = (input) => {
+    const opened = input?.arguments ?? {};
+    inputSeen = true;
+    if (Object.keys(opened).length && JSON.stringify(opened) !== JSON.stringify(openedIn)) {
+      openedIn = { ...opened };
+    }
+    markInputSeen();
+  };
+  app.ontoolresult = () => {
+    // The opening tool answers with text only; the view reads its own data.
+    hasFetched = true;
+    refresh();
+  };
+  app.onhostcontextchanged = (ctx) => applyHostContext(ctx);
+  app.onerror = (err) => {
+    const message = String(err?.message ?? "");
+    if (message.includes("unknown message ID")) return;
+    console.warn("[ZenML] App error:", message);
+  };
+  let connected = false;
+  try {
+    let timer;
+    await Promise.race([
+      app.connect().then(() => { connected = true; }),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("no host")), 8000); }),
+    ]).finally(() => clearTimeout(timer));
+  } catch {
+    if (!connected) {
+      state.runsLoaded = true;
+      state.runsError = new ToolError("no_host", "This view runs inside an MCP Apps host. Add ?demo=1 to the address to preview it with sample data.");
+      renderAll();
+    }
+  }
+  if (connected) {
+    try { applyHostContext(app.getHostContext?.()); } catch {}
+    if (!hasFetched) {
+      hasFetched = true;
+      refresh();
+    }
+  }
+}
+</script>
+</body>
+</html>
