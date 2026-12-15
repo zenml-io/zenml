@@ -19,8 +19,12 @@ from uuid import uuid4
 import pytest
 
 from zenml.artifact_stores import LocalArtifactStore, LocalArtifactStoreConfig
+from zenml.constants import (
+    ENV_ZENML_SERVER,
+    ENV_ZENML_SERVER_ALLOW_LOCAL_FILE_ACCESS,
+)
 from zenml.enums import StackComponentType
-from zenml.exceptions import ArtifactStoreInterfaceError
+from zenml.exceptions import ArtifactStoreInterfaceError, IllegalOperationError
 
 
 def test_local_artifact_store_attributes():
@@ -89,3 +93,74 @@ def test_local_artifact_store_only_supports_local_paths():
         updated=datetime.now(),
     )
     assert artifact_store.path == os.getcwd()
+
+
+def _in_memory_traversal_store(tmp_path, monkeypatch):
+    working_directory = tmp_path / "cwd"
+    (working_directory / "memory:").mkdir(parents=True)
+    monkeypatch.chdir(working_directory)
+
+    outside_directory = tmp_path / "outside"
+    outside_directory.mkdir()
+    outside_file = outside_directory / "file.txt"
+    outside_file.write_text("content")
+
+    artifact_store = LocalArtifactStore(
+        name="",
+        id=uuid4(),
+        config=LocalArtifactStoreConfig(path=str(tmp_path / "store")),
+        flavor="default",
+        type=StackComponentType.ARTIFACT_STORE,
+        user=uuid4(),
+        created=datetime.now(),
+        updated=datetime.now(),
+    )
+    return artifact_store, outside_file
+
+
+def test_rejects_in_memory_uri_traversal_without_local_file_access(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv(ENV_ZENML_SERVER, "true")
+    monkeypatch.setenv(ENV_ZENML_SERVER_ALLOW_LOCAL_FILE_ACCESS, "false")
+
+    artifact_store, outside_file = _in_memory_traversal_store(
+        tmp_path, monkeypatch
+    )
+    directory_uri = "memory://../../outside"
+    file_uri = f"{directory_uri}/file.txt"
+    assert os.path.exists(file_uri)
+
+    with pytest.raises(IllegalOperationError):
+        artifact_store.open(file_uri)
+
+    with pytest.raises(IllegalOperationError):
+        artifact_store.open(file_uri.encode())
+
+    with pytest.raises(IllegalOperationError):
+        artifact_store.exists(file_uri)
+
+    with pytest.raises(IllegalOperationError):
+        artifact_store.remove(file_uri)
+
+    with pytest.raises(IllegalOperationError):
+        artifact_store.rmtree(directory_uri)
+
+    assert outside_file.read_text() == "content"
+
+
+@pytest.mark.parametrize("server", [False, True])
+def test_in_memory_uris_short_circuit_with_local_file_access(
+    tmp_path, monkeypatch, server
+):
+    if server:
+        monkeypatch.setenv(ENV_ZENML_SERVER, "true")
+        monkeypatch.setenv(ENV_ZENML_SERVER_ALLOW_LOCAL_FILE_ACCESS, "true")
+    else:
+        monkeypatch.delenv(ENV_ZENML_SERVER, raising=False)
+
+    artifact_store, _ = _in_memory_traversal_store(tmp_path, monkeypatch)
+    file_uri = "memory://../../outside/file.txt"
+    assert os.path.exists(file_uri)
+
+    assert artifact_store.exists(file_uri) is True
