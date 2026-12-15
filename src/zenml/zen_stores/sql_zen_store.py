@@ -15913,15 +15913,16 @@ class SqlZenStore(BaseZenStore):
                             target_stage=ModelStages.ARCHIVED.value
                         )
                         session.add(existing_model_version_in_target_stage)
-                        self._add_model_version_stage_transition(
-                            model_version=existing_model_version_in_target_stage,
-                            from_stage=stage,
-                            to_stage=ModelStages.ARCHIVED.value,
-                            session=session,
-                        )
-                        replaced_model_version_id = (
-                            existing_model_version_in_target_stage.id
-                        )
+                        if stage != ModelStages.ARCHIVED.value:
+                            self._add_model_version_stage_transition(
+                                model_version=existing_model_version_in_target_stage,
+                                from_stage=stage,
+                                to_stage=ModelStages.ARCHIVED.value,
+                                session=session,
+                            )
+                            replaced_model_version_id = (
+                                existing_model_version_in_target_stage.id
+                            )
 
                         logger.info(
                             f"Model version {existing_model_version_in_target_stage.name} has been set to {ModelStages.ARCHIVED.value}."

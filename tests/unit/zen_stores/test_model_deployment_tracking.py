@@ -246,6 +246,36 @@ def test_stage_transitions(sql_store: SqlZenStore) -> None:
     assert promotions.total == 2
 
 
+def test_archiving_does_not_replace_archived_versions(
+    sql_store: SqlZenStore,
+) -> None:
+    """Test that archiving a version ignores already archived versions."""
+    project_id = _project_id(sql_store)
+    model_id = _create_model(sql_store, project_id)
+    version_ids = [
+        _create_model_version(sql_store, project_id, model_id)
+        for _ in range(2)
+    ]
+    for version_id in version_ids:
+        sql_store.update_model_version(
+            version_id,
+            ModelVersionUpdate(stage=ModelStages.ARCHIVED, force=True),
+        )
+
+    transitions = sql_store.list_model_version_stage_transitions(
+        ModelVersionStageTransitionFilter(project=project_id)
+    ).items
+    assert [
+        (
+            transition.model_version_id,
+            transition.from_stage,
+            transition.to_stage,
+            transition.replaced_model_version_id,
+        )
+        for transition in transitions
+    ] == [(version_id, None, "archived", None) for version_id in version_ids]
+
+
 def test_stage_transition_on_creation(sql_store: SqlZenStore) -> None:
     """Test that creating a model version with a stage records a transition."""
     project_id = _project_id(sql_store)
