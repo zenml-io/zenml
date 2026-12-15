@@ -63,8 +63,7 @@ def sagemaker_model_deployer_step(
             of the service configuration.
         deploy_decision: whether to deploy the model or not
         continuous_deployment_mode: Whether to deploy to the SageMaker
-            endpoint shared by the services of the model and stop the services
-            it replaces.
+            endpoint shared by the services of the pipeline step.
         timeout: the timeout in seconds to wait for the deployment to start
 
     Returns:

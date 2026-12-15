@@ -234,15 +234,33 @@ class SagemakerModelDeployer(BaseModelDeployer):
         )
 
     def finish_replacement(self, services: List[BaseService]) -> None:
-        """Stop the replaced model servers.
+        """Delete the old endpoints once the new model server is running.
 
         Args:
             services: Existing model servers of the same pipeline, step and
                 model.
         """
+        config = services[0].config
+        new_service = cast(
+            SagemakerDeploymentService,
+            self.find_model_server(
+                pipeline_name=config.pipeline_name,
+                pipeline_step_name=config.pipeline_step_name,
+                service_type=SagemakerDeploymentService.SERVICE_TYPE,
+            )[0],
+        )
+        is_running = new_service.is_running
+
         client = Client()
-        for service in services:
-            self.perform_stop_model(service)
+        for service in cast(List[SagemakerDeploymentService], services):
+            if (
+                is_running
+                and service.endpoint_name != new_service.endpoint_name
+            ):
+                self.perform_stop_model(service)
+            else:
+                service.update_status()
+
             client.update_service(
                 id=service.uuid,
                 admin_state=service.admin_state,

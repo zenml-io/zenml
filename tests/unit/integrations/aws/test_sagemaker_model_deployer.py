@@ -547,25 +547,51 @@ def test_prepare_replacement_returns_running_service():
     assert model_deployer.prepare_replacement([stopped_service]) is None
 
 
-def test_finish_replacement_stops_replaced_services():
-    """Tests that a continuous deployment stops the services it replaces."""
-    model_deployer = _model_deployer()
-    services = [MagicMock(), MagicMock()]
+@pytest.mark.parametrize(
+    "new_service_running,same_endpoint,endpoint_deleted",
+    [
+        (True, True, False),
+        (True, False, True),
+        (False, True, False),
+        (False, False, False),
+    ],
+)
+def test_finish_replacement_deletes_old_endpoint(
+    new_service_running, same_endpoint, endpoint_deleted
+):
+    """Tests that only old endpoints are deleted once the new service runs."""
+    sagemaker_client = MagicMock()
+    service = _service(sagemaker_client)
+    switched = new_service_running and same_endpoint
+    endpoint = {
+        "EndpointStatus": "InService",
+        "EndpointConfigName": "new" if switched else service.resource_name,
+    }
+    sagemaker_client.describe_endpoint.side_effect = lambda **_: (
+        {**endpoint, "EndpointStatus": "Deleting"}
+        if sagemaker_client.delete_endpoint.called
+        else endpoint
+    )
+    new_service = MagicMock(
+        is_running=new_service_running,
+        endpoint_name=service.endpoint_name if same_endpoint else "new",
+    )
 
     with (
         patch.object(
-            SagemakerModelDeployer, "perform_stop_model"
-        ) as perform_stop_model,
+            SagemakerModelDeployer,
+            "find_model_server",
+            return_value=[new_service, service],
+        ),
+        patch.object(SagemakerDeploymentService, "poll_service_status"),
         patch(
             "zenml.integrations.aws.model_deployers.sagemaker_model_deployer.Client"
         ) as client,
     ):
-        model_deployer.finish_replacement(services)
+        _model_deployer().finish_replacement([service])
 
-    assert [
-        call.args[0] for call in perform_stop_model.call_args_list
-    ] == services
-    assert client.return_value.update_service.call_count == 2
+    assert sagemaker_client.delete_endpoint.called == endpoint_deleted
+    client.return_value.update_service.assert_called_once()
     client.return_value.delete_service.assert_not_called()
 
 
