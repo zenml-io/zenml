@@ -13,6 +13,7 @@
 #  permissions and limitations under the License.
 """Implementation of the SageMaker model deployer."""
 
+import hashlib
 import os
 import tarfile
 import tempfile
@@ -32,6 +33,7 @@ from zenml.integrations.aws.flavors.sagemaker_model_deployer_flavor import (
     SagemakerModelDeployerSettings,
 )
 from zenml.integrations.aws.services.sagemaker_deployment import (
+    UUID_SLICE_LENGTH,
     SagemakerDeploymentService,
     SagemakerServiceConfig,
 )
@@ -193,6 +195,27 @@ class SagemakerModelDeployer(BaseModelDeployer):
                 status=other_service.status.model_dump(),
             )
 
+    @staticmethod
+    def _get_shared_endpoint_name(config: SagemakerServiceConfig) -> str:
+        """Get the name of the SageMaker endpoint shared by a pipeline step.
+
+        Args:
+            config: SageMaker service configuration.
+
+        Returns:
+            The endpoint name.
+        """
+        hash_ = hashlib.md5()  # nosec
+        for value in (
+            str(Client().active_project.id),
+            config.pipeline_name,
+            config.pipeline_step_name,
+        ):
+            hash_.update(f"{value}\n".encode())
+
+        suffix = hash_.hexdigest()[:UUID_SLICE_LENGTH]
+        return f"{config.endpoint_name}-{suffix}"
+
     def prepare_replacement(
         self, services: List[BaseService]
     ) -> Optional[UUID]:
@@ -256,7 +279,7 @@ class SagemakerModelDeployer(BaseModelDeployer):
             config = cast(SagemakerServiceConfig, config)
             service = SagemakerDeploymentService(uuid=id, config=config)
             service.endpoint = SagemakerDeploymentService.create_endpoint(
-                config.endpoint_name
+                self._get_shared_endpoint_name(config)
                 if continuous_deployment_mode
                 else service.resource_name
             )

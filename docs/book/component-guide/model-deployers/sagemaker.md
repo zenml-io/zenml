@@ -75,7 +75,7 @@ Use the `sagemaker_model_deployer_step` to deploy a model. It takes a `Sagemaker
 
 Every deployment is a separate model server with its own SageMaker model and endpoint configuration. By default, each model server gets its own endpoint, and the model servers of earlier deployments keep running. Deploying an existing configuration again returns its existing model server.
 
-With `continuous_deployment_mode=True`, all model servers of a pipeline step share one endpoint. Its name is derived from the `zenml-` prefix and the model name, so the prediction URL stays the same across deployments. Every deployment creates a new model server and switches the endpoint to it without downtime. The model servers it replaces are stopped and stay as history.
+With `continuous_deployment_mode=True`, all model servers of a pipeline step share one endpoint. Its name consists of the `zenml-` prefix, the model name and a hash of the project, pipeline and step, so the prediction URL stays the same across deployments. Every deployment creates a new model server and switches the endpoint to it without downtime. The model servers it replaces are stopped and stay as history.
 
 ### Deploying a scikit-learn model
 

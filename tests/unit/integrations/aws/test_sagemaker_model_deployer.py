@@ -17,7 +17,7 @@ import os
 import tarfile
 from typing import Any, Dict, List, Tuple
 from unittest.mock import MagicMock, patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from botocore.exceptions import ClientError
@@ -392,13 +392,51 @@ def test_perform_deploy_model_uses_endpoint_of_service():
     assert service.endpoint_name == service.resource_name
 
 
-def test_perform_deploy_model_continuous_mode_uses_shared_endpoint():
-    """Tests that a continuous deployment uses the shared SageMaker endpoint."""
-    service = _perform_deploy_model(
-        _model_deployer(), continuous_deployment_mode=True
-    )
+def _shared_endpoint_name(
+    project_id: UUID,
+    pipeline_name: str = "pipeline",
+    pipeline_step_name: str = "step",
+    model_name: str = "model",
+) -> str:
+    with (
+        patch.object(SagemakerDeploymentService, "start"),
+        patch(
+            "zenml.integrations.aws.model_deployers.sagemaker_model_deployer.Client"
+        ) as client,
+    ):
+        client.return_value.active_project.id = project_id
+        service = _model_deployer().perform_deploy_model(
+            id=uuid4(),
+            config=SagemakerServiceConfig(
+                model_name=model_name,
+                image_uri="image",
+                pipeline_name=pipeline_name,
+                pipeline_step_name=pipeline_step_name,
+            ),
+            continuous_deployment_mode=True,
+        )
+    return service.endpoint_name
 
-    assert service.endpoint_name == service.config.endpoint_name
+
+def test_perform_deploy_model_continuous_mode_uses_shared_endpoint():
+    """Tests that only deployments of the same step and model share an endpoint."""
+    project_id = uuid4()
+    endpoint_name = _shared_endpoint_name(project_id)
+
+    assert _shared_endpoint_name(project_id) == endpoint_name
+    assert len(_shared_endpoint_name(project_id, model_name="m" * 100)) <= 63
+    assert (
+        len(
+            {
+                endpoint_name,
+                _shared_endpoint_name(uuid4()),
+                _shared_endpoint_name(project_id, pipeline_name="other"),
+                _shared_endpoint_name(project_id, pipeline_step_name="other"),
+                _shared_endpoint_name(project_id, model_name="other"),
+            }
+        )
+        == 5
+    )
 
 
 def test_endpoint_name_is_restored_from_service_endpoint():
