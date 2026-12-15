@@ -19,6 +19,7 @@ import pytest
 from pytest_mock import MockerFixture
 
 from zenml.enums import TriggerRunConcurrency
+from zenml.exceptions import MethodNotAllowedError
 from zenml.models import WebhookTriggerUpdate
 from zenml.zen_stores.rest_zen_store import (
     ARTIFACT_VERSIONS,
@@ -147,4 +148,20 @@ def test_get_raw_webhook_event_uses_delivery_query_parameter(
     store.get.assert_called_once_with(
         f"{WEBHOOKS}/{webhook_id}/events/raw",
         params={"delivery_id": "provider/id:with,characters"},
+    )
+
+
+def test_retry_run_reports_a_server_without_the_retry_route(
+    mocker: MockerFixture,
+) -> None:
+    """A server without the retry route cannot retry runs."""
+    store = mocker.Mock(url=SERVER_URL)
+    store._request.side_effect = MethodNotAllowedError()
+    run_id = uuid4()
+
+    with pytest.raises(NotImplementedError):
+        RestZenStore.retry_run(store, run_id=run_id)
+
+    store._request.assert_called_once_with(
+        "POST", f"{SERVER_URL}/api/v1/runs/{run_id}/retry"
     )

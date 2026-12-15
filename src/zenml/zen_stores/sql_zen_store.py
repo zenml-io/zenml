@@ -5836,6 +5836,19 @@ class SqlZenStore(BaseZenStore):
             "Replaying a pipeline run is not possible with a local store."
         )
 
+    def retry_run(self, run_id: UUID) -> NoReturn:
+        """Retry a failed pipeline run from the server.
+
+        Args:
+            run_id: The ID of the pipeline run to retry.
+
+        Raises:
+            NotImplementedError: Always.
+        """
+        raise NotImplementedError(
+            "Retrying a pipeline run is not possible with a local store."
+        )
+
     def publish_run_events(
         self,
         pipeline_run_id: UUID,

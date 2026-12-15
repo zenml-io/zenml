@@ -1,5 +1,6 @@
 """Behavior tests for server-side snapshot execution."""
 
+from concurrent.futures import Future
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 from uuid import uuid4
@@ -7,6 +8,7 @@ from uuid import uuid4
 import pytest
 
 from zenml.enums import ExecutionStatus
+from zenml.exceptions import IllegalOperationError
 from zenml.zen_server.pipeline_execution import utils
 from zenml.zen_server.pipeline_execution.snapshot_run_dispatcher import (
     SnapshotRunDispatchError,
@@ -389,4 +391,50 @@ def test_generate_dockerfile_pins_zenml_in_image():
 
     assert dockerfile.endswith(
         f"'sagemaker' {requirements_utils.INSTALLED_ZENML_SHELL_REQUIREMENT}"
+    )
+
+
+def test_retry_rejects_a_run_that_is_not_failed(monkeypatch) -> None:
+    """Only a failed run can be retried."""
+    store = MagicMock()
+    monkeypatch.setattr(utils, "zen_store", lambda: store)
+
+    with pytest.raises(IllegalOperationError):
+        utils.retry_run(SimpleNamespace(status=ExecutionStatus.PAUSED))
+
+    store.update_run.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", [None, "submission", "runner"])
+def test_retry_resumes_the_run_and_fails_it_again_on_error(
+    monkeypatch, failure
+) -> None:
+    """A retried run is resuming, and failed again when the retry fails."""
+    run = SimpleNamespace(id=uuid4(), status=ExecutionStatus.FAILED)
+    resuming_run = SimpleNamespace(id=run.id, status=ExecutionStatus.RESUMING)
+    store = MagicMock()
+    store.update_run.return_value = resuming_run
+    store.get_run.return_value = resuming_run
+    future: Future[None] = Future()
+    resume_run = MagicMock(return_value=future)
+    monkeypatch.setattr(utils, "zen_store", lambda: store)
+    monkeypatch.setattr(utils, "resume_run", resume_run)
+
+    if failure == "submission":
+        resume_run.side_effect = ValueError("not runnable")
+        with pytest.raises(ValueError, match="not runnable"):
+            utils.retry_run(run)
+    else:
+        utils.retry_run(run)
+        if failure == "runner":
+            future.set_exception(RuntimeError("runner failed"))
+        else:
+            future.set_result(None)
+
+    resume_run.assert_called_once_with(run=resuming_run)
+    statuses = [
+        call.args[1].status for call in store.update_run.call_args_list
+    ]
+    assert statuses == [ExecutionStatus.RESUMING] + (
+        [ExecutionStatus.FAILED] if failure else []
     )

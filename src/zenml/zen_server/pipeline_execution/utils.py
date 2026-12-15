@@ -682,6 +682,49 @@ def resume_run(run: PipelineRunResponse) -> Future[None]:
     return future
 
 
+def retry_run(run: PipelineRunResponse) -> None:
+    """Retry a failed run from the server.
+
+    Args:
+        run: The failed pipeline run that should be retried.
+
+    Raises:
+        IllegalOperationError: If the run is not failed.
+    """
+    if run.status != ExecutionStatus.FAILED:
+        raise IllegalOperationError("Cannot retry a run that is not failed.")
+
+    def _mark_failed(future: Optional["Future[None]"] = None) -> None:
+        if future and not future.cancelled() and future.exception() is None:
+            return
+
+        # The orchestrator may have picked up the run before the runner failed.
+        current_run = zen_store().get_run(run.id, hydrate=False)
+        if current_run.status == ExecutionStatus.RESUMING:
+            zen_store().update_run(
+                run.id,
+                PipelineRunUpdate(
+                    status=ExecutionStatus.FAILED,
+                    status_reason="Retry submission failed.",
+                ),
+            )
+
+    resuming_run = zen_store().update_run(
+        run.id,
+        PipelineRunUpdate(
+            status=ExecutionStatus.RESUMING,
+            status_reason="Manual retry requested by user.",
+        ),
+    )
+    try:
+        future = resume_run(run=resuming_run)
+    except Exception:
+        _mark_failed()
+        raise
+
+    future.add_done_callback(_mark_failed)
+
+
 def ensure_async_orchestrator(
     snapshot: PipelineSnapshotRequest,
     stack: StackResponse,
