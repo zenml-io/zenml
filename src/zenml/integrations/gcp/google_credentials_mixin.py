@@ -13,8 +13,11 @@
 #  permissions and limitations under the License.
 """Implementation of the Google credentials mixin."""
 
+import os
 from typing import TYPE_CHECKING, Optional, Tuple, cast
 
+from zenml.constants import ENV_ZENML_SERVER
+from zenml.exceptions import IllegalOperationError
 from zenml.logger import get_logger
 from zenml.stack.stack_component import StackComponent, StackComponentConfig
 
@@ -31,9 +34,10 @@ class GoogleCredentialsConfigMixin(StackComponentConfig):
     Attributes:
         project: GCP project name. If `None`, the project will be inferred from
             the environment.
-        service_account_path: path to the service account credentials file to be
-            used for authentication. If not provided, the default credentials
-            will be used.
+        service_account_path: client-side path to a service account
+            credentials file. Use a GCP service connector for server-side
+            authentication. If not provided, the default credentials will be
+            used.
     """
 
     project: Optional[str] = None
@@ -55,15 +59,15 @@ class GoogleCredentialsMixin(StackComponent):
     def _get_authentication(self) -> Tuple["Credentials", str]:
         """Get GCP credentials and the project ID associated with the credentials.
 
-        If `service_account_path` is provided, then the credentials will be
-        loaded from the file at that path. Otherwise, the default credentials
-        will be used.
+        A linked connector takes precedence. Only clients may load a configured
+        key file. Otherwise, use Application Default Credentials.
 
         Returns:
             A tuple containing the credentials and the project ID associated to
             the credentials.
 
         Raises:
+            IllegalOperationError: If a server would load a component-supplied file.
             RuntimeError: If the linked connector returns an unexpected type of
                 credentials.
         """
@@ -87,10 +91,16 @@ class GoogleCredentialsMixin(StackComponent):
                 )
             return credentials, connector.config.gcp_project_id
 
-        if self.config.service_account_path:
-            credentials, project_id = load_credentials_from_file(
-                self.config.service_account_path
+        path = self.config.service_account_path
+        if path and ENV_ZENML_SERVER in os.environ:
+            raise IllegalOperationError(
+                "The ZenML server cannot load service_account_path. "
+                "Attach a GCP service connector or use deployment-managed "
+                "Application Default Credentials."
             )
+
+        if path:
+            credentials, project_id = load_credentials_from_file(path)
         else:
             credentials, project_id = default()
 
