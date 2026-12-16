@@ -7753,6 +7753,12 @@ class SqlZenStore(BaseZenStore):
                 session=session,
             )
 
+            session.execute(
+                update(ModelVersionSchema)
+                .where(col(ModelVersionSchema.producer_run_id) == run_id)
+                .values(producer_run_id=None)
+            )
+
             # Delete the pipeline run
             session.delete(existing_run)
             session.commit()

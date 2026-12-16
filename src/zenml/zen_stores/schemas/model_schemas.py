@@ -410,9 +410,6 @@ class ModelVersionSchema(NamedSchema, RunMetadataInterface, table=True):
     )
     pipeline_runs: List["PipelineRunSchema"] = Relationship(
         back_populates="model_version",
-        sa_relationship_kwargs={
-            "foreign_keys": "[PipelineRunSchema.model_version_id]"
-        },
     )
     step_runs: List["StepRunSchema"] = Relationship(
         back_populates="model_version"
@@ -429,14 +426,7 @@ class ModelVersionSchema(NamedSchema, RunMetadataInterface, table=True):
     # numeric.
     producer_run_id_if_numeric: UUID
 
-    producer_run_id: Optional[UUID] = build_foreign_key_field(
-        source=__tablename__,
-        target=PipelineRunSchema.__tablename__,
-        source_column="producer_run_id",
-        target_column="id",
-        ondelete="SET NULL",
-        nullable=True,
-    )
+    producer_run_id: Optional[UUID] = None
 
     # Needed for cascade deletion behavior
     artifact_links: List["ModelVersionArtifactSchema"] = Relationship(
