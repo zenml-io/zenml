@@ -13,6 +13,7 @@
 #  permissions and limitations under the License.
 """The base interface to extend the ZenML artifact store."""
 
+import glob
 import inspect
 import os
 import textwrap
@@ -35,18 +36,18 @@ from typing import (
 
 from pydantic import Field, model_validator
 
-from zenml.constants import (
-    ENV_ZENML_SERVER,
-    ENV_ZENML_SERVER_ALLOW_LOCAL_FILE_ACCESS,
-    IN_MEMORY_ARTIFACT_URI_PREFIX,
-    handle_bool_env_var,
-)
+from zenml.constants import IN_MEMORY_ARTIFACT_URI_PREFIX
 from zenml.enums import StackComponentType
 from zenml.exceptions import ArtifactStoreInterfaceError, IllegalOperationError
 from zenml.io import fileio
+from zenml.io.local_filesystem import LocalFilesystem
 from zenml.logger import get_logger
 from zenml.stack import Flavor, StackComponent, StackComponentConfig
 from zenml.utils import io_utils
+from zenml.utils.filesystem_access import (
+    is_server_process,
+    local_artifact_access_allowed,
+)
 from zenml.utils.pydantic_utils import before_validator_handler
 
 logger = get_logger(__name__)
@@ -61,21 +62,19 @@ class _sanitize_paths:
     path for static methods that are called on filesystems directly.
     """
 
-    def __init__(self, func: Callable[..., Any], fixed_root_path: str) -> None:
+    def __init__(
+        self, func: Callable[..., Any], fixed_root_path: str, *, local: bool
+    ) -> None:
         """Initializes the decorator.
 
         Args:
             func: The function to decorate.
             fixed_root_path: The fixed artifact store root path.
+            local: Whether the implementation operates on the local filesystem.
         """
         self.func = func
         self.fixed_root_path = fixed_root_path
-        if ENV_ZENML_SERVER in os.environ:
-            self.allow_local_file_access = handle_bool_env_var(
-                ENV_ZENML_SERVER_ALLOW_LOCAL_FILE_ACCESS, False
-            )
-        else:
-            self.allow_local_file_access = True
+        self.local = local
 
         self.path_args: List[int] = []
         self.path_kwargs: List[str] = []
@@ -99,12 +98,9 @@ class _sanitize_paths:
             IllegalOperationError: If the path is a local file and the server
                 is not configured to allow local file access.
         """
-        if self.allow_local_file_access and path.startswith(
-            IN_MEMORY_ARTIFACT_URI_PREFIX
+        if not local_artifact_access_allowed() and not io_utils.is_remote(
+            path
         ):
-            return
-
-        if not self.allow_local_file_access and not io_utils.is_remote(path):
             raise IllegalOperationError(
                 "Files in a local artifact store cannot be accessed from the "
                 "server."
@@ -128,18 +124,51 @@ class _sanitize_paths:
         Returns:
             The original input or a sanitized version of it in case of a remote
             path.
+
+        Raises:
+            FileNotFoundError: If a path falls outside the store.
+            IllegalOperationError: If a server path cannot be safely checked.
         """
+        if self.local and isinstance(potential_path, os.PathLike):
+            potential_path = os.fspath(potential_path)
         if isinstance(potential_path, bytes):
             path = fileio.convert_to_str(potential_path)
         elif isinstance(potential_path, str):
             path = potential_path
+        elif self.local and is_server_process():
+            raise IllegalOperationError("Expected a local artifact path.")
         else:
             # Neither string nor bytes, this is not a path
             return potential_path
 
-        if self.allow_local_file_access and path.startswith(
+        if not is_server_process() and path.startswith(
             IN_MEMORY_ARTIFACT_URI_PREFIX
         ):
+            return path
+
+        if self.local:
+            root = Path(self.fixed_root_path)
+            candidate = Path(path)
+            if is_server_process():
+                # Check both the directory entry (remove/rename) and its
+                # resolved target (open). A glob can expand to a symlink.
+                if (
+                    ".." in candidate.parts
+                    or not candidate.absolute().is_relative_to(root.absolute())
+                ):
+                    raise FileNotFoundError(
+                        "Path is outside the local artifact store."
+                    )
+                if self.func.__name__ == "glob" and glob.has_magic(
+                    os.path.dirname(path)
+                ):
+                    raise IllegalOperationError(
+                        "Wildcard directories are not supported on the server."
+                    )
+            if not candidate.resolve().is_relative_to(root.resolve()):
+                raise FileNotFoundError(
+                    "Path is outside the local artifact store."
+                )
             return path
 
         if io_utils.is_remote(path):
@@ -164,7 +193,16 @@ class _sanitize_paths:
 
         Returns:
             Output of the input function called with sanitized paths.
+
+        Raises:
+            IllegalOperationError: If server access to local artifacts is disabled.
         """
+        # A local backend interprets even URI-looking arguments as OS paths.
+        # Check before resolving any path, including on cached stores.
+        if self.local and not local_artifact_access_allowed():
+            raise IllegalOperationError(
+                "Files in a local artifact store cannot be accessed from the server."
+            )
         # verify if `self` is part of the args
         has_self = bool(args and isinstance(args[0], BaseArtifactStore))
 
@@ -463,13 +501,25 @@ class BaseArtifactStore(StackComponent):
         Args:
             *args: The positional arguments to pass to the Pydantic object.
             **kwargs: The keyword arguments to pass to the Pydantic object.
+
+        Raises:
+            IllegalOperationError: If server access to local artifacts is disabled.
         """
+        # Reject before initialization can access the root or touch the filesystem.
+        if (
+            isinstance(self, LocalFilesystem)
+            and not local_artifact_access_allowed()
+        ):
+            raise IllegalOperationError(
+                "Local artifact stores cannot be instantiated on the server "
+                "when local file access is disabled."
+            )
         super(BaseArtifactStore, self).__init__(*args, **kwargs)
         self._add_path_sanitization()
 
         # If running in a ZenML server environment, we don't register
         # the filesystems. We always use the artifact stores directly.
-        if ENV_ZENML_SERVER not in os.environ:
+        if not is_server_process():
             self._register()
 
     def _add_path_sanitization(self) -> None:
@@ -478,7 +528,9 @@ class BaseArtifactStore(StackComponent):
             if getattr(method, "__isabstractmethod__", False):
                 method_implementation = getattr(self, method_name)
                 sanitized_method = _sanitize_paths(
-                    method_implementation, self.path
+                    method_implementation,
+                    self.path,
+                    local=isinstance(self, LocalFilesystem),
                 )
                 setattr(self, method_name, sanitized_method)
 
@@ -486,7 +538,6 @@ class BaseArtifactStore(StackComponent):
         """Create and register a filesystem within the filesystem registry."""
         from zenml.io.filesystem import BaseFilesystem
         from zenml.io.filesystem_registry import default_filesystem_registry
-        from zenml.io.local_filesystem import LocalFilesystem
 
         # Local filesystem is always registered, no point in doing it again.
         if isinstance(self, LocalFilesystem):

@@ -26,6 +26,8 @@ As you transition to a team setting or a production setting, you can replace the
 
 ### How do you deploy it?
 
+The ZenML server blocks local artifact access by default. Only enable `ZENML_SERVER_ALLOW_LOCAL_FILE_ACCESS=true` when you trust everyone who can configure a store to choose a directory on the server. Use an existing filesystem directory as the root. URI schemes are invalid for local roots, and server operations reject paths that resolve outside the configured directory.
+
 The `default` stack that comes pre-configured with ZenML already contains a local Artifact Store:
 
 ```
