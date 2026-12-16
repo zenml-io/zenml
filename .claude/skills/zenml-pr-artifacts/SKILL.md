@@ -14,12 +14,13 @@ Attach reviewer-focused evidence to a pull request's **Artifacts** tab on GitHub
 
 ## Rules
 
+- **Confirm with the user before publishing** unless they already asked you to attach a PR artifact. Publishing writes shared content to the PR immediately (there is no dry-run mode), and reviewers may see it even if the author has not enabled the Feature Preview tab.
 - **Open a Draft PR first when preparing pre-review artifacts.** GitHub attaches artifacts to an existing PR number, so create the PR with `gh pr create --draft --base develop`, publish and verify the artifact, then mark the PR ready with `gh pr ready`.
 - **Lead with structure and evidence, not diff narration.** Cover what changed structurally, why this shape was chosen, backward-compatibility or upgrade trade-offs, the best order to read the diff, and observed test or live-stack verification results.
 - **Keep secrets and credentials out of artifacts.** Never include API keys, ZenML tokens, cloud credentials, or private store URLs in an artifact.
 - **Reuse a stable artifact name** (such as `walkthrough`, `architecture`, `verification`, or `visual-diff`). Publishing under an existing name overwrites your own artifact in place with a new version instead of piling up duplicates. Names must start and end with a letter or number, may contain letters, numbers, spaces, `.`, `-`, and `_`, and must not be all digits.
 - **Keep the artifact type consistent per name.** Use `generic` for Markdown (supports Mermaid diagrams, tables, and `--attach` screenshots or videos via `gh pr-artifact`) and `embedded_html` for self-contained interactive HTML (inline CSS/JS with no external network dependencies). GitHub refuses changing an existing artifact's type under the same name, and attachments only work on `generic` Markdown.
-- **Bind every artifact to the current head commit** (`commit_oid`) so reviewers see which revision the evidence describes. Re-publish under the same name when review commits materially change the behavior or structure.
+- **Understand commit association (`commit_oid`).** GitHub's default artifact view only shows artifacts bound to the current head commit plus unassociated ones, so a commit-bound artifact drops out of the default view after any new push. Bind evidence like verification or benchmarks to the current head commit (the `gh pr-artifact publish` default) and re-publish after pushing new commits, or pass `--commit ''` (omit `commit_oid` in `gh api`) for PR-wide walkthroughs that should stay visible across minor fixups.
 - **Keep scratch files out of git.** Write temporary Markdown or HTML files to `/tmp` (or another untracked scratch path) before publishing, and do not commit them.
 
 ## 1. Inspect the PR and existing artifacts
@@ -28,14 +29,14 @@ Confirm the PR number and head commit SHA, then list existing artifacts so you r
 
 ```bash
 gh pr view --json number,url,headRefOid
-gh api "repos/zenml-io/zenml/pulls/<pr>/artifacts" --jq '.[] | {number, name, type, commit_oid}'
+gh api "repos/zenml-io/zenml/pulls/<pr>/artifacts?commit_oid=all" --jq '.[] | {number, name, type, commit_oid}'
 ```
 
 If `gh-pr-artifact` is installed, `gh pr-artifact list <pr> --repo zenml-io/zenml --commit all` shows the newest retained version of each artifact across commits.
 
 ## 2. Draft the artifact locally
 
-Write the complete Markdown or self-contained HTML document to a temporary file (for example `/tmp/pr-<pr>-walkthrough.md` or `/tmp/pr-<pr>-walkthrough.html`). For Markdown artifacts with local screenshots or recordings, reference each local file normally in Markdown (`![After](./after.png)`) and upload it with `--attach` in step 3.
+Write the complete Markdown or self-contained HTML document to a temporary file (for example `/tmp/pr-<pr>-walkthrough.md` or `/tmp/pr-<pr>-walkthrough.html`). For Markdown artifacts with local screenshots or recordings, reference each local file with the same path you pass to `--attach` in step 3 (for example `![After](./screenshots/after.png)`).
 
 ## 3. Publish the artifact
 
@@ -71,7 +72,7 @@ Pass `embedded_html` instead of `generic` when uploading an HTML file. URL-encod
 
 ## 4. Verify and share
 
-Confirm the command succeeded (`created` or `updated` from `gh pr-artifact`, or HTTP 200/201 JSON containing `number` and `commit_oid` from `gh api`), then verify the artifact appears in the PR's list bound to the expected `commit_oid`.
+Confirm the command succeeded (`created` or `updated` from `gh pr-artifact`, or HTTP 200/201 JSON containing `number` from `gh api`), then verify the artifact appears in the PR's list (with the expected `commit_oid` when commit-bound).
 
 GitHub's REST API does not return the artifact's web URL; construct it from the returned artifact `number`:
 
