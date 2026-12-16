@@ -39,6 +39,8 @@ from zenml.zen_stores.schemas import (
     ArtifactSchema,
     ArtifactVersionSchema,
     PipelineRunSchema,
+    PipelineSchema,
+    PipelineSnapshotSchema,
 )
 from zenml.zen_stores.sql_zen_store import (
     Session,
@@ -67,7 +69,49 @@ def _project_id(store: SqlZenStore) -> UUID:
     )
 
 
-def _create_run(store: SqlZenStore, project_id: UUID, name: str) -> UUID:
+def _create_pipeline(store: SqlZenStore, project_id: UUID) -> UUID:
+    pipeline_id = uuid4()
+    with Session(store.engine) as session:
+        session.add(
+            PipelineSchema(
+                id=pipeline_id,
+                project_id=project_id,
+                name=f"pipeline-{uuid4().hex[:8]}",
+                run_count=0,
+            )
+        )
+        session.commit()
+    return pipeline_id
+
+
+def _create_snapshot(
+    store: SqlZenStore, project_id: UUID, pipeline_id: UUID
+) -> UUID:
+    snapshot_id = uuid4()
+    with Session(store.engine) as session:
+        session.add(
+            PipelineSnapshotSchema(
+                id=snapshot_id,
+                project_id=project_id,
+                pipeline_id=pipeline_id,
+                pipeline_configuration="{}",
+                client_environment="{}",
+                run_name_template="t",
+                client_version="0.0.0",
+                server_version="0.0.0",
+                step_count=0,
+            )
+        )
+        session.commit()
+    return snapshot_id
+
+
+def _create_run(
+    store: SqlZenStore,
+    project_id: UUID,
+    name: str,
+    snapshot_id: Optional[UUID] = None,
+) -> UUID:
     run_id = uuid4()
     run = PipelineRunSchema(
         id=run_id,
@@ -81,7 +125,7 @@ def _create_run(store: SqlZenStore, project_id: UUID, name: str) -> UUID:
         in_progress=True,
         enable_heartbeat=False,
         pipeline_id=None,
-        snapshot_id=None,
+        snapshot_id=snapshot_id,
         user_id=None,
     )
     with Session(store.engine) as session:
@@ -191,6 +235,74 @@ def test_model_version_producer_run_deleted(sql_store: SqlZenStore) -> None:
     sql_store.delete_run(run_id)
 
     assert sql_store.get_model_version(version_id).producer_run_id is None
+
+
+def test_model_version_producer_run_deleted_with_snapshot(
+    sql_store: SqlZenStore,
+) -> None:
+    """Test that deleting the snapshot of the producer run clears the reference."""
+    project_id = _project_id(sql_store)
+    model_id = _create_model(sql_store, project_id)
+    run_ids = []
+    version_ids = []
+    snapshot_ids = []
+    for index in range(2):
+        pipeline_id = _create_pipeline(sql_store, project_id)
+        snapshot_id = _create_snapshot(sql_store, project_id, pipeline_id)
+        run_id = _create_run(
+            sql_store, project_id, f"run-{index}", snapshot_id=snapshot_id
+        )
+        run_ids.append(run_id)
+        version_ids.append(
+            _create_model_version(
+                sql_store, project_id, model_id, producer_run_id=run_id
+            )
+        )
+        snapshot_ids.append(snapshot_id)
+
+    sql_store.delete_snapshot(snapshot_ids[0])
+
+    with pytest.raises(KeyError):
+        sql_store.get_run(run_ids[0])
+    assert sql_store.get_model_version(version_ids[0]).producer_run_id is None
+    assert (
+        sql_store.get_model_version(version_ids[1]).producer_run_id
+        == run_ids[1]
+    )
+
+
+def test_model_version_producer_run_deleted_with_pipeline(
+    sql_store: SqlZenStore,
+) -> None:
+    """Test that deleting the pipeline of the producer run clears the reference."""
+    project_id = _project_id(sql_store)
+    model_id = _create_model(sql_store, project_id)
+    run_ids = []
+    version_ids = []
+    pipeline_ids = []
+    for index in range(2):
+        pipeline_id = _create_pipeline(sql_store, project_id)
+        snapshot_id = _create_snapshot(sql_store, project_id, pipeline_id)
+        run_id = _create_run(
+            sql_store, project_id, f"run-{index}", snapshot_id=snapshot_id
+        )
+        run_ids.append(run_id)
+        version_ids.append(
+            _create_model_version(
+                sql_store, project_id, model_id, producer_run_id=run_id
+            )
+        )
+        pipeline_ids.append(pipeline_id)
+
+    sql_store.delete_pipeline(pipeline_ids[0])
+
+    with pytest.raises(KeyError):
+        sql_store.get_run(run_ids[0])
+    assert sql_store.get_model_version(version_ids[0]).producer_run_id is None
+    assert (
+        sql_store.get_model_version(version_ids[1]).producer_run_id
+        == run_ids[1]
+    )
 
 
 def test_stage_transitions(sql_store: SqlZenStore) -> None:

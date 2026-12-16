@@ -22,13 +22,6 @@ def upgrade() -> None:
         batch_op.add_column(
             sa.Column("producer_run_id", sa.Uuid(), nullable=True)
         )
-        batch_op.create_foreign_key(
-            "fk_model_version_producer_run_id_pipeline_run",
-            "pipeline_run",
-            ["producer_run_id"],
-            ["id"],
-            ondelete="SET NULL",
-        )
 
     with op.batch_alter_table("service", schema=None) as batch_op:
         batch_op.add_column(
@@ -130,8 +123,4 @@ def downgrade() -> None:
         batch_op.drop_column("artifact_version_id")
 
     with op.batch_alter_table("model_version", schema=None) as batch_op:
-        batch_op.drop_constraint(
-            "fk_model_version_producer_run_id_pipeline_run",
-            type_="foreignkey",
-        )
         batch_op.drop_column("producer_run_id")
