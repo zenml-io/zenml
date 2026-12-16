@@ -1,1 +1,1 @@
-zenml[server]>=0.99.0
+zenml[server]>=0.100.0
