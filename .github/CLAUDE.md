@@ -64,7 +64,7 @@ Triggered by tag push. Sequence:
 2. Database migration tests (MySQL, SQLite, MariaDB) - parallel
 3. Publish to PyPI (trusted publishing with OIDC)
 4. Wait 4 minutes (PyPI CDN propagation)
-5. Publish Docker image (Google Cloud Build)
+5. Publish Docker images (built on GitHub runners, pushed to Docker Hub)
 6. Publish Helm chart (AWS ECR Public)
 7. Wait 4 minutes
 8. Publish stack templates
