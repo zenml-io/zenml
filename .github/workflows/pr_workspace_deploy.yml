@@ -148,21 +148,30 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           ref: ${{ needs.set-branch-info.outputs.original_branch }}
-
-      # Sign in to Google
-      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db  # v3.0.1
-        with:
-          service_account_email: ${{ secrets.GCP_CLOUDBUILD_EMAIL }}
-          service_account_key: ${{ secrets.GCP_CLOUDBUILD_KEY }}
-          project_id: ${{ secrets.GCP_CLOUDBUILD_PROJECT }}
-
-      # Submit the Cloudbuild job
+          persist-credentials: false
       - name: Build docker images
         run: |
-          gcloud builds submit \
-            --quiet \
-            --config=pull_request_cloudbuild.yaml \
-            --substitutions=_ZENML_BRANCH_NAME=${NEEDS_SET_BRANCH_INFO_OUTPUTS_BRANCH_NAME}
+          docker build . \
+            --platform linux/amd64 \
+            -f docker/zenml-dev.Dockerfile \
+            -t "zenmldocker/zenml-dev:${NEEDS_SET_BRANCH_INFO_OUTPUTS_BRANCH_NAME}"
+          docker build . \
+            --platform linux/amd64 \
+            -f docker/zenml-server-dev.Dockerfile \
+            -t "zenmldocker/zenml-server-dev:${NEEDS_SET_BRANCH_INFO_OUTPUTS_BRANCH_NAME}"
+        env:
+          NEEDS_SET_BRANCH_INFO_OUTPUTS_BRANCH_NAME: ${{ needs.set-branch-info.outputs.branch_name }}
+      # Logged in only after the build so the push token is not around while
+      # the branch's Dockerfiles run.
+      - name: Login to Docker Hub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Push docker images
+        run: |
+          docker push "zenmldocker/zenml-dev:${NEEDS_SET_BRANCH_INFO_OUTPUTS_BRANCH_NAME}"
+          docker push "zenmldocker/zenml-server-dev:${NEEDS_SET_BRANCH_INFO_OUTPUTS_BRANCH_NAME}"
         env:
           NEEDS_SET_BRANCH_INFO_OUTPUTS_BRANCH_NAME: ${{ needs.set-branch-info.outputs.branch_name }}
   manage-tenant:

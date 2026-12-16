@@ -8,7 +8,7 @@ usage() {
   cat <<'USAGE'
 Usage:
   scripts/qs_run_release_flow.sh \
-    --cloud <aws|azure|gcp> \
+    --cloud <aws|azure|kubernetes_aws> \
     --new-version <X.Y.Z>
 
 Description:
@@ -92,8 +92,6 @@ if [[ "${CLOUD}" == "aws" ]]; then
   zenml integration install aws s3 --uv -y
 elif [[ "${CLOUD}" == "azure" ]]; then
   zenml integration install azure --uv -y
-elif [[ "${CLOUD}" == "gcp" ]]; then
-  zenml integration install gcp --uv -y
 elif [[ "${CLOUD}" == "kubernetes_aws" ]]; then
   zenml integration install kubernetes aws s3 --uv -y
 fi
