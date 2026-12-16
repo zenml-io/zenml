@@ -5068,6 +5068,25 @@ class SqlZenStore(BaseZenStore):
                 session=session,
             )
 
+            session.execute(
+                update(ModelVersionSchema)
+                .where(
+                    col(ModelVersionSchema.producer_run_id).in_(
+                        select(PipelineRunSchema.id)
+                        .join(
+                            PipelineSnapshotSchema,
+                            col(PipelineSnapshotSchema.id)
+                            == col(PipelineRunSchema.snapshot_id),
+                        )
+                        .where(
+                            col(PipelineSnapshotSchema.pipeline_id)
+                            == pipeline_id
+                        )
+                    )
+                )
+                .values(producer_run_id=None)
+            )
+
             session.delete(pipeline)
             session.commit()
 
@@ -5769,6 +5788,18 @@ class SqlZenStore(BaseZenStore):
                 resource_id=snapshot_id,
                 schema_class=PipelineSnapshotSchema,
                 session=session,
+            )
+
+            session.execute(
+                update(ModelVersionSchema)
+                .where(
+                    col(ModelVersionSchema.producer_run_id).in_(
+                        select(PipelineRunSchema.id).where(
+                            col(PipelineRunSchema.snapshot_id) == snapshot_id
+                        )
+                    )
+                )
+                .values(producer_run_id=None)
             )
 
             session.delete(snapshot)
