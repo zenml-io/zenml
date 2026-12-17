@@ -117,7 +117,7 @@ def test_pipeline_run_list_returns_newest_first(clean_client_with_run: Client):
         ],
         capture_output=True,
         env={**os.environ, "ZENML_DISABLE_PAGER": "1"},
-        text=True,
+        encoding="utf-8",
     )
     assert result.returncode == 0
 
@@ -668,7 +668,7 @@ def test_pipeline_run_describe_and_compare(clean_client: Client) -> None:
         ],
         capture_output=True,
         env=env,
-        text=True,
+        encoding="utf-8",
     )
     assert desc_json_res.returncode == 0, desc_json_res.stderr
     desc_payload = json.loads(desc_json_res.stdout)
@@ -695,7 +695,7 @@ def test_pipeline_run_describe_and_compare(clean_client: Client) -> None:
         ["zenml", "pipeline", "runs", "describe", run1.name, "-o", "table"],
         capture_output=True,
         env=env,
-        text=True,
+        encoding="utf-8",
     )
     assert desc_table_res.returncode == 0, desc_table_res.stderr
     assert run1.name in desc_table_res.stdout
@@ -720,7 +720,7 @@ def test_pipeline_run_describe_and_compare(clean_client: Client) -> None:
         ],
         capture_output=True,
         env=env,
-        text=True,
+        encoding="utf-8",
     )
     assert cmp_json_res.returncode == 0, cmp_json_res.stderr
     cmp_payload = json.loads(cmp_json_res.stdout)
@@ -756,7 +756,7 @@ def test_pipeline_run_describe_and_compare(clean_client: Client) -> None:
         ],
         capture_output=True,
         env=env,
-        text=True,
+        encoding="utf-8",
     )
     assert cmp_csv_res.returncode == 0, cmp_csv_res.stderr
     csv_rows = list(csv.DictReader(io.StringIO(cmp_csv_res.stdout)))
@@ -784,7 +784,7 @@ def test_pipeline_run_describe_and_compare(clean_client: Client) -> None:
         ],
         capture_output=True,
         env=env,
-        text=True,
+        encoding="utf-8",
     )
     assert cmp_table_res.returncode == 0, cmp_table_res.stderr
     assert str(run1.id)[:8] in cmp_table_res.stdout
@@ -831,7 +831,7 @@ def test_pipeline_run_describe_excludes_retried_step_attempts(
         ["zenml", "pipeline", "runs", "describe", str(run.id), "-o", "json"],
         capture_output=True,
         env=env,
-        text=True,
+        encoding="utf-8",
     )
     assert res.returncode == 0, res.stderr
     payload = json.loads(res.stdout)
