@@ -114,9 +114,10 @@ def test_a_view_inlines_its_library_and_loads_nothing_from_elsewhere(
     assert not _LOADED_URL.search(html), _LOADED_URL.search(html)
     assert "{{EXT_APPS}}" not in html
     assert not re.search(r"\{\{\s*[A-Z_]+\s*\}\}", html)
-    # The view's own source names no web address at all, sample data included.
+    # The view's own source names no web address but ZenML's own (the brand
+    # lockup and flavor docs open through the host), sample data included.
     source = html.replace(views._ext_apps(), "")
-    assert not re.search(r"https?://", source)
+    assert not re.search(r"https?://(?!(?:cloud|docs)\.zenml\.io\b)", source)
     assert source.count('<script type="module">') == 1
 
 
@@ -644,6 +645,71 @@ def test_an_artifact_is_shown_when_its_preview_fails(tmp_path: Path) -> None:
 
 
 @needs_node
+def test_a_slow_artifact_lookup_leaves_the_next_run_drawer_alone(
+    tmp_path: Path,
+) -> None:
+    """An artifact lookup that answers after another run opened is dropped.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+        const pill = () => state.graph.nodes.find((n) => n.kind === "artifact" && n.name === "raw");
+        const run = answers.zenml_get_pipeline_run;
+        answers.zenml_get_pipeline_run = (args) => ({ ...run(args), id: args.run });
+        const step = answers.zenml_get_step_run;
+        answers.zenml_get_step_run = (args) => ({ ...step(args), outputs: {} });
+        cache.details.clear();
+        cache.runArtifacts.clear();
+        let release;
+        const gate = new Promise((resolve) => { release = resolve; });
+        const original = callTool;
+        const first = state.run.id;
+        callTool = async (name, args) => {
+          if (name === "zenml_list_artifact_versions" && args.run === first) await gate;
+          return original(name, args);
+        };
+        const slow = openDagArtifact(pill());
+        await settle();
+        await pickRun("run-b");
+        await settle();
+        await openDagArtifact(pill());
+        await settle();
+        const shown = state.drawer;
+        release();
+        await slow;
+        await settle();
+        return { run: state.run.id, kept: state.drawer === shown, id: shown.id, error: String(state.drawer.error ?? "") };
+    """
+    seen = _probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
+    assert seen["run"] == "run-b"
+    assert seen["id"] == ARTIFACT
+    assert seen == {**seen, "kept": True, "error": ""}
+
+
+@needs_node
+def test_the_log_count_matches_the_lines_shown(tmp_path: Path) -> None:
+    """A step with no logs has 0 lines, not 1, and one line is singular.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        return { empty: logCount("", ""), none: logCount(null, ""), one: logCount("INFO start", ""),
+          trailing: logCount("a\\nb\\n", ""), filtered: logCount("INFO a\\nERROR b", "error"),
+          shown: logLinesHtml("", "") };
+    """
+    seen = _probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
+    assert seen["empty"] == "0 lines"
+    assert seen["none"] == "0 lines"
+    assert seen["one"] == "1 line"
+    assert seen["trailing"] == "2 lines"
+    assert seen["filtered"] == "1 of 2"
+    assert seen["shown"] == ""
+
+
+@needs_node
 def test_a_failed_refresh_keeps_the_stacks_and_says_so(
     tmp_path: Path,
 ) -> None:
@@ -711,45 +777,41 @@ def test_an_unreadable_connector_is_not_called_absent(tmp_path: Path) -> None:
         return shown;
     """
     shown = _probed("zenml_open_stack_explorer", {}, body, tmp_path)
+    assert "load this component." in shown[0]
+    assert "details could not be read" in shown[1]
     for drawer in shown[:2]:
-        assert "details could not be read" in drawer
         assert "authenticates on its own" not in drawer
     assert "authenticates on its own" in shown[2]
 
 
 @needs_node
-def test_a_narrow_stack_explorer_still_has_a_stack_picker(
+def test_the_stack_menu_lists_searches_and_opens_stacks(
     tmp_path: Path,
 ) -> None:
-    """Where the rail is hidden, a select lists, searches and opens stacks.
+    """The stack menu lists every stack, the search filters it, a pick opens one.
 
     Args:
         tmp_path: Where the served view is written.
     """
-    html = _served(views.STACK_EXPLORER_UI_URI)
-    narrow = re.search(
-        r"@media \(max-width: 760px\) \{(.*?)\n  \}", html, re.DOTALL
-    )
-    assert narrow and ".rail { display: none; }" in narrow.group(1)
-    assert ".stack-compact { display: flex; }" in narrow.group(1)
-    assert '<select class="input" id="stack-select"' in html
-    assert "on the left" not in html
     body = """
         const stack = selectedStack();
         state.stacks = [stack, { ...stack, id: "two", name: "staging" }];
         const all = stackOptions();
         onInput({ target: { id: "q", value: "stag" } });
         const found = stackOptions();
-        await onChange({ target: { id: "stack-select", value: "two" } });
-        return { all, found, picked: state.stackId, after: stackOptions() };
+        onInput({ target: { id: "q", value: "nothing" } });
+        const none = stackOptions();
+        await selectStack("two");
+        return { all, found, none, picked: state.stackId, after: stackOptions() };
     """
     seen = _probed("zenml_open_stack_explorer", {}, body, tmp_path)
-    assert seen["all"].count("<option") == 2
-    assert f'value="{STACK}" selected>prod<' in seen["all"]
-    assert "1 matching stack: choose one" in seen["found"]
+    assert seen["all"].count('role="option"') == 2
+    assert f'data-id="{STACK}" aria-selected="true"' in seen["all"]
+    assert seen["found"].count('role="option"') == 1
     assert STACK not in seen["found"]
+    assert "No stack matches that search." in seen["none"]
     assert seen["picked"] == "two"
-    assert 'value="two" selected>staging<' in seen["after"]
+    assert 'data-id="two" aria-selected="true"' in seen["after"]
 
 
 @needs_node
@@ -768,7 +830,7 @@ def test_copying_twice_gives_the_button_its_label_back(
         await copyText("x", button);
         await copyText("x", button);
         const during = button.innerHTML;
-        await new Promise((resolve) => setTimeout(resolve, 1300));
+        await new Promise((resolve) => setTimeout(resolve, 1700));
         return { during, after: button.innerHTML };
     """
     seen = _probed(view, {}, body, tmp_path)

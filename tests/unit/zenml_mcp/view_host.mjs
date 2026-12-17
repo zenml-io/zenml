@@ -1,6 +1,6 @@
 // Runs a served view the way an MCP Apps host does, without a browser.
 //
-//   node view_host.mjs <served view .html> <tool input as JSON> [<probe>] [--empty]
+//   node view_host.mjs <served view .html> <tool input as JSON> [<probe>] [--empty] [--dom]
 //
 // The host answers `ui/initialize`, then sends the tool input and the tool
 // result, in the order the MCP Apps protocol gives them, and answers each
@@ -11,14 +11,22 @@
 // of each tool, and load again; an answer that throws is a failed call. With
 // `--empty`, every list is empty.
 //
+// With `--dom`, the page is a real DOM (jsdom, found through NODE_PATH or
+// JSDOM_PATH) built from the view's markup, so the kit's in-place patching,
+// listbox and copy feedback run as in a browser. `clipboard` holds every
+// text the view copied.
+//
 // Prints one JSON line: every tool call (`name`, `arguments`, `refused`),
 // whether the refusal's text reached the page, and the probe's value.
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 
-const [served, input, probe, empty] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const dom = args.includes("--dom");
+const [served, input, probe, empty] = args.filter((arg) => arg !== "--dom");
 let script = readFileSync(served, "utf8").match(
   /<script type="module">([\s\S]*?)<\/script>/,
 )[1];
@@ -153,18 +161,43 @@ host.postMessage = (message) => {
   }
 };
 
-globalThis.window = {
-  parent: host,
-  innerWidth: 728,
-  addEventListener: (kind, hear) => kind === "message" && listeners.push(hear),
-  removeEventListener: () => {},
-};
-globalThis.document = anything();
-const elements = new Map();
-document.getElementById = (id) => {
-  if (!elements.has(id)) elements.set(id, anything());
-  return elements.get(id);
-};
+globalThis.clipboard = [];
+if (dom) {
+  const require = createRequire(import.meta.url);
+  const { JSDOM } = require(process.env.JSDOM_PATH ?? "jsdom");
+  const markup = readFileSync(served, "utf8").replace(/<script[\s\S]*?<\/script>/g, "");
+  const { window } = new JSDOM(markup, { pretendToBeVisual: true, url: "http://localhost/" });
+  Object.defineProperty(window, "parent", { value: host, configurable: true });
+  Object.defineProperty(window, "innerWidth", { value: 728, configurable: true, writable: true });
+  const add = window.addEventListener.bind(window);
+  window.addEventListener = (kind, hear, options) =>
+    kind === "message" ? listeners.push(hear) : add(kind, hear, options);
+  window.Element.prototype.scrollIntoView = () => {};
+  Object.defineProperty(window.navigator, "clipboard", {
+    value: { writeText: async (text) => { globalThis.clipboard.push(text); } },
+  });
+  globalThis.window = window;
+  globalThis.document = window.document;
+  Object.defineProperty(globalThis, "navigator", { value: window.navigator, configurable: true });
+  for (const name of ["Node", "Element", "HTMLElement", "Event", "KeyboardEvent", "MouseEvent", "FocusEvent", "MutationObserver"]) {
+    globalThis[name] = window[name];
+  }
+  globalThis.getComputedStyle = window.getComputedStyle.bind(window);
+  globalThis.CSS = { escape: (text) => String(text).replace(/["\\]/g, "\\$&") };
+} else {
+  globalThis.window = {
+    parent: host,
+    innerWidth: 728,
+    addEventListener: (kind, hear) => kind === "message" && listeners.push(hear),
+    removeEventListener: () => {},
+  };
+  globalThis.document = anything();
+  const elements = new Map();
+  document.getElementById = (id) => {
+    if (!elements.has(id)) elements.set(id, anything());
+    return elements.get(id);
+  };
+}
 globalThis.ResizeObserver = class {
   observe() {}
   disconnect() {}
@@ -185,6 +218,8 @@ const settle = async () => {
 await settle();
 const probed = probe ? await globalThis.probe() : null;
 await settle();
-const refused = written.some((text) => text.includes(REFUSAL));
+const refused = dom
+  ? document.body.textContent.includes(REFUSAL)
+  : written.some((text) => text.includes(REFUSAL));
 // Exiting before the pipe has taken a long answer would cut it.
 process.stdout.write(`${JSON.stringify({ calls, refused, probed })}\n`, () => process.exit(0));

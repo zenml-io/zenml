@@ -15,6 +15,8 @@ exclude-newer-package = { zenml = false }
 
 [tool.uv.build-backend]
 module-name = ["zenml", "zenml_cli", "zenml_mcp"]
+# The MCP views inline the kit at sync time; its source files are not runtime assets.
+wheel-exclude = ["zenml_mcp/ui/mcp-kit/**"]
 
 [project]
 name = "zenml"
