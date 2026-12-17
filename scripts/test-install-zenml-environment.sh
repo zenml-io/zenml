@@ -102,6 +102,7 @@ case "${2:-all}" in
         export BOOTSTRAP_OBSERVED="$TMP/bootstrap-$flag"
         unset UV_NO_MODIFY_PATH
         export ORIG_PATH="$PATH"
+        IS_WINDOWS=0
         export ZENML_INSTALL_NO_MODIFY_PATH="$flag"
         # shellcheck source=/dev/null
         source "$TMP/bootstrap-function.sh"
