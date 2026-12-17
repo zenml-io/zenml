@@ -840,6 +840,57 @@ def test_the_yaml_skeleton_keeps_a_space_after_a_long_key(
 
 
 @needs_node
+def test_a_step_has_one_duration_and_short_offsets_read_in_ms(
+    tmp_path: Path,
+) -> None:
+    """A step's node and Overview agree, from its own times; sub-second offsets are in ms.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        const step = stepByName("load");
+        step.duration_seconds = 0.2;
+        cache.details.set(step.step_run_id, { status: "ok", promise: Promise.resolve(), data: {
+          id: step.step_run_id, start_time: "2026-12-01T10:00:00.000", end_time: "2026-12-01T10:00:00.056", duration_seconds: 0.1,
+        } });
+        return {
+          duration: fmtDur(stepDuration(step)),
+          overview: stepBody({ kind: "step", step: "load", tab: "overview" }, step).includes(">56ms<"),
+          offsets: [fmtOffset(0), fmtOffset(0.2), fmtOffset(75)],
+        };
+    """
+    seen = _probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
+    assert seen == {
+        "duration": "56ms",
+        "overview": True,
+        "offsets": ["0s", "200ms", "1m 15s"],
+    }
+
+
+@needs_node
+def test_a_listed_run_without_a_duration_gets_one_from_its_times(
+    tmp_path: Path,
+) -> None:
+    """The Recent runs duration comes from a run's start and end when no figure is given.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        const stack = { id: "s-times" };
+        const runs = [{ id: "r1", name: "timed", status: "completed", start_time: "2026-12-01T10:00:00", end_time: "2026-12-01T10:01:30" }];
+        cache.runs.set(stack.id, { status: "ok", promise: Promise.resolve(runs), data: runs });
+        return {
+          shown: recentRuns(stack).includes(">1m 30s<"),
+          seconds: [runSeconds(runs[0]), runSeconds({ duration_seconds: 12 }), runSeconds({ start_time: "2026-12-01T10:00:00" })],
+        };
+    """
+    seen = _probed("zenml_open_stack_explorer", {}, body, tmp_path)
+    assert seen == {"shown": True, "seconds": [90, 12, None]}
+
+
+@needs_node
 def test_the_log_count_matches_the_lines_shown(tmp_path: Path) -> None:
     """A step with no logs has 0 lines, not 1, and one line is singular.
 

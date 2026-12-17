@@ -766,7 +766,7 @@
 .mcp-app .mcp-table-cell .mcp-tag:not(:has(> *)) { display: inline-block; overflow: hidden; text-overflow: ellipsis; line-height: 20px; }
 /* An open row's details have room for the whole value, so there it wraps instead. */
 .mcp-app .mcp-table-row__detail .mcp-verdict { flex-wrap: wrap; }
-.mcp-app .mcp-table-row__detail :is(.mcp-verdict, .mcp-verdict > span, .mcp-tag) { white-space: normal; overflow-wrap: anywhere; }
+.mcp-app .mcp-table-row__detail :is(.mcp-verdict, .mcp-verdict > span, .mcp-tag) { white-space: normal; overflow-wrap: break-word; word-break: normal; }
 .mcp-app .mcp-table-row__detail .mcp-tag { height: auto; min-height: 20px; }
 
 /* Inline notice / callout (§9.13) */
@@ -2150,7 +2150,11 @@ html[data-theme="light"] { color-scheme: light; }
     // keyboard focus opened, and the other way around. The latest one to show wins.
     let tip = null, timer = 0, warm = false, coolTimer = 0, shownBy = null, target = null;
     const TARGET = "[data-tooltip], .mcp-icon-button[aria-label]";
+    // A node removed, hidden or on its way out (a closed drawer's Close button) has no box to
+    // point at; a hover timer that fires after that shows nothing.
+    const gone = (node) => !node.isConnected || Boolean(node.closest('[hidden], [inert], [data-state="closing"]')) || node.checkVisibility?.() === false;
     function show(node, by) {
+      if (gone(node)) return;
       const text = node.getAttribute("data-tooltip") || node.getAttribute("aria-label");
       if (!text) return;
       tip ??= el("div", { class: "mcp-tooltip", role: "tooltip", "aria-hidden": "true" });
@@ -2190,6 +2194,11 @@ html[data-theme="light"] { color-scheme: light; }
     });
     root.addEventListener("focusout", (e) => { if (e.target === target) hide("focus"); });
     root.addEventListener("keydown", (e) => { if (e.key === "Escape" && tip?.isConnected) hide(); });
+    // A tip whose node is removed or hidden (a drawer closed, a list re-rendered) goes with it.
+    if (typeof MutationObserver !== "undefined") {
+      new MutationObserver(() => { if (target && gone(target)) hide(); })
+        .observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "inert", "data-state"] });
+    }
   }
 
   const exitRuns = new WeakMap();
@@ -2485,6 +2494,10 @@ function clearCaches() { for (const map of Object.values(cache)) map.clear(); }
 
 /** Fetch once per key; a failed fetch is tried again next time it is asked.
  * `label` is announced while the fetch runs. */
+// A busy message is cleared once its load ends, unless something newer was said since.
+let busySaid = null;
+function sayBusy(text) { busySaid = text; K.announce(text); }
+function doneBusy(text) { if (busySaid === text) { busySaid = null; K.announce(""); } }
 function loadOnce(map, key, fetcher, label) {
   const have = map.get(key);
   if (have && have.status !== "error") return have.promise;
@@ -2492,9 +2505,9 @@ function loadOnce(map, key, fetcher, label) {
   entry.promise = fetcher().then(
     (data) => { entry.status = "ok"; entry.data = data; return data; },
     (error) => { entry.status = "error"; entry.error = error; return null; },
-  );
+  ).finally(() => { if (label) doneBusy(label); });
   map.set(key, entry);
-  if (label) K.announce(label);
+  if (label) sayBusy(label);
   return entry.promise;
 }
 const itemsOf = (page) => (Array.isArray(page?.items) ? page.items : []);
@@ -2731,6 +2744,12 @@ function stackDetail() {
     </div>`;
 }
 
+/** A run's duration: the server's, else from its start and end times. */
+function runSeconds(r) {
+  if (r.duration_seconds != null) return r.duration_seconds;
+  const start = parseTime(r.start_time), end = parseTime(r.end_time);
+  return start != null && end != null ? (end - start) / 1000 : null;
+}
 function recentRuns(stack) {
   const entry = cache.runs.get(stack.id);
   if (!entry || entry.status === "loading") return skeletonTable("runs", "Recent runs", RUN_COLS, 3);
@@ -2738,7 +2757,7 @@ function recentRuns(stack) {
   const runs = entry.data ?? [];
   if (!runs.length) return emptyTable("No pipeline has run on this stack yet.");
   const rows = runs.map((r) => {
-    const dur = fmtDur(r.duration_seconds);
+    const dur = fmtDur(runSeconds(r));
     return `<div class="mcp-table-row" role="row" data-lines="two" data-key="r-${esc(r.id)}">
       ${cell(RUN_COLS[0], `<span class="mcp-status-lane" data-tooltip="${esc(statusLabel(r.status))}">${K.statusMark(statusMarkOf(r.status), 14, "status", statusLabel(r.status))}</span>`)}
       ${cell(RUN_COLS[1], `<span class="mcp-table-cell__stack"><span class="mcp-table-cell__title">${esc(r.name ?? r.id)}</span><span class="mcp-table-cell__subtitle">${esc(nameOf(r.pipeline) ?? "")}</span></span>`)}
@@ -2991,12 +3010,13 @@ async function refresh({ hard = false } = {}) {
   const pick = pickSeq;
   if (hard) clearDue = true;
   state.stacksLoading = true;
-  K.announce("Loading stacks");
+  sayBusy("Loading stacks");
   render();
   let listed;
   try {
     listed = await listAllPages("zenml_list_stacks", { size: 100 });
   } catch (error) {
+    doneBusy("Loading stacks");
     if (seq !== loadSeq) return;
     state.stacksLoading = false;
     state.stacksLoaded = true;
@@ -3004,6 +3024,7 @@ async function refresh({ hard = false } = {}) {
     render();
     return;
   }
+  doneBusy("Loading stacks");
   if (seq !== loadSeq) return;
   state.stacksError = null;
   state.stacks = listed.items;
@@ -3476,6 +3497,12 @@ if (DEMO) {
     refresh();
   };
   app.onhostcontextchanged = (ctx) => readHostContext(ctx);
+  // The host is about to remove the view: drop answers still on their way and stop sizing.
+  app.onteardown = () => {
+    loadSeq += 1;
+    sizer?.disconnect();
+    return {};
+  };
   app.onerror = (err) => {
     const message = String(err?.message ?? "");
     if (message.includes("unknown message ID")) return;

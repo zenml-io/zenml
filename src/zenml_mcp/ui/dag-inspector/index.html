@@ -766,7 +766,7 @@
 .mcp-app .mcp-table-cell .mcp-tag:not(:has(> *)) { display: inline-block; overflow: hidden; text-overflow: ellipsis; line-height: 20px; }
 /* An open row's details have room for the whole value, so there it wraps instead. */
 .mcp-app .mcp-table-row__detail .mcp-verdict { flex-wrap: wrap; }
-.mcp-app .mcp-table-row__detail :is(.mcp-verdict, .mcp-verdict > span, .mcp-tag) { white-space: normal; overflow-wrap: anywhere; }
+.mcp-app .mcp-table-row__detail :is(.mcp-verdict, .mcp-verdict > span, .mcp-tag) { white-space: normal; overflow-wrap: break-word; word-break: normal; }
 .mcp-app .mcp-table-row__detail .mcp-tag { height: auto; min-height: 20px; }
 
 /* Inline notice / callout (§9.13) */
@@ -1414,7 +1414,7 @@ html, body { margin: 0; background: transparent; }
   <div class="mcp-host-frame" id="frame" data-size="inline">
     <div class="mcp-host-frame__app">
       <header class="mcp-host-frame__top-bar">
-        <button type="button" class="mcp-brand-mark" data-brand="zenml" data-variant="lockup" data-act="open-brand" aria-label="ZenML" id="brand"></button>
+        <a class="mcp-brand-mark" data-variant="lockup" data-brand="zenml" data-act="open-brand" id="brand" aria-label="ZenML Cloud"></a>
         <div class="mcp-host-frame__actions">
           <button type="button" class="mcp-icon-button" id="open-dash" data-act="open-dashboard" aria-label="Open in the ZenML dashboard" hidden></button>
           <button type="button" class="mcp-icon-button" id="refresh" data-role="refresh" data-act="refresh" aria-label="Refresh"></button>
@@ -2160,7 +2160,11 @@ html, body { margin: 0; background: transparent; }
     // keyboard focus opened, and the other way around. The latest one to show wins.
     let tip = null, timer = 0, warm = false, coolTimer = 0, shownBy = null, target = null;
     const TARGET = "[data-tooltip], .mcp-icon-button[aria-label]";
+    // A node removed, hidden or on its way out (a closed drawer's Close button) has no box to
+    // point at; a hover timer that fires after that shows nothing.
+    const gone = (node) => !node.isConnected || Boolean(node.closest('[hidden], [inert], [data-state="closing"]')) || node.checkVisibility?.() === false;
     function show(node, by) {
+      if (gone(node)) return;
       const text = node.getAttribute("data-tooltip") || node.getAttribute("aria-label");
       if (!text) return;
       tip ??= el("div", { class: "mcp-tooltip", role: "tooltip", "aria-hidden": "true" });
@@ -2200,6 +2204,11 @@ html, body { margin: 0; background: transparent; }
     });
     root.addEventListener("focusout", (e) => { if (e.target === target) hide("focus"); });
     root.addEventListener("keydown", (e) => { if (e.key === "Escape" && tip?.isConnected) hide(); });
+    // A tip whose node is removed or hidden (a drawer closed, a list re-rendered) goes with it.
+    if (typeof MutationObserver !== "undefined") {
+      new MutationObserver(() => { if (target && gone(target)) hide(); })
+        .observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "inert", "data-state"] });
+    }
   }
 
   const exitRuns = new WeakMap();
@@ -2307,6 +2316,8 @@ function fmtDur(seconds) {
   const h = Math.floor(m / 60), mm = m % 60;
   return mm ? `${h}h ${mm}m` : `${h}h`;
 }
+// A start offset; under a second it reads in ms like a duration, so a short run's bars differ.
+const fmtOffset = (seconds) => (seconds < 0.0005 ? "0s" : fmtDur(seconds));
 function fmtTime(value) {
   const t = parseTime(value);
   if (t == null) return "—";
@@ -2572,7 +2583,12 @@ const stepById = (id) => steps().find((s) => s.step_run_id === id) ?? null;
 const detailOf = (step) => (step?.step_run_id ? cache.details.get(step.step_run_id) : null);
 const detailData = (step) => { const d = detailOf(step); return d?.status === "ok" ? d.data : null; };
 
+/** A step's duration, the same on its node, its drawer header and its Overview: its own
+ *  start and end times when its details have them (to the millisecond), else the run's figure. */
 function stepDuration(step) {
+  const det = detailData(step);
+  const began = parseTime(det?.start_time), ended = parseTime(det?.end_time);
+  if (began != null && ended != null) return Math.max(0, ended - began) / 1000;
   if (step?.duration_seconds != null) return Number(step.duration_seconds);
   const start = parseTime(step?.start_time);
   if (start != null && ACTIVE.has(String(step.status))) return (Date.now() - start) / 1000;
@@ -3138,14 +3154,14 @@ function renderTimeline() {
     if (start != null) {
       const at = pct((start - t0) / 1000), span = pct(dur ?? 0), offset = (start - t0) / 1000;
       const vars = `--start:${at};--span:${span}`;
-      track = `<span class="mcp-timeline-row__bar" style="${vars};--i:${i}"></span><span class="mcp-timeline-row__offset" style="${vars}"${at + span > 78 ? ' data-side="start"' : ""} aria-hidden="true">+${offset < 0.5 ? "0s" : val(fmtDur(offset))}</span>`;
+      track = `<span class="mcp-timeline-row__bar" style="${vars};--i:${i}"></span><span class="mcp-timeline-row__offset" style="${vars}"${at + span > 78 ? ' data-side="start"' : ""} aria-hidden="true">+${esc(fmtOffset(offset))}</span>`;
     } else if (s.status === "skipped") {
       track = `<span class="mcp-timeline-row__skipped">skipped</span>`;
     } else {
       track = `<span class="mcp-timeline-row__note">${esc(st.label.toLowerCase())}</span>`;
     }
     const offset = start != null ? (start - t0) / 1000 : null;
-    const label = [s.name, st.label, offset != null ? `starts +${offset < 0.5 ? "0s" : fmtDur(offset)}` : null, dur != null ? `runs ${fmtDur(dur)}` : null].filter(Boolean).join(", ");
+    const label = [s.name, st.label, offset != null ? `starts +${fmtOffset(offset)}` : null, dur != null ? `runs ${fmtDur(dur)}` : null].filter(Boolean).join(", ");
     return `<div role="listitem" data-key="${esc(`s|${s.name}`)}"><button type="button" class="mcp-timeline-row" data-status="${st.kit}"${st.tone ? ` data-tone="${st.tone}"` : ""}${i === rows.length - 1 ? " data-last" : ""}${selected ? ' aria-current="true"' : ""} data-act="step" data-name="${esc(s.name)}" aria-label="${esc(label)}">
       <span class="mcp-timeline-row__name-lane"><span class="mcp-timeline-row__tile">${statusMark(st, 12, "tile")}</span><span class="mcp-timeline-row__name">${esc(s.name)}</span></span>
       <span class="mcp-timeline-row__track-lane"><span class="mcp-timeline-row__track">${track}</span><span class="mcp-timeline-row__duration"${dur == null ? " data-empty" : ""}>${dur != null ? val(fmtDur(dur)) : ""}</span></span></button></div>`;
@@ -3308,7 +3324,7 @@ function overviewTab(step) {
   return `${exceptionBox(det.exception, step)}
     <dl class="mcp-drawer__facts" data-key="facts">
       ${factRow("Status", `<span class="dag-tags">${statusPill(det.status ?? step.status)}${tags.join("")}</span>`)}
-      ${factRow("Duration", val(fmtDur(det.duration_seconds ?? stepDuration(step))))}
+      ${factRow("Duration", val(fmtDur(stepDuration(step))))}
       ${factRow("Started", val(fmtTime(det.start_time ?? step.start_time)))}
       ${factRow("Finished", val(fmtTime(det.end_time)))}
       ${idFact("Step run ID", id, "Copy step run ID")}
@@ -3940,7 +3956,7 @@ function onClick(e) {
   const act = el.dataset.act;
   const drawerStep = () => stepByName(state.drawer?.step);
   switch (act) {
-    case "open-brand": openLink(CLOUD_URL); break;
+    case "open-brand": e.preventDefault(); openLink(CLOUD_URL); break;
     case "open-dashboard": openLink(state.run?.dashboard_url); break;
     case "picker": openPicker(!state.pickerOpen); break;
     case "pick-run": pickRun(el.dataset.id); break;
@@ -4037,6 +4053,7 @@ function onKey(e) {
 // Wiring
 // ===================================================================
 const root = $("root");
+$("brand").href = CLOUD_URL;
 $("brand").innerHTML = K.brand("zenml", "lockup", 20);
 $("open-dash").innerHTML = icon("external-link", 14);
 $("refresh").innerHTML = icon("refresh-cw", 14);
@@ -4375,6 +4392,13 @@ if (DEMO) {
     refresh();
   };
   app.onhostcontextchanged = (ctx) => { K.applyHostContext(ctx); updateSize(); };
+  // The host is about to remove the view: stop polling and drop answers still on their way.
+  app.onteardown = () => {
+    clearTimeout(pollTimer);
+    loadSeq += 1;
+    sizer?.disconnect();
+    return {};
+  };
   app.onerror = (err) => {
     const message = String(err?.message ?? "");
     if (message.includes("unknown message ID")) return;

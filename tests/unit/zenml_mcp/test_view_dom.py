@@ -193,6 +193,84 @@ def test_a_drawer_closing_behind_the_search_leaves_focus_in_it(
 
 
 @needs_jsdom
+def test_no_tooltip_stays_behind_for_a_closed_drawer(tmp_path: Path) -> None:
+    """A tip pending or shown for the drawer's Close button goes when the drawer does.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+        const close = () => document.querySelector('#drawer [data-act="close"]');
+        const hover = (node) => node.dispatchEvent(new Event("pointerover", { bubbles: true }));
+        const tips = () => document.querySelectorAll(".mcp-tooltip").length;
+        await selectStep("load");
+        await settle();
+        hover(close());
+        closeDrawer();
+        await wait(500);
+        const pending = tips();
+        await selectStep("load");
+        await settle();
+        hover(close());
+        await wait(400);
+        const shown = tips();
+        closeDrawer();
+        await wait(400);
+        return { pending, shown, after: tips() };
+    """
+    seen = _dom_probed("zenml_open_dag_inspector", body, tmp_path)
+    assert seen == {"pending": 0, "shown": 1, "after": 0}
+
+
+@needs_jsdom
+@pytest.mark.parametrize(
+    "view", ["zenml_open_dag_inspector", "zenml_open_stack_explorer"]
+)
+def test_a_view_answers_the_host_teardown_and_links_its_logo_alike(
+    view: str, tmp_path: Path
+) -> None:
+    """Both views answer `ui/resource-teardown` and show the same ZenML Cloud link.
+
+    Args:
+        view: The tool that opens the view.
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        const logo = document.querySelector(".mcp-host-frame .mcp-brand-mark");
+        const teardown = await hostRequest("ui/resource-teardown", {});
+        return { teardown, tag: logo.tagName, label: logo.getAttribute("aria-label"), href: logo.getAttribute("href") };
+    """
+    seen = _dom_probed(view, body, tmp_path)
+    assert seen == {
+        "teardown": {"result": {}},
+        "tag": "A",
+        "label": "ZenML Cloud",
+        "href": "https://cloud.zenml.io",
+    }
+
+
+@needs_jsdom
+def test_the_live_region_is_quiet_once_stacks_and_runs_have_loaded(
+    tmp_path: Path,
+) -> None:
+    """No "Reading recent runs…" or "Loading stacks" is left once loading ends.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        cache.runs.clear();
+        await refresh();
+        await settle();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return document.querySelector("[data-mcp-live]")?.textContent ?? "";
+    """
+    seen = _dom_probed("zenml_open_stack_explorer", body, tmp_path)
+    assert seen == ""
+
+
+@needs_jsdom
 def test_the_narrow_search_closes_when_a_stack_is_picked(
     tmp_path: Path,
 ) -> None:

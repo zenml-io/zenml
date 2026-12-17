@@ -14,7 +14,8 @@
 // With `--dom`, the page is a real DOM (jsdom, found through NODE_PATH or
 // JSDOM_PATH) built from the view's markup, so the kit's in-place patching,
 // listbox and copy feedback run as in a browser. `clipboard` holds every
-// text the view copied.
+// text the view copied. `hostRequest(method, params)` sends the view a host
+// request and resolves with its answer.
 //
 // Prints one JSON line: every tool call (`name`, `arguments`, `refused`),
 // whether the refusal's text reached the page, and the probe's value.
@@ -130,9 +131,23 @@ const toView = (data) =>
   setImmediate(() => listeners.forEach((hear) => hear({ source: host, data })));
 const notify = (method, params) => toView({ jsonrpc: "2.0", method, params });
 
+// `hostRequest(method, params)` sends the view a request, as a host does
+// (`ui/resource-teardown`, say), and resolves with the view's answer.
+const pending = new Map();
+let nextRequest = 1000;
+globalThis.hostRequest = (method, params = {}) =>
+  new Promise((resolve) => {
+    const id = nextRequest++;
+    pending.set(id, resolve);
+    toView({ jsonrpc: "2.0", id, method, params });
+  });
+
 host.postMessage = (message) => {
   const answer = (result) => toView({ jsonrpc: "2.0", id: message.id, result });
-  if (message.method === "ui/initialize") {
+  if (message.method === undefined && pending.has(message.id)) {
+    pending.get(message.id)(message.error ? { error: message.error } : { result: message.result });
+    pending.delete(message.id);
+  } else if (message.method === "ui/initialize") {
     answer({
       protocolVersion: message.params.protocolVersion,
       hostInfo: { name: "view_host", version: "0" },

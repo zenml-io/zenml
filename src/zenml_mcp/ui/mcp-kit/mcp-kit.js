@@ -681,7 +681,11 @@
     // keyboard focus opened, and the other way around. The latest one to show wins.
     let tip = null, timer = 0, warm = false, coolTimer = 0, shownBy = null, target = null;
     const TARGET = "[data-tooltip], .mcp-icon-button[aria-label]";
+    // A node removed, hidden or on its way out (a closed drawer's Close button) has no box to
+    // point at; a hover timer that fires after that shows nothing.
+    const gone = (node) => !node.isConnected || Boolean(node.closest('[hidden], [inert], [data-state="closing"]')) || node.checkVisibility?.() === false;
     function show(node, by) {
+      if (gone(node)) return;
       const text = node.getAttribute("data-tooltip") || node.getAttribute("aria-label");
       if (!text) return;
       tip ??= el("div", { class: "mcp-tooltip", role: "tooltip", "aria-hidden": "true" });
@@ -721,6 +725,11 @@
     });
     root.addEventListener("focusout", (e) => { if (e.target === target) hide("focus"); });
     root.addEventListener("keydown", (e) => { if (e.key === "Escape" && tip?.isConnected) hide(); });
+    // A tip whose node is removed or hidden (a drawer closed, a list re-rendered) goes with it.
+    if (typeof MutationObserver !== "undefined") {
+      new MutationObserver(() => { if (target && gone(target)) hide(); })
+        .observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "inert", "data-state"] });
+    }
   }
 
   const exitRuns = new WeakMap();

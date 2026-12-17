@@ -757,7 +757,7 @@
 .mcp-app .mcp-table-cell .mcp-tag:not(:has(> *)) { display: inline-block; overflow: hidden; text-overflow: ellipsis; line-height: 20px; }
 /* An open row's details have room for the whole value, so there it wraps instead. */
 .mcp-app .mcp-table-row__detail .mcp-verdict { flex-wrap: wrap; }
-.mcp-app .mcp-table-row__detail :is(.mcp-verdict, .mcp-verdict > span, .mcp-tag) { white-space: normal; overflow-wrap: anywhere; }
+.mcp-app .mcp-table-row__detail :is(.mcp-verdict, .mcp-verdict > span, .mcp-tag) { white-space: normal; overflow-wrap: break-word; word-break: normal; }
 .mcp-app .mcp-table-row__detail .mcp-tag { height: auto; min-height: 20px; }
 
 /* Inline notice / callout (§9.13) */
