@@ -900,7 +900,7 @@ function buildGraph(run) {
 }
 
 /** A layered (Sugiyama) layout: longest-path ranks, dummy nodes on long
- * edges, barycenter ordering, then positions pulled toward neighbours. */
+ * edges, barycenter ordering, then positions pulled toward neighbors. */
 function layout(nodes, edges, index) {
   const succ = new Map(nodes.map((n) => [n.id, []]));
   const pred = new Map(nodes.map((n) => [n.id, []]));
@@ -965,7 +965,7 @@ function layout(nodes, edges, index) {
       L.forEach((id, i) => pos.set(id, i));
     }
   }
-  // X: pack each layer, then pull every node toward its neighbours' centre.
+  // X: pack each layer, then pull every node toward its neighbors' center.
   const W = (id) => all.get(id).w;
   const X = new Map();
   for (const L of layers) {
