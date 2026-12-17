@@ -62,6 +62,9 @@ from zenml.integrations.gcp import (
     GCP_RESOURCE_TYPE,
     GCS_RESOURCE_TYPE,
 )
+from zenml.integrations.gcp.service_connectors.credential_validation import (
+    validate_google_credentials,
+)
 from zenml.logger import get_logger
 from zenml.models import (
     AuthenticationMethodModel,
@@ -815,7 +818,9 @@ picked up when auto-configuration is used.
             description="""
 Use [GCP workload identity federation](https://cloud.google.com/iam/docs/workload-identity-federation)
 to authenticate to GCP services using AWS IAM credentials, Azure Active
-Directory credentials or generic OIDC tokens.
+Directory credentials or generic OIDC tokens. On the ZenML server, use
+provider-generated AWS or Azure metadata configurations. File-based and
+custom URL sources are supported only in local execution.
 
 This authentication method only requires a GCP workload identity external
 account JSON file that only contains the configuration for the external account
@@ -1102,6 +1107,31 @@ class GCPServiceConnector(ServiceConnector):
         """
         return GCP_SERVICE_CONNECTOR_TYPE_SPEC
 
+    def _validated_account_info(self) -> Dict[str, Any]:
+        """Validate stored credentials in the process about to use them.
+
+        Returns:
+            Validated SDK inputs, or an empty dictionary for non-JSON methods.
+
+        Raises:
+            ValueError: If the credential configuration is unsafe.
+        """  # noqa: DOC502
+        cfg = self.config
+        if isinstance(cfg, GCPExternalAccountConfig):
+            return validate_google_credentials(
+                cfg.external_account_json.get_secret_value(),
+                "external_account",
+            )
+        if isinstance(cfg, GCPServiceAccountConfig):
+            return validate_google_credentials(
+                cfg.service_account_json.get_secret_value(), "service_account"
+            )
+        if isinstance(cfg, GCPUserAccountConfig):
+            return validate_google_credentials(
+                cfg.user_account_json.get_secret_value(), "authorized_user"
+            )
+        return {}
+
     def get_session(
         self,
         auth_method: str,
@@ -1118,7 +1148,14 @@ class GCPServiceConnector(ServiceConnector):
         Returns:
             GCP session with credentials for the specified resource and its
             expiration timestamp, if applicable.
-        """
+
+        Raises:
+            ValueError: If the stored credential configuration is unsafe.
+            AuthorizationException: If Google authentication fails.
+        """  # noqa: DOC502
+        # A cached session can also be used to issue a client containing
+        # the original credentials. Apply the current policy on cache hits.
+        account_info = self._validated_account_info()
         # We maintain a cache of all sessions to avoid re-authenticating
         # multiple times for the same resource
         key = (auth_method, resource_type, resource_id)
@@ -1141,7 +1178,7 @@ class GCPServiceConnector(ServiceConnector):
             f"'{resource_id}'..."
         )
         session, expires_at = self._authenticate(
-            auth_method, resource_type, resource_id
+            auth_method, account_info, resource_type, resource_id
         )
         self._session_cache[key] = (session, expires_at)
         return session, expires_at
@@ -1168,6 +1205,7 @@ class GCPServiceConnector(ServiceConnector):
     def _authenticate(
         self,
         auth_method: str,
+        account_info: Dict[str, Any],
         resource_type: Optional[str] = None,
         resource_id: Optional[str] = None,
     ) -> Tuple[
@@ -1178,6 +1216,7 @@ class GCPServiceConnector(ServiceConnector):
 
         Args:
             auth_method: The authentication method to use.
+            account_info: Validated Google credential fields.
             resource_type: The resource type to authenticate for.
             resource_id: The resource ID to authenticate for.
 
@@ -1218,7 +1257,7 @@ class GCPServiceConnector(ServiceConnector):
             if auth_method == GCPAuthenticationMethods.USER_ACCOUNT:
                 assert isinstance(cfg, GCPUserAccountConfig)
                 credentials = gcp_oauth2_credentials.Credentials.from_authorized_user_info(
-                    json.loads(cfg.user_account_json.get_secret_value()),
+                    account_info,
                     scopes=scopes,
                 )
             elif auth_method == GCPAuthenticationMethods.EXTERNAL_ACCOUNT:
@@ -1230,9 +1269,6 @@ class GCPServiceConnector(ServiceConnector):
                 # we use a custom credential class that supports extracting
                 # the AWS credentials from the local environment, metadata
                 # service or IRSA (if running on AWS EKS).
-                account_info = json.loads(
-                    cfg.external_account_json.get_secret_value()
-                )
                 if (
                     account_info.get("subject_token_type")
                     == _AWS_SUBJECT_TOKEN_TYPE
@@ -1251,11 +1287,7 @@ class GCPServiceConnector(ServiceConnector):
                     )
                 else:
                     credentials, _ = _get_external_account_credentials(
-                        json.loads(
-                            cfg.external_account_json.get_secret_value()
-                        ),
-                        filename="",  # Not used
-                        scopes=scopes,
+                        account_info, filename="", scopes=scopes
                     )
 
             else:
@@ -1266,9 +1298,7 @@ class GCPServiceConnector(ServiceConnector):
 
                 credentials = (
                     gcp_service_account.Credentials.from_service_account_info(
-                        json.loads(
-                            cfg.service_account_json.get_secret_value()
-                        ),
+                        account_info,
                         scopes=scopes,
                     )
                 )
