@@ -139,6 +139,60 @@ def test_opening_an_artifact_from_the_drawer_moves_focus_to_its_title(
 
 
 @needs_jsdom
+def test_the_run_picker_is_named_with_the_run_it_shows(tmp_path: Path) -> None:
+    """The picker button's name is its label and the selected run.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        const b = document.getElementById("picker-btn");
+        return { label: b.getAttribute("aria-label"), text: b.textContent.trim(), run: state.run.name };
+    """
+    seen = _dom_probed("zenml_open_dag_inspector", body, tmp_path)
+    assert seen["label"] is None
+    assert seen["text"] == f"Pipeline run: {seen['run']}"
+
+
+@needs_jsdom
+def test_a_drawer_closing_behind_the_search_leaves_focus_in_it(
+    tmp_path: Path,
+) -> None:
+    """Below 1120, a search started while the drawer exits keeps focus; else focus returns.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    orch = "4b1f2c3d-0000-4000-8000-000000000032"
+    body = (
+        _THREE_STACKS
+        + f"""
+        window.innerWidth = 728;
+        const wait = () => new Promise((resolve) => setTimeout(resolve, 400));
+        const row = () => document.querySelector('.mcp-row-link[data-id="{orch}"]');
+        await showView("components");
+        await settle();
+        row().focus();
+        await openComponent("{orch}", "orchestrator", "k8s", "kubernetes");
+        await settle();
+        document.querySelector("#drawer [data-act=close], #drawer .mcp-drawer__close")?.focus();
+        closeDrawer();
+        await wait();
+        const back = document.activeElement === row();
+        await openComponent("{orch}", "orchestrator", "k8s", "kubernetes");
+        await settle();
+        closeDrawer();
+        const q = document.getElementById("q");
+        q.focus();
+        await wait();
+        return {{ back, search: document.activeElement === q, closed: !state.drawer }};
+    """
+    )
+    seen = _dom_probed("zenml_open_stack_explorer", body, tmp_path)
+    assert seen == {"back": True, "search": True, "closed": True}
+
+
+@needs_jsdom
 def test_the_narrow_search_closes_when_a_stack_is_picked(
     tmp_path: Path,
 ) -> None:
@@ -370,6 +424,77 @@ def test_the_stack_menu_closes_on_tab_and_leaves_no_aria_on_other_tabs(
     )
     seen = _dom_probed("zenml_open_stack_explorer", body, tmp_path)
     assert seen == {"opened": "true", "afterTab": "false", "owned": []}
+
+
+@needs_jsdom
+def test_a_menu_button_keeps_its_highlight_through_a_render(
+    tmp_path: Path,
+) -> None:
+    """A menu button points at its highlighted option, also after a render.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        const stack = document.getElementById("stack-trigger");
+        stack.focus();
+        stack.click();
+        stack.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+        await settle();
+        const stackPoints = Boolean(document.getElementById(stack.getAttribute("aria-activedescendant") ?? "")?.hasAttribute("data-highlighted"));
+        stack.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        await showView("components");
+        await settle();
+        const trigger = () => document.getElementById("type-trigger");
+        trigger().click();
+        trigger().dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+        await settle();
+        render();
+        await settle();
+        const id = trigger().getAttribute("aria-activedescendant");
+        const option = id ? document.getElementById(id) : null;
+        return {
+          stackPoints,
+          role: trigger().getAttribute("role"),
+          expanded: trigger().getAttribute("aria-expanded"),
+          highlighted: Boolean(option?.hasAttribute("data-highlighted")),
+          menu: document.getElementById("type-menu").hasAttribute("aria-activedescendant"),
+        };
+    """
+    seen = _dom_probed("zenml_open_stack_explorer", body, tmp_path)
+    assert seen == {
+        "stackPoints": True,
+        "role": "combobox",
+        "expanded": "true",
+        "highlighted": True,
+        "menu": False,
+    }
+
+
+@needs_jsdom
+def test_an_open_menu_keeps_its_side_and_height_through_a_render(
+    tmp_path: Path,
+) -> None:
+    """A render while the type menu is open keeps where the kit placed it.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        await showView("components");
+        await settle();
+        document.getElementById("type-trigger").click();
+        await settle();
+        const menu = () => document.getElementById("type-menu");
+        // jsdom has no layout, so place the menu as the kit would above a short frame.
+        menu().closest(".mcp-select").setAttribute("data-side", "top");
+        menu().style.maxHeight = "120px";
+        render();
+        await settle();
+        return { side: menu().closest(".mcp-select").getAttribute("data-side"), cap: menu().style.maxHeight, open: !menu().hidden };
+    """
+    seen = _dom_probed("zenml_open_stack_explorer", body, tmp_path)
+    assert seen == {"side": "top", "cap": "120px", "open": True}
 
 
 @needs_jsdom

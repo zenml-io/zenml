@@ -176,19 +176,25 @@
    *  Returns { report, disconnect }; call report() after every render (off-screen frames never fire RO). */
   function reportSize(root, send) {
     let last = -1, queued = false;
-    const report = () => {
+    // A fullscreen frame is sized by the host, so the content height is not a request.
+    const measure = () => {
+      queued = false;
+      if (root.closest('[data-display-mode="fullscreen"]')) { last = -1; return; }
+      const h = Math.ceil(root.getBoundingClientRect().height);
+      if (h !== last) { last = h; send(h); }
+    };
+    // Observer callbacks coalesce into one frame; an offscreen frame may never paint, so a
+    // timer backs the frame up.
+    const queue = () => {
       if (queued) return;
       queued = true;
-      requestAnimationFrame(() => {
-        queued = false;
-        const h = Math.ceil(root.getBoundingClientRect().height);
-        if (h !== last) { last = h; send(h); }
-      });
+      requestAnimationFrame(() => { if (queued) measure(); });
+      setTimeout(() => { if (queued) measure(); }, 100);
     };
-    const ro = new ResizeObserver(report);
+    const ro = new ResizeObserver(queue);
     ro.observe(root);
-    report();
-    return { report, disconnect: () => ro.disconnect() };
+    measure();
+    return { report: measure, disconnect: () => ro.disconnect() };
   }
 
   /* ── Host links ── */
@@ -223,13 +229,13 @@
 
   /* ── Demo pages ── */
 
-  /** Demo pages only (?demo=1): prepend to `actions` a "Preview" tag saying the data is sample
-   *  data, and a light/dark switch. */
-  function demoControls(actions) {
+  /** Demo pages only (?demo=1): prepend to `actions` a "Preview" tag whose tooltip is `note`, and
+   *  a light/dark switch. */
+  function demoControls(actions, note = "Sample data: this view is not connected to a server.") {
     const wrap = el("div", { class: "mcp-demo-controls" });
     const paint = () => {
       const now = document.documentElement.dataset.theme;
-      wrap.innerHTML = '<span class="mcp-tag" data-tooltip="Sample data: this view is not connected to a ZenML server.">Preview</span>'
+      wrap.innerHTML = `<span class="mcp-tag" tabindex="0" data-tooltip="${esc(note)}">Preview</span>`
         + ["light", "dark"].map((t) => `<button type="button" class="mcp-icon-button" data-size="xs" data-demo-theme="${t}" aria-pressed="${now === t}" aria-label="${t === "light" ? "Light" : "Dark"} preview">${icon(t === "light" ? "sun" : "moon", 12)}</button>`).join("");
     };
     wrap.addEventListener("click", (e) => {
@@ -246,14 +252,18 @@
 
   /* ── Live region ── */
 
+  const announceSeq = new WeakMap();
   function announce(text, root = document) {
     let region = root.querySelector("[data-mcp-live]");
     if (!region) {
       region = el("div", { class: "sr-only", role: "status", "aria-live": "polite", "data-mcp-live": true });
       (root.querySelector(".mcp-app") || document.body).append(region);
     }
+    // A newer message supersedes one still waiting for its frame.
+    const seq = (announceSeq.get(region) ?? 0) + 1;
+    announceSeq.set(region, seq);
     region.textContent = "";
-    if (text) requestAnimationFrame(() => { region.textContent = text; });
+    if (text) requestAnimationFrame(() => { if (announceSeq.get(region) === seq) region.textContent = text; });
   }
 
   /* ── Keyed in-place patching ── */
@@ -347,10 +357,15 @@
    *  (a search field, role="combobox") drives the open menu with ↑↓ Enter Esc through
    *  aria-activedescendant. Options re-rendered while open keep a valid highlight (give them
    *  stable ids). Returns { open, close, highlight, isOpen, dispose }; call dispose() before
-   *  binding the same trigger, menu or input again, and once the trigger is gone. */
+   *  binding the same trigger, menu or input again. */
   function listbox(trigger, menu, options = {}) {
     const { onSelect, onOpen, input } = options;
     if (!menu.id) menu.id = `mcp-listbox-${++listboxSeq}`;
+    // A button trigger keeps focus while the menu is open (select-only combobox), so the
+    // active option is announced through the aria-activedescendant of whichever of the trigger
+    // and the search input has focus.
+    const owner = () => (input && document.activeElement === input ? input : trigger);
+    if (trigger.tagName !== "INPUT") trigger.setAttribute("role", "combobox");
     trigger.setAttribute("aria-haspopup", "listbox");
     trigger.setAttribute("aria-controls", menu.id);
     trigger.setAttribute("aria-expanded", "false");
@@ -360,12 +375,21 @@
     const current = () => menu.querySelector("[data-highlighted]");
     function highlight(o, scroll = true) {
       menu.querySelectorAll("[data-highlighted]").forEach((n) => n.removeAttribute("data-highlighted"));
-      if (!o) { menu.removeAttribute("aria-activedescendant"); input?.removeAttribute("aria-activedescendant"); return; }
+      if (!o) { trigger.removeAttribute("aria-activedescendant"); input?.removeAttribute("aria-activedescendant"); return; }
       if (!o.id) o.id = `${menu.id}-o${Array.from(menu.children).indexOf(o)}`;
       o.setAttribute("data-highlighted", "");
-      menu.setAttribute("aria-activedescendant", o.id);
-      input?.setAttribute("aria-activedescendant", o.id);
-      if (scroll) o.scrollIntoView({ block: "nearest" });
+      if (isOpen()) {
+        const by = owner();
+        by.setAttribute("aria-activedescendant", o.id);
+        (by === trigger ? input : trigger)?.removeAttribute("aria-activedescendant");
+      }
+      if (scroll) reveal(o);
+    }
+    // Scrolls the menu, never the page: scrollIntoView would also move the trigger.
+    function reveal(o) {
+      const m = menu.getBoundingClientRect(), r = o.getBoundingClientRect();
+      if (r.top < m.top) menu.scrollTop -= m.top - r.top;
+      else if (r.bottom > m.bottom) menu.scrollTop += r.bottom - m.bottom;
     }
     const isOpen = () => trigger.getAttribute("aria-expanded") === "true";
     function open(atEnd = false) {
@@ -376,18 +400,22 @@
       trigger.setAttribute("aria-expanded", "true");
       trigger.setAttribute("data-state", "open");
       input?.setAttribute("aria-expanded", "true");
+      // Size the menu first, so the highlighted option is revealed inside its final box.
+      flip();
       const list = opts();
       highlight(atEnd ? list[list.length - 1] : menu.querySelector('[aria-selected="true"]') || list[0]);
-      flip();
       document.addEventListener("pointerdown", outside, true);
+      window.addEventListener("resize", flip);
     }
     function close(focusTrigger = true) {
       if (!isOpen()) return;
       trigger.setAttribute("aria-expanded", "false");
       trigger.removeAttribute("data-state");
       input?.setAttribute("aria-expanded", "false");
+      trigger.removeAttribute("aria-activedescendant");
       input?.removeAttribute("aria-activedescendant");
       document.removeEventListener("pointerdown", outside, true);
+      window.removeEventListener("resize", flip);
       menu.setAttribute("data-state", "closing");
       const done = () => { if (menu.getAttribute("data-state") === "closing") { menu.hidden = true; menu.removeAttribute("data-state"); } };
       menu.addEventListener("animationend", done, { once: true });
@@ -401,12 +429,30 @@
       close();
       if (onSelect) onSelect(o);
     }
-    function flip() {   // open above when there is no room below (positioned wrapper: .mcp-select[data-float])
+    // Open on the side with more room (positioned wrapper: .mcp-select[data-float]) and cap the
+    // menu height to what is visible there: the viewport, cut by the nearest ancestor that clips.
+    // Runs on open, on resize, and when options change.
+    function flip() {
       const wrap = menu.closest(".mcp-select[data-float]");
-      if (!wrap) return;
-      wrap.removeAttribute("data-side");
-      const r = menu.getBoundingClientRect();
-      if (r.bottom > window.innerHeight && trigger.getBoundingClientRect().top > r.height) wrap.setAttribute("data-side", "top");
+      if (!wrap || !isOpen()) return;
+      let top = 0, bottom = window.innerHeight;
+      for (let n = wrap.parentElement; n && n !== document.documentElement; n = n.parentElement) {
+        const style = getComputedStyle(n);
+        if (style.overflowY !== "visible" || style.overflowX !== "visible") {
+          const r = n.getBoundingClientRect();
+          top = Math.max(top, r.top); bottom = Math.min(bottom, r.bottom);
+          break;
+        }
+      }
+      const t = trigger.getBoundingClientRect(), gap = 8;
+      const below = bottom - t.bottom - gap, above = t.top - top - gap;
+      menu.style.removeProperty("max-height");
+      const natural = menu.getBoundingClientRect().height;
+      const up = natural > below && above > below;
+      if (up) wrap.setAttribute("data-side", "top");
+      else wrap.removeAttribute("data-side");
+      const room = Math.max(96, up ? above : below);
+      if (natural > room) menu.style.maxHeight = `${Math.floor(room)}px`;
     }
     function outside(e) { if (!menu.contains(e.target) && !trigger.contains(e.target)) close(false); }
     function onKey(e) {
@@ -445,9 +491,10 @@
     // A re-render of the options (a filter typed) must not leave the highlight on a removed node.
     const observer = typeof MutationObserver === "undefined" ? null : new MutationObserver(() => {
       if (!isOpen()) return;
+      flip();
       const list = opts(), c = current();
-      if (c && list.includes(c)) { if (menu.getAttribute("aria-activedescendant") !== c.id) highlight(c, false); }
-      else highlight(list.find((o) => o.getAttribute("aria-selected") === "true") || list[0], false);
+      if (c && list.includes(c)) { if (owner().getAttribute("aria-activedescendant") !== c.id) highlight(c); }
+      else highlight(list.find((o) => o.getAttribute("aria-selected") === "true") || list[0]);
     });
     observer?.observe(menu, { childList: true, subtree: true });
     if (input) {
@@ -463,13 +510,15 @@
     function dispose() {
       observer?.disconnect();
       input?.removeEventListener("keydown", onInputKey);
-      for (const name of ["aria-controls", "aria-expanded", "aria-activedescendant"]) input?.removeAttribute(name);
       trigger.removeEventListener("click", onTriggerClick);
       trigger.removeEventListener("keydown", onKey);
       menu.removeEventListener("keydown", onKey);
       menu.removeEventListener("pointermove", onHover);
       menu.removeEventListener("click", onMenuClick);
       document.removeEventListener("pointerdown", outside, true);
+      window.removeEventListener("resize", flip);
+      trigger.removeAttribute("aria-activedescendant");
+      for (const name of ["aria-controls", "aria-expanded", "aria-activedescendant"]) input?.removeAttribute(name);
     }
     return { open, close, highlight, isOpen, dispose };
   }
@@ -623,17 +672,23 @@
     announce(busy ? text || "" : "", root);
   }
 
-  /** Pointer tooltips for [data-tooltip] (falls back to aria-label). 300ms first delay, none between
-   *  neighbors. Mounts one .mcp-tooltip inside the app root so it inherits the theme tokens. */
+  /** Tooltips for [data-tooltip] (falls back to aria-label) on hover, keyboard focus and tap. 300ms
+   *  first delay, none between neighbors. Mounts one .mcp-tooltip inside the app root so it inherits
+   *  the theme tokens. The tip is visual only: text a screen reader needs goes in the control's own
+   *  description (aria-describedby on a visually hidden node). */
   function tooltips(root) {
-    let tip = null, timer = 0, warm = false, coolTimer = 0;
-    function show(target) {
-      const text = target.getAttribute("data-tooltip") || target.getAttribute("aria-label");
+    // Hover and keyboard focus each own their tip: leaving with the pointer must not hide a tip
+    // keyboard focus opened, and the other way around. The latest one to show wins.
+    let tip = null, timer = 0, warm = false, coolTimer = 0, shownBy = null, target = null;
+    const TARGET = "[data-tooltip], .mcp-icon-button[aria-label]";
+    function show(node, by) {
+      const text = node.getAttribute("data-tooltip") || node.getAttribute("aria-label");
       if (!text) return;
-      tip ??= el("div", { class: "mcp-tooltip", role: "tooltip" });
+      tip ??= el("div", { class: "mcp-tooltip", role: "tooltip", "aria-hidden": "true" });
       tip.textContent = text;
       root.append(tip);
-      const r = target.getBoundingClientRect(), t = tip.getBoundingClientRect();
+      shownBy = by; target = node;
+      const r = node.getBoundingClientRect(), t = tip.getBoundingClientRect();
       let left = Math.min(Math.max(8, r.left + r.width / 2 - t.width / 2), window.innerWidth - t.width - 8);
       let top = r.bottom + 6;
       if (top + t.height > window.innerHeight - 8) { top = r.top - t.height - 6; tip.style.setProperty("--origin", "bottom center"); }
@@ -641,15 +696,31 @@
       tip.style.left = `${left}px`; tip.style.top = `${top}px`;
       warm = true;
     }
-    function hide() { clearTimeout(timer); tip?.remove(); clearTimeout(coolTimer); coolTimer = setTimeout(() => { warm = false; }, 300); }
+    function hide(by) {
+      if (by && by !== shownBy) { if (by === "pointer") clearTimeout(timer); return; }
+      clearTimeout(timer); tip?.remove();
+      shownBy = target = null;
+      clearTimeout(coolTimer); coolTimer = setTimeout(() => { warm = false; }, 300);
+    }
     root.addEventListener("pointerover", (e) => {
-      const target = e.target.closest("[data-tooltip], .mcp-icon-button[aria-label]");
-      if (!target || e.pointerType === "touch") return;
+      const node = e.target.closest(TARGET);
+      if (!node || e.pointerType === "touch") return;
       clearTimeout(timer);
-      timer = setTimeout(() => show(target), warm ? 0 : 300);
+      timer = setTimeout(() => show(node, "pointer"), warm ? 0 : 300);
     });
-    root.addEventListener("pointerout", (e) => { if (e.target.closest("[data-tooltip], .mcp-icon-button[aria-label]")) hide(); });
-    root.addEventListener("pointerdown", hide, true);
+    root.addEventListener("pointerout", (e) => { if (e.pointerType !== "touch" && e.target.closest(TARGET)) hide("pointer"); });
+    root.addEventListener("pointerdown", () => hide(), true);
+    // Touch has no hover: a tap shows the tip until the next tap.
+    root.addEventListener("pointerup", (e) => {
+      const node = e.pointerType === "touch" && e.target.closest("[data-tooltip]");
+      if (node) show(node, "touch");
+    });
+    root.addEventListener("focusin", (e) => {
+      const node = e.target.closest?.("[data-tooltip]");
+      if (node && node.matches(":focus-visible")) show(node, "focus");
+    });
+    root.addEventListener("focusout", (e) => { if (e.target === target) hide("focus"); });
+    root.addEventListener("keydown", (e) => { if (e.key === "Escape" && tip?.isConnected) hide(); });
   }
 
   const exitRuns = new WeakMap();

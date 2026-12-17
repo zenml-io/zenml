@@ -13,6 +13,16 @@
    Theme: data-theme="light|dark" on .mcp-app (or an ancestor); without it the
    OS preference decides. Edit this file directly: it is plain CSS, no build. */
 
+/* ───────────────────────── 0. Fonts ───────────────────────── */
+/* Rethink Sans and JetBrains Mono, both SIL Open Font License 1.1, load from Google Fonts
+   (Latin subset, variable WOFF2). The host must allow https://fonts.gstatic.com in font-src;
+   where it does not, the fallback faces take the brand fonts' metrics, so text keeps its
+   size and line height. */
+@font-face { font-family: "Rethink Sans"; font-style: normal; font-weight: 400 600; font-display: swap; src: url(https://fonts.gstatic.com/s/rethinksans/v7/AMOWz4SDuXOMCPfdoglY9JQEVFi34dpL4w.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 400 500; font-display: swap; src: url(https://fonts.gstatic.com/s/jetbrainsmono/v24/tDbv2o-flEEny0FZhsfKu5WU4zr3E_BX0PnT8RD8yKwBNntkaToggR7BYRbKPxDcwgknk-4.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Rethink Sans Fallback"; src: local("Arial"), local("Liberation Sans"); size-adjust: 102.53%; ascent-override: 96.76%; descent-override: 30.24%; line-gap-override: 0%; }
+@font-face { font-family: "JetBrains Mono Fallback"; src: local("Menlo"), local("Courier New"), local("Liberation Mono"); size-adjust: 100%; ascent-override: 102.02%; descent-override: 30%; line-gap-override: 0%; }
+
 /* ───────────────────────── 1. Tokens ───────────────────────── */
 
 .mcp-app {
@@ -122,8 +132,8 @@
   --mcp-zenml-ink: var(--zenml-mark-granite);
 
   /* type */
-  --font-sans: "Rethink Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --font-sans: "Rethink Sans", "Rethink Sans Fallback", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", "JetBrains Mono Fallback", ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
   --text-micro: 10px;      --leading-micro: 12px;
   --text-label: 12px;      --leading-label: 16px;
   --text-body: 14px;       --leading-body: 20px;
@@ -317,7 +327,7 @@
 .mcp-app .tabular { font-variant-numeric: tabular-nums; }
 .mcp-app .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .mcp-app .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
-.mcp-app .mcp-missing { color: var(--faint-foreground); }
+.mcp-app .mcp-missing { color: var(--faint-foreground); }   /* "—" for a missing value, wherever it sits */
 /* An id inside sans text: mono one px under the slot (14 → 13, 12 → 11) */
 .mcp-app .mcp-mono { font-family: var(--font-mono); font-size: calc(1em - 1px); font-size-adjust: none; font-variant-ligatures: none; }
 /* Status-colored text (connector expiry) */
@@ -325,7 +335,7 @@
 .mcp-app .mcp-status-text[data-tone="warning"] { color: var(--warning-text); font-weight: 500; }
 .mcp-app .mcp-status-text[data-tone="destructive"] { color: var(--destructive-text); font-weight: 500; }
 /* Empty note: a plain line in a drawer section or a panel body */
-.mcp-app .mcp-empty-note { margin: 0; color: var(--muted-foreground-text); font-size: var(--text-label); line-height: var(--leading-label); }   /* "—" for a missing value */
+.mcp-app .mcp-empty-note { margin: 0; color: var(--muted-foreground-text); font-size: var(--text-label); line-height: var(--leading-label); }
 
 /* Focus ring: instant, never orange. Component offsets below. */
 .mcp-app :focus { outline: none; }
@@ -551,6 +561,8 @@
 .mcp-app[data-display-mode="fullscreen"] .mcp-host-frame { height: 100vh; height: 100dvh; min-height: 0; }
 .mcp-app[data-display-mode="fullscreen"] .mcp-host-frame__body { min-height: 0; overflow: hidden; }
 .mcp-app[data-display-mode="fullscreen"] .mcp-host-frame__content { min-height: 0; overflow-y: auto; }
+/* A short fullscreen frame is all the drawer gets; its body scrolls instead. */
+.mcp-app[data-display-mode="fullscreen"] .mcp-drawer { min-height: 0; }
 .mcp-app .mcp-host-frame__app {
   position: relative; display: flex; flex-direction: column; flex: 1 1 auto; width: 100%; overflow: hidden;
   background: var(--card); border: 1px solid var(--border); border-radius: 8px;
@@ -710,8 +722,9 @@
 
 /* Sans override / diff chip (§9.10) */
 .mcp-app .mcp-overrides { display: flex; flex-wrap: wrap; gap: 4px; padding-top: 4px; }
-.mcp-app .mcp-override { display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border-radius: 4px; background: var(--accent); font-family: var(--font-sans); font-size: 12px; line-height: 16px; font-weight: 500; white-space: pre; }
-.mcp-app .mcp-override__key { color: var(--muted-foreground-text); }
+.mcp-app .mcp-override { display: inline-flex; align-items: baseline; gap: 4px; max-width: 100%; min-height: 20px; padding: 2px 6px; border-radius: 4px; background: var(--accent); font-family: var(--font-sans); font-size: 12px; line-height: 16px; font-weight: 500; white-space: pre-wrap; overflow-wrap: anywhere; }
+.mcp-app .mcp-override__key { flex: none; color: var(--muted-foreground-text); }
+.mcp-app .mcp-override__value { min-width: 0; }
 .mcp-app .mcp-override__value { color: var(--foreground); }
 
 /* McpCountBadge */
@@ -746,6 +759,15 @@
 .mcp-app .mcp-verdict > .mcp-icon { width: 12px; height: 12px; }
 .mcp-app .mcp-verdict[data-tone="good"] > .mcp-icon:first-child { color: var(--success-text); }
 .mcp-app .mcp-verdict[data-tone="bad"] > .mcp-icon:first-child { color: var(--destructive-text); }
+/* In a table cell a value keeps to its track on one line and ends in an ellipsis; give it a title. */
+.mcp-app .mcp-table-cell .mcp-verdict { max-width: 100%; min-width: 0; }
+.mcp-app .mcp-table-cell .mcp-verdict > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mcp-app .mcp-table-cell .mcp-tag { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.mcp-app .mcp-table-cell .mcp-tag:not(:has(> *)) { display: inline-block; overflow: hidden; text-overflow: ellipsis; line-height: 20px; }
+/* An open row's details have room for the whole value, so there it wraps instead. */
+.mcp-app .mcp-table-row__detail .mcp-verdict { flex-wrap: wrap; }
+.mcp-app .mcp-table-row__detail :is(.mcp-verdict, .mcp-verdict > span, .mcp-tag) { white-space: normal; overflow-wrap: anywhere; }
+.mcp-app .mcp-table-row__detail .mcp-tag { height: auto; min-height: 20px; }
 
 /* Inline notice / callout (§9.13) */
 .mcp-app .mcp-notice { display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: 12px; border-radius: 8px; background: var(--secondary); border: 1px solid var(--border); color: var(--muted-foreground-text); font-size: var(--text-label); line-height: var(--leading-label); animation: mcp-fade-in var(--motion-feedback) ease-out; }
@@ -791,6 +813,10 @@
   background: var(--card); border: 1px solid var(--border); border-radius: 8px; overflow: clip;
 }
 @container mcp (max-width: 639px) { .mcp-app .mcp-table[style*="--mcp-cols-narrow"] { grid-template-columns: var(--mcp-cols-narrow); } }
+/* A table wider than its frame scrolls inside .mcp-table-scroll; the table sizes to its tracks
+   so no column is clipped. */
+.mcp-app .mcp-table-scroll { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; border-radius: 8px; }
+.mcp-app .mcp-table-scroll > .mcp-table { min-width: min-content; }
 
 .mcp-app .mcp-table[data-scroll] { max-height: var(--mcp-max-h, 260px); overflow-y: auto; overscroll-behavior: contain; align-content: start; }
 .mcp-app .mcp-table[data-scroll] > .mcp-table-header { position: sticky; top: 0; z-index: 2; }
@@ -1619,19 +1645,25 @@ html[data-theme="light"] { color-scheme: light; }
    *  Returns { report, disconnect }; call report() after every render (off-screen frames never fire RO). */
   function reportSize(root, send) {
     let last = -1, queued = false;
-    const report = () => {
+    // A fullscreen frame is sized by the host, so the content height is not a request.
+    const measure = () => {
+      queued = false;
+      if (root.closest('[data-display-mode="fullscreen"]')) { last = -1; return; }
+      const h = Math.ceil(root.getBoundingClientRect().height);
+      if (h !== last) { last = h; send(h); }
+    };
+    // Observer callbacks coalesce into one frame; an offscreen frame may never paint, so a
+    // timer backs the frame up.
+    const queue = () => {
       if (queued) return;
       queued = true;
-      requestAnimationFrame(() => {
-        queued = false;
-        const h = Math.ceil(root.getBoundingClientRect().height);
-        if (h !== last) { last = h; send(h); }
-      });
+      requestAnimationFrame(() => { if (queued) measure(); });
+      setTimeout(() => { if (queued) measure(); }, 100);
     };
-    const ro = new ResizeObserver(report);
+    const ro = new ResizeObserver(queue);
     ro.observe(root);
-    report();
-    return { report, disconnect: () => ro.disconnect() };
+    measure();
+    return { report: measure, disconnect: () => ro.disconnect() };
   }
 
   /* ── Host links ── */
@@ -1666,13 +1698,13 @@ html[data-theme="light"] { color-scheme: light; }
 
   /* ── Demo pages ── */
 
-  /** Demo pages only (?demo=1): prepend to `actions` a "Preview" tag saying the data is sample
-   *  data, and a light/dark switch. */
-  function demoControls(actions) {
+  /** Demo pages only (?demo=1): prepend to `actions` a "Preview" tag whose tooltip is `note`, and
+   *  a light/dark switch. */
+  function demoControls(actions, note = "Sample data: this view is not connected to a server.") {
     const wrap = el("div", { class: "mcp-demo-controls" });
     const paint = () => {
       const now = document.documentElement.dataset.theme;
-      wrap.innerHTML = '<span class="mcp-tag" data-tooltip="Sample data: this view is not connected to a ZenML server.">Preview</span>'
+      wrap.innerHTML = `<span class="mcp-tag" tabindex="0" data-tooltip="${esc(note)}">Preview</span>`
         + ["light", "dark"].map((t) => `<button type="button" class="mcp-icon-button" data-size="xs" data-demo-theme="${t}" aria-pressed="${now === t}" aria-label="${t === "light" ? "Light" : "Dark"} preview">${icon(t === "light" ? "sun" : "moon", 12)}</button>`).join("");
     };
     wrap.addEventListener("click", (e) => {
@@ -1689,14 +1721,18 @@ html[data-theme="light"] { color-scheme: light; }
 
   /* ── Live region ── */
 
+  const announceSeq = new WeakMap();
   function announce(text, root = document) {
     let region = root.querySelector("[data-mcp-live]");
     if (!region) {
       region = el("div", { class: "sr-only", role: "status", "aria-live": "polite", "data-mcp-live": true });
       (root.querySelector(".mcp-app") || document.body).append(region);
     }
+    // A newer message supersedes one still waiting for its frame.
+    const seq = (announceSeq.get(region) ?? 0) + 1;
+    announceSeq.set(region, seq);
     region.textContent = "";
-    if (text) requestAnimationFrame(() => { region.textContent = text; });
+    if (text) requestAnimationFrame(() => { if (announceSeq.get(region) === seq) region.textContent = text; });
   }
 
   /* ── Keyed in-place patching ── */
@@ -1790,10 +1826,15 @@ html[data-theme="light"] { color-scheme: light; }
    *  (a search field, role="combobox") drives the open menu with ↑↓ Enter Esc through
    *  aria-activedescendant. Options re-rendered while open keep a valid highlight (give them
    *  stable ids). Returns { open, close, highlight, isOpen, dispose }; call dispose() before
-   *  binding the same trigger, menu or input again, and once the trigger is gone. */
+   *  binding the same trigger, menu or input again. */
   function listbox(trigger, menu, options = {}) {
     const { onSelect, onOpen, input } = options;
     if (!menu.id) menu.id = `mcp-listbox-${++listboxSeq}`;
+    // A button trigger keeps focus while the menu is open (select-only combobox), so the
+    // active option is announced through the aria-activedescendant of whichever of the trigger
+    // and the search input has focus.
+    const owner = () => (input && document.activeElement === input ? input : trigger);
+    if (trigger.tagName !== "INPUT") trigger.setAttribute("role", "combobox");
     trigger.setAttribute("aria-haspopup", "listbox");
     trigger.setAttribute("aria-controls", menu.id);
     trigger.setAttribute("aria-expanded", "false");
@@ -1803,12 +1844,21 @@ html[data-theme="light"] { color-scheme: light; }
     const current = () => menu.querySelector("[data-highlighted]");
     function highlight(o, scroll = true) {
       menu.querySelectorAll("[data-highlighted]").forEach((n) => n.removeAttribute("data-highlighted"));
-      if (!o) { menu.removeAttribute("aria-activedescendant"); input?.removeAttribute("aria-activedescendant"); return; }
+      if (!o) { trigger.removeAttribute("aria-activedescendant"); input?.removeAttribute("aria-activedescendant"); return; }
       if (!o.id) o.id = `${menu.id}-o${Array.from(menu.children).indexOf(o)}`;
       o.setAttribute("data-highlighted", "");
-      menu.setAttribute("aria-activedescendant", o.id);
-      input?.setAttribute("aria-activedescendant", o.id);
-      if (scroll) o.scrollIntoView({ block: "nearest" });
+      if (isOpen()) {
+        const by = owner();
+        by.setAttribute("aria-activedescendant", o.id);
+        (by === trigger ? input : trigger)?.removeAttribute("aria-activedescendant");
+      }
+      if (scroll) reveal(o);
+    }
+    // Scrolls the menu, never the page: scrollIntoView would also move the trigger.
+    function reveal(o) {
+      const m = menu.getBoundingClientRect(), r = o.getBoundingClientRect();
+      if (r.top < m.top) menu.scrollTop -= m.top - r.top;
+      else if (r.bottom > m.bottom) menu.scrollTop += r.bottom - m.bottom;
     }
     const isOpen = () => trigger.getAttribute("aria-expanded") === "true";
     function open(atEnd = false) {
@@ -1819,18 +1869,22 @@ html[data-theme="light"] { color-scheme: light; }
       trigger.setAttribute("aria-expanded", "true");
       trigger.setAttribute("data-state", "open");
       input?.setAttribute("aria-expanded", "true");
+      // Size the menu first, so the highlighted option is revealed inside its final box.
+      flip();
       const list = opts();
       highlight(atEnd ? list[list.length - 1] : menu.querySelector('[aria-selected="true"]') || list[0]);
-      flip();
       document.addEventListener("pointerdown", outside, true);
+      window.addEventListener("resize", flip);
     }
     function close(focusTrigger = true) {
       if (!isOpen()) return;
       trigger.setAttribute("aria-expanded", "false");
       trigger.removeAttribute("data-state");
       input?.setAttribute("aria-expanded", "false");
+      trigger.removeAttribute("aria-activedescendant");
       input?.removeAttribute("aria-activedescendant");
       document.removeEventListener("pointerdown", outside, true);
+      window.removeEventListener("resize", flip);
       menu.setAttribute("data-state", "closing");
       const done = () => { if (menu.getAttribute("data-state") === "closing") { menu.hidden = true; menu.removeAttribute("data-state"); } };
       menu.addEventListener("animationend", done, { once: true });
@@ -1844,12 +1898,30 @@ html[data-theme="light"] { color-scheme: light; }
       close();
       if (onSelect) onSelect(o);
     }
-    function flip() {   // open above when there is no room below (positioned wrapper: .mcp-select[data-float])
+    // Open on the side with more room (positioned wrapper: .mcp-select[data-float]) and cap the
+    // menu height to what is visible there: the viewport, cut by the nearest ancestor that clips.
+    // Runs on open, on resize, and when options change.
+    function flip() {
       const wrap = menu.closest(".mcp-select[data-float]");
-      if (!wrap) return;
-      wrap.removeAttribute("data-side");
-      const r = menu.getBoundingClientRect();
-      if (r.bottom > window.innerHeight && trigger.getBoundingClientRect().top > r.height) wrap.setAttribute("data-side", "top");
+      if (!wrap || !isOpen()) return;
+      let top = 0, bottom = window.innerHeight;
+      for (let n = wrap.parentElement; n && n !== document.documentElement; n = n.parentElement) {
+        const style = getComputedStyle(n);
+        if (style.overflowY !== "visible" || style.overflowX !== "visible") {
+          const r = n.getBoundingClientRect();
+          top = Math.max(top, r.top); bottom = Math.min(bottom, r.bottom);
+          break;
+        }
+      }
+      const t = trigger.getBoundingClientRect(), gap = 8;
+      const below = bottom - t.bottom - gap, above = t.top - top - gap;
+      menu.style.removeProperty("max-height");
+      const natural = menu.getBoundingClientRect().height;
+      const up = natural > below && above > below;
+      if (up) wrap.setAttribute("data-side", "top");
+      else wrap.removeAttribute("data-side");
+      const room = Math.max(96, up ? above : below);
+      if (natural > room) menu.style.maxHeight = `${Math.floor(room)}px`;
     }
     function outside(e) { if (!menu.contains(e.target) && !trigger.contains(e.target)) close(false); }
     function onKey(e) {
@@ -1888,9 +1960,10 @@ html[data-theme="light"] { color-scheme: light; }
     // A re-render of the options (a filter typed) must not leave the highlight on a removed node.
     const observer = typeof MutationObserver === "undefined" ? null : new MutationObserver(() => {
       if (!isOpen()) return;
+      flip();
       const list = opts(), c = current();
-      if (c && list.includes(c)) { if (menu.getAttribute("aria-activedescendant") !== c.id) highlight(c, false); }
-      else highlight(list.find((o) => o.getAttribute("aria-selected") === "true") || list[0], false);
+      if (c && list.includes(c)) { if (owner().getAttribute("aria-activedescendant") !== c.id) highlight(c); }
+      else highlight(list.find((o) => o.getAttribute("aria-selected") === "true") || list[0]);
     });
     observer?.observe(menu, { childList: true, subtree: true });
     if (input) {
@@ -1906,13 +1979,15 @@ html[data-theme="light"] { color-scheme: light; }
     function dispose() {
       observer?.disconnect();
       input?.removeEventListener("keydown", onInputKey);
-      for (const name of ["aria-controls", "aria-expanded", "aria-activedescendant"]) input?.removeAttribute(name);
       trigger.removeEventListener("click", onTriggerClick);
       trigger.removeEventListener("keydown", onKey);
       menu.removeEventListener("keydown", onKey);
       menu.removeEventListener("pointermove", onHover);
       menu.removeEventListener("click", onMenuClick);
       document.removeEventListener("pointerdown", outside, true);
+      window.removeEventListener("resize", flip);
+      trigger.removeAttribute("aria-activedescendant");
+      for (const name of ["aria-controls", "aria-expanded", "aria-activedescendant"]) input?.removeAttribute(name);
     }
     return { open, close, highlight, isOpen, dispose };
   }
@@ -2066,17 +2141,23 @@ html[data-theme="light"] { color-scheme: light; }
     announce(busy ? text || "" : "", root);
   }
 
-  /** Pointer tooltips for [data-tooltip] (falls back to aria-label). 300ms first delay, none between
-   *  neighbors. Mounts one .mcp-tooltip inside the app root so it inherits the theme tokens. */
+  /** Tooltips for [data-tooltip] (falls back to aria-label) on hover, keyboard focus and tap. 300ms
+   *  first delay, none between neighbors. Mounts one .mcp-tooltip inside the app root so it inherits
+   *  the theme tokens. The tip is visual only: text a screen reader needs goes in the control's own
+   *  description (aria-describedby on a visually hidden node). */
   function tooltips(root) {
-    let tip = null, timer = 0, warm = false, coolTimer = 0;
-    function show(target) {
-      const text = target.getAttribute("data-tooltip") || target.getAttribute("aria-label");
+    // Hover and keyboard focus each own their tip: leaving with the pointer must not hide a tip
+    // keyboard focus opened, and the other way around. The latest one to show wins.
+    let tip = null, timer = 0, warm = false, coolTimer = 0, shownBy = null, target = null;
+    const TARGET = "[data-tooltip], .mcp-icon-button[aria-label]";
+    function show(node, by) {
+      const text = node.getAttribute("data-tooltip") || node.getAttribute("aria-label");
       if (!text) return;
-      tip ??= el("div", { class: "mcp-tooltip", role: "tooltip" });
+      tip ??= el("div", { class: "mcp-tooltip", role: "tooltip", "aria-hidden": "true" });
       tip.textContent = text;
       root.append(tip);
-      const r = target.getBoundingClientRect(), t = tip.getBoundingClientRect();
+      shownBy = by; target = node;
+      const r = node.getBoundingClientRect(), t = tip.getBoundingClientRect();
       let left = Math.min(Math.max(8, r.left + r.width / 2 - t.width / 2), window.innerWidth - t.width - 8);
       let top = r.bottom + 6;
       if (top + t.height > window.innerHeight - 8) { top = r.top - t.height - 6; tip.style.setProperty("--origin", "bottom center"); }
@@ -2084,15 +2165,31 @@ html[data-theme="light"] { color-scheme: light; }
       tip.style.left = `${left}px`; tip.style.top = `${top}px`;
       warm = true;
     }
-    function hide() { clearTimeout(timer); tip?.remove(); clearTimeout(coolTimer); coolTimer = setTimeout(() => { warm = false; }, 300); }
+    function hide(by) {
+      if (by && by !== shownBy) { if (by === "pointer") clearTimeout(timer); return; }
+      clearTimeout(timer); tip?.remove();
+      shownBy = target = null;
+      clearTimeout(coolTimer); coolTimer = setTimeout(() => { warm = false; }, 300);
+    }
     root.addEventListener("pointerover", (e) => {
-      const target = e.target.closest("[data-tooltip], .mcp-icon-button[aria-label]");
-      if (!target || e.pointerType === "touch") return;
+      const node = e.target.closest(TARGET);
+      if (!node || e.pointerType === "touch") return;
       clearTimeout(timer);
-      timer = setTimeout(() => show(target), warm ? 0 : 300);
+      timer = setTimeout(() => show(node, "pointer"), warm ? 0 : 300);
     });
-    root.addEventListener("pointerout", (e) => { if (e.target.closest("[data-tooltip], .mcp-icon-button[aria-label]")) hide(); });
-    root.addEventListener("pointerdown", hide, true);
+    root.addEventListener("pointerout", (e) => { if (e.pointerType !== "touch" && e.target.closest(TARGET)) hide("pointer"); });
+    root.addEventListener("pointerdown", () => hide(), true);
+    // Touch has no hover: a tap shows the tip until the next tap.
+    root.addEventListener("pointerup", (e) => {
+      const node = e.pointerType === "touch" && e.target.closest("[data-tooltip]");
+      if (node) show(node, "touch");
+    });
+    root.addEventListener("focusin", (e) => {
+      const node = e.target.closest?.("[data-tooltip]");
+      if (node && node.matches(":focus-visible")) show(node, "focus");
+    });
+    root.addEventListener("focusout", (e) => { if (e.target === target) hide("focus"); });
+    root.addEventListener("keydown", (e) => { if (e.key === "Escape" && tip?.isConnected) hide(); });
   }
 
   const exitRuns = new WeakMap();
@@ -2208,8 +2305,11 @@ const STATUS_MARK = {
   completed: "completed", failed: "failed", running: "running", resuming: "running",
   initializing: "initializing", provisioning: "initializing", queued: "queued",
   retrying: "paused", retried: "paused", paused: "paused", stopping: "paused", cancelling: "paused",
+  stopped: "stopped", cancelled: "stopped", canceled: "stopped", skipped: "skipped", cached: "cached",
 };
-const statusMarkOf = (s) => STATUS_MARK[String(s ?? "").toLowerCase()] ?? "cached";
+// A status the map does not know gets the kit's neutral dashed circle.
+const statusMarkOf = (s) => STATUS_MARK[String(s ?? "").toLowerCase()] ?? "unknown";
+const statusLabel = (s) => (s ? String(s).replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()) : "Unknown status");
 
 // Component types in the order a stack lists them.
 const CTYPES = {
@@ -2418,8 +2518,10 @@ const { morph, copyText } = K;
 // ===================================================================
 // Markup pieces
 // ===================================================================
-const LISTBOX_TRIGGER = 'data-morph-keep="aria-expanded data-state aria-controls aria-haspopup"';
-const LISTBOX_MENU = 'data-morph-keep="hidden data-state aria-activedescendant"';
+const LISTBOX_TRIGGER = 'data-morph-keep="role aria-expanded data-state aria-controls aria-haspopup aria-activedescendant"';
+const LISTBOX_MENU = 'data-morph-keep="hidden data-state style"';
+// The kit places an open menu (data-side) and caps its height (style); a render keeps both.
+const SELECT_WRAP = 'data-morph-keep="data-side"';
 const OPTION = 'data-morph-keep="data-highlighted"';
 
 function copyBtn(value, label) {
@@ -2435,6 +2537,7 @@ function banner(kind, title, { body = "", action = "", icon } = {}) {
 const errorBanner = (title, error, act) => banner("error", title, { body: esc(error?.message ?? "The tool call failed."), action: act ? tryAgain(act) : "" });
 const slot = (html) => `<div class="se-slot">${html}</div>`;
 const missing = (text = "—") => `<span class="mcp-missing">${esc(text)}</span>`;
+const val = (text) => (text === "—" ? missing() : esc(text));
 
 function cellAttrs(col) {
   return `${col.edge ? ` data-edge="${col.edge}"` : ""}${col.compact ? " data-compact" : ""}${col.narrow ? " data-narrow-hide" : ""}${col.tiny ? " data-tiny-hide" : ""}`;
@@ -2561,7 +2664,7 @@ function stacksPane() {
     ? `<span class="mcp-select-trigger__value">${esc(s.name)}</span>`
     : '<span class="mcp-select-trigger__value" data-placeholder>Choose a stack</span>';
   return `<div class="mcp-host-frame__pickers" data-key="stack-pickers">
-      <div class="mcp-select" data-float>
+      <div class="mcp-select" data-float ${SELECT_WRAP}>
         <button class="mcp-select-trigger" type="button" id="stack-trigger" ${LISTBOX_TRIGGER}><span class="sr-only">Stack: </span>${value}${K.icon("chevron-down", 16)}</button>
         <div class="mcp-select-menu se-stack-menu" role="listbox" id="stack-menu" aria-label="Stacks" hidden ${LISTBOX_MENU}>${stackOptions()}</div>
       </div>${s ? remoteTag(s.runs_remotely) : ""}
@@ -2617,7 +2720,7 @@ function stackDetail() {
     </div>`;
   }).join("");
   return `<section class="se-summary" data-key="summary-${esc(s.id)}" aria-label="${esc(s.name)}">
-      <div class="se-heading"><div class="se-id"><span class="text-label-mono">${esc(shortId(s.id))}</span>${copyBtn(s.id, "Copy stack ID")}</div>${s.description ? `<p class="se-description">${esc(s.description)}</p>` : ""}</div>
+      <div class="se-heading"><div class="se-id"><span class="text-label-mono">${val(shortId(s.id))}</span>${copyBtn(s.id, "Copy stack ID")}</div>${s.description ? `<p class="se-description">${esc(s.description)}</p>` : ""}</div>
       ${cmd ? `<div class="mcp-command-box"><span class="mcp-command-box__text">${esc(cmd)}</span>${copyBtn(cmd, "Copy command")}</div>` : ""}
     </section>
     <div class="mcp-sections" data-key="sections">
@@ -2637,7 +2740,7 @@ function recentRuns(stack) {
   const rows = runs.map((r) => {
     const dur = fmtDur(r.duration_seconds);
     return `<div class="mcp-table-row" role="row" data-lines="two" data-key="r-${esc(r.id)}">
-      ${cell(RUN_COLS[0], `<span class="mcp-status-lane">${K.statusMark(statusMarkOf(r.status), 14, "status", String(r.status ?? "unknown"))}</span>`)}
+      ${cell(RUN_COLS[0], `<span class="mcp-status-lane" data-tooltip="${esc(statusLabel(r.status))}">${K.statusMark(statusMarkOf(r.status), 14, "status", statusLabel(r.status))}</span>`)}
       ${cell(RUN_COLS[1], `<span class="mcp-table-cell__stack"><span class="mcp-table-cell__title">${esc(r.name ?? r.id)}</span><span class="mcp-table-cell__subtitle">${esc(nameOf(r.pipeline) ?? "")}</span></span>`)}
       ${cell(RUN_COLS[2], `<span title="${esc(fmtDate(r.created))}">${esc(timeAgo(r.created))}</span>`)}
       ${cell(RUN_COLS[3], dur ? esc(dur) : missing())}
@@ -2669,7 +2772,7 @@ function componentsPane() {
     .filter((c) => matches(q, c.name, c.flavor, c.type, c.integration, c.id))
     .sort((a, b) => typeRank(a.type) - typeRank(b.type) || String(a.name).localeCompare(String(b.name)));
   const option = (value, label, n) => `<div class="mcp-select-option" role="option" data-key="to-${esc(value)}" id="type-option-${esc(value || "all")}" data-value="${esc(value)}" aria-selected="${(state.typeFilter ?? "") === value}" ${OPTION}><span class="mcp-select-option__text"><span class="mcp-select-option__label">${esc(label)}</span></span><span class="mcp-select-option__meta">${n}</span><span class="mcp-select-option__check">${K.icon("check", 16)}</span></div>`;
-  const filter = `<div class="mcp-host-frame__pickers" data-key="type-pickers"><div class="mcp-select se-type-filter" data-float data-align="end">
+  const filter = `<div class="mcp-host-frame__pickers" data-key="type-pickers"><div class="mcp-select se-type-filter" data-float data-align="end" ${SELECT_WRAP}>
       <button class="mcp-select-trigger" type="button" id="type-trigger" ${LISTBOX_TRIGGER}><span class="sr-only">Type: </span><span class="mcp-select-trigger__value">${esc(state.typeFilter ? typeLabel(state.typeFilter) : "All")}</span>${K.icon("chevron-down", 16)}</button>
       <div class="mcp-select-menu se-type-menu" role="listbox" id="type-menu" aria-label="Component types" hidden ${LISTBOX_MENU}>${option("", "All", all.length)}${types.map((t) => option(t, typeLabel(t), counts.get(t))).join("")}</div>
     </div></div>`;
@@ -2727,7 +2830,7 @@ function connectorsPane() {
     </dl>`;
     return `<div class="mcp-table-row" role="row" data-lines="two" data-key="k-${esc(c.id)}" data-connector="${esc(c.id)}" aria-expanded="${open}"${i === shown.length - 1 ? " data-last" : ""}>
       <div class="mcp-table-row__lane" role="cell"><button class="mcp-table-row__chevron" type="button" data-act="connector" data-id="${esc(c.id)}" aria-expanded="${open}" aria-controls="kd-${esc(c.id)}" aria-label="${esc(`${c.name} details`)}">${K.icon("chevron-right", 16)}</button></div>
-      ${cell(CONNECTOR_COLS[1], `<span class="mcp-table-cell__stack"><span class="mcp-table-cell__title">${esc(c.name)}</span><span class="mcp-table-cell__subtitle text-label-mono">${esc(shortId(c.id))}</span></span>${copyBtn(c.id, "Copy connector ID")}`)}
+      ${cell(CONNECTOR_COLS[1], `<span class="mcp-table-cell__stack"><span class="mcp-table-cell__title">${esc(c.name)}</span><span class="mcp-table-cell__subtitle text-label-mono">${val(shortId(c.id))}</span></span>${copyBtn(c.id, "Copy connector ID")}`)}
       ${cell(CONNECTOR_COLS[2], `<span class="mcp-tag">${esc(c.connector_type ?? "unknown type")}</span>`)}
       ${cell(CONNECTOR_COLS[3], c.auth_method ? `<span class="mcp-tag">${esc(c.auth_method)}</span>` : missing())}
       ${cell(CONNECTOR_COLS[4], resources)}
@@ -2795,8 +2898,8 @@ function componentDrawer(d) {
       ${fact("Type", esc(typeLabel(d.type)))}
       ${fact("Flavor", flavor ? `<span class="mcp-logo-chip">${logo(flavor, 14)}${esc(flavor)}</span>` : missing("unknown"))}
       ${fact("Integration", esc(body.integration ?? "built-in"))}
-      ${fact("Created", esc(fmtDate(body.created)))}
-      ${fact("Updated", esc(fmtDate(body.updated)))}
+      ${fact("Created", val(fmtDate(body.created)))}
+      ${fact("Updated", val(fmtDate(body.updated)))}
       ${fact("Labels", labelsOf(meta.labels), false, true)}
     </dl>${panelSection("connector", "Service connector", connectorInfo(res))}`;
   }
@@ -2847,7 +2950,7 @@ function yamlLines(fields) {
     else if (x.default != null) { value = typeof x.default === "string" ? JSON.stringify(x.default) : String(x.default); kind = typeof x.default === "string" ? "string" : "plain"; }
     else value = `<${x.type ?? "value"}>`;
     const notes = [x.required && "required", x.sensitive && "from a service connector or secret"].filter(Boolean);
-    return { key: `${x.name}:`.padEnd(width + 1, " "), value, kind, comment: notes.length ? `  # ${notes.join(", ")}` : "" };
+    return { key: `${x.name}: `.padEnd(width + 2, " "), value, kind, comment: notes.length ? `  # ${notes.join(", ")}` : "" };
   });
 }
 function yamlBlock(fields) {
@@ -3024,10 +3127,14 @@ function closeDrawer() {
   K.exit($("drawer"), () => {
     if (!drawerClosing) return;
     drawerClosing = false;
+    // Focus goes back to the opener only if it was left in the closing drawer; a search
+    // started meanwhile keeps it.
+    const active = document.activeElement;
+    const lost = !active || active === document.body || $("drawer").contains(active);
     $("drawer").removeAttribute("data-state");
     render();
     const back = opener?.isConnected ? opener : document.querySelector(`.mcp-row-link[data-id="${String(id).replace(/["\\]/g, "\\$&")}"]`);
-    back?.focus?.({ preventScroll: true });
+    if (lost) back?.focus?.({ preventScroll: true });
     opener = null;
   });
 }
@@ -3335,7 +3442,7 @@ if (DEMO) {
   // ?demo=1&theme=dark&mode=fullscreen&stack=prod-aws-kubernetes&view=components&type=artifact_store
   // &component=eks-orchestrator&schema=yaml&fold=schema&q=stag&menu=stack|type
   if (PARAMS.get("theme")) K.applyTheme(PARAMS.get("theme"));
-  K.demoControls(document.querySelector(".mcp-host-frame__actions"));
+  K.demoControls(document.querySelector(".mcp-host-frame__actions"), "Sample data: this view is not connected to a ZenML server.");
   if (PARAMS.get("mode") === "fullscreen") state.displayMode = "fullscreen";
   if (PARAMS.get("stack")) openedIn = { stack: PARAMS.get("stack") };
   hasFetched = true;

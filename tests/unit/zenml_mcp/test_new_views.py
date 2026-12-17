@@ -84,10 +84,10 @@ def test_a_view_tool_reads_nothing_and_names_its_view(name: str) -> None:
 
 
 @pytest.mark.parametrize("uri", sorted(VIEWS.values()))
-def test_a_view_is_an_app_resource_that_allows_no_other_origin(
+def test_a_view_is_an_app_resource_that_allows_only_the_font_origin(
     uri: str,
 ) -> None:
-    """The view is served as an MCP App whose CSP names no domain.
+    """The view is served as an MCP App whose CSP names only the font origin.
 
     Args:
         uri: The view's resource.
@@ -96,6 +96,21 @@ def test_a_view_is_an_app_resource_that_allows_no_other_origin(
         s for s in CONTENT_SPECS if s.kind == "resource" and s.name == uri
     )
     assert spec.options["mime_type"] == "text/html;profile=mcp-app"
+    assert spec.options["meta"] == {
+        "ui": {"csp": {"resourceDomains": ["https://fonts.gstatic.com"]}}
+    }
+
+
+@pytest.mark.parametrize("uri", [views.DASHBOARD_UI_URI, views.CHART_UI_URI])
+def test_an_older_view_still_allows_no_other_origin(uri: str) -> None:
+    """The dashboard and chart views, which load no fonts, name no domain.
+
+    Args:
+        uri: The view's resource.
+    """
+    spec = next(
+        s for s in CONTENT_SPECS if s.kind == "resource" and s.name == uri
+    )
     assert spec.options["meta"] == {"ui": {"csp": {"resourceDomains": []}}}
 
 
@@ -103,7 +118,7 @@ def test_a_view_is_an_app_resource_that_allows_no_other_origin(
 def test_a_view_inlines_its_library_and_loads_nothing_from_elsewhere(
     uri: str,
 ) -> None:
-    """The served view defines `App` itself and names no URL it would load.
+    """The served view defines `App` itself and loads nothing but its fonts.
 
     Args:
         uri: The view's resource.
@@ -111,13 +126,19 @@ def test_a_view_inlines_its_library_and_loads_nothing_from_elsewhere(
     html = _served(uri)
     assert "const { App } = (() => {" in html
     assert "unpkg.com" not in html
-    assert not _LOADED_URL.search(html), _LOADED_URL.search(html)
+    # The only loads are the kit's two font faces.
+    fonts = re.findall(r"url\(https://fonts\.gstatic\.com/", html)
+    assert len(_LOADED_URL.findall(html)) == len(fonts) == 2
     assert "{{EXT_APPS}}" not in html
     assert not re.search(r"\{\{\s*[A-Z_]+\s*\}\}", html)
     # The view's own source names no web address but ZenML's own (the brand
-    # lockup and flavor docs open through the host), sample data included.
+    # lockup and flavor docs open through the host) and the font origin,
+    # sample data included.
     source = html.replace(views._ext_apps(), "")
-    assert not re.search(r"https?://(?!(?:cloud|docs)\.zenml\.io\b)", source)
+    assert not re.search(
+        r"https?://(?!(?:cloud|docs)\.zenml\.io\b|fonts\.gstatic\.com\b)",
+        source,
+    )
     assert source.count('<script type="module">') == 1
 
 
@@ -686,6 +707,136 @@ def test_a_slow_artifact_lookup_leaves_the_next_run_drawer_alone(
     assert seen["run"] == "run-b"
     assert seen["id"] == ARTIFACT
     assert seen == {**seen, "kept": True, "error": ""}
+
+
+@needs_node
+@pytest.mark.parametrize(
+    ("view", "body"),
+    [
+        (
+            "zenml_open_dag_inspector",
+            "return [val(fmtTime(null)), val(fmtDur(null)), val(shortId(null)), val(fmtDur(3))];",
+        ),
+        (
+            "zenml_open_stack_explorer",
+            "return [val(fmtDate(null)), val(shortId(null)), val(shortId('abc'))];",
+        ),
+    ],
+)
+def test_a_missing_value_is_a_faint_dash(
+    view: str, body: str, tmp_path: Path
+) -> None:
+    """A value a view cannot show is a faint dash; a known value is plain text.
+
+    Args:
+        view: The tool that opens the view.
+        body: The JavaScript that formats a few values.
+        tmp_path: Where the served view is written.
+    """
+    seen = _probed(view, {}, body, tmp_path)
+    dash = '<span class="mcp-missing">—</span>'
+    assert seen[:-1] == [dash] * (len(seen) - 1)
+    assert seen[-1] in {"3.0s", "abc"}
+
+
+@needs_node
+def test_fit_shows_a_long_chain_whole_and_zoom_out_stops_there(
+    tmp_path: Path,
+) -> None:
+    """A graph taller than 25% fits shrinks below 25%, and zooming out stops at the fit.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        state.graph = { ...state.graph, height: 2492 };
+        fitView();
+        const fit = view.k;
+        zoomBy(0.5);
+        const { H } = canvasSize();
+        return { fits: state.graph.height * fit <= H - 86 + 0.5, fit, after: view.k };
+    """
+    seen = _probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
+    assert seen["fits"] is True
+    assert seen["fit"] < 0.25
+    assert seen["after"] == seen["fit"]
+
+
+@needs_node
+def test_only_the_newest_overlapping_poll_writes_the_cache(
+    tmp_path: Path,
+) -> None:
+    """An older live poll that answers last does not replace the newer answer.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        const map = new Map();
+        await loadOnce(map, "k", async () => "first");
+        const answers = [];
+        const later = (value) => new Promise((resolve) => answers.push(() => resolve(value)));
+        expire(map, "k");
+        const old = loadOnce(map, "k", () => later("old"));
+        expire(map, "k");
+        const fresh = loadOnce(map, "k", () => later("new"));
+        answers[1]();
+        await fresh;
+        answers[0]();
+        await old;
+        return map.get("k").data;
+    """
+    seen = _probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
+    assert seen == "new"
+
+
+@needs_node
+def test_a_run_status_has_its_own_mark_and_name(tmp_path: Path) -> None:
+    """Stopped, skipped and unknown runs are not drawn as cached; each is named.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        const of = (s) => [statusMarkOf(s), statusLabel(s)];
+        return [of("cancelled"), of("stopped"), of("skipped"), of("weird_state"), of(null), of("completed")];
+    """
+    seen = _probed("zenml_open_stack_explorer", {}, body, tmp_path)
+    assert seen == [
+        ["stopped", "Cancelled"],
+        ["stopped", "Stopped"],
+        ["skipped", "Skipped"],
+        ["unknown", "Weird state"],
+        ["unknown", "Unknown status"],
+        ["completed", "Completed"],
+    ]
+
+
+@needs_node
+def test_the_yaml_skeleton_keeps_a_space_after_a_long_key(
+    tmp_path: Path,
+) -> None:
+    """Copied YAML has `key: value` for any key length and parses.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    long_key = "a_very_long_configuration_field_name_beyond_the_column"
+    body = f"""
+        return yamlLines([
+          {{ name: "{long_key}", type: "int", default: 3 }},
+          {{ name: "short", type: "str", default: "x" }},
+          {{ name: "token", type: "str", sensitive: true, required: true }},
+        ]).map((l) => `${{l.key}}${{l.value}}${{l.comment}}`).join("\\n");
+    """
+    text = _probed("zenml_open_stack_explorer", {}, body, tmp_path)
+    assert f"{long_key}: 3" in text
+    yaml = pytest.importorskip("yaml")
+    assert yaml.safe_load(text) == {
+        long_key: 3,
+        "short": "x",
+        "token": "<secret>",
+    }
 
 
 @needs_node

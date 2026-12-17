@@ -174,6 +174,12 @@ RECENT_RUNS_URI = (
 RECENT_RUNS_MAX = 100
 # Upstream allows unpkg here; the inlined library needs no other origin.
 _VIEW_META: dict[str, Any] = {"ui": {"csp": {"resourceDomains": []}}}
+# The shared kit loads its brand fonts from Google Fonts; a host that refuses
+# the origin falls back to local faces with the same metrics.
+FONT_ORIGIN = "https://fonts.gstatic.com"
+_KIT_VIEW_META: dict[str, Any] = {
+    "ui": {"csp": {"resourceDomains": [FONT_ORIGIN]}}
+}
 
 
 @cache
@@ -445,13 +451,13 @@ def register(tools: Tools) -> None:
         ("resource://zenml_server/apps", list_apps),
     ):
         tools.resource(uri, mime_type="application/json")(read)
-    for uri, read in (
-        (DASHBOARD_UI_URI, pipeline_runs_dashboard_ui),
-        (CHART_UI_URI, run_activity_chart_ui),
-        (DAG_INSPECTOR_UI_URI, dag_inspector_ui),
-        (STACK_EXPLORER_UI_URI, stack_explorer_ui),
+    for uri, read, meta in (
+        (DASHBOARD_UI_URI, pipeline_runs_dashboard_ui, _VIEW_META),
+        (CHART_UI_URI, run_activity_chart_ui, _VIEW_META),
+        (DAG_INSPECTOR_UI_URI, dag_inspector_ui, _KIT_VIEW_META),
+        (STACK_EXPLORER_UI_URI, stack_explorer_ui, _KIT_VIEW_META),
     ):
-        tools.resource(uri, mime_type=APP_MIME_TYPE, meta=_VIEW_META)(read)
+        tools.resource(uri, mime_type=APP_MIME_TYPE, meta=meta)(read)
     tools.resource(RECENT_RUNS_URI)(most_recent_runs)
     for name, prompt in (
         ("zenml_stack_components_analysis", stack_components_analysis),

@@ -11,7 +11,7 @@ Shared UI kit for the MCP App views: the Kitaru experiment view, the ZenML DAG i
 
 ## Inlining into a view
 
-MCP App resources are single HTML documents, and both hosts block external loads (ZenML sets `resourceDomains: []`; Kitaru declares no CSP domains). Inline the kit:
+MCP App resources are single HTML documents, and hosts block external loads unless the resource declares them in `_meta.ui.csp`. Inline the kit:
 
 ```html
 <style>
@@ -76,7 +76,7 @@ Frame: McpHostFrame (`data-size=inline|fullscreen`, `data-panel-layout=side`, pi
 
 Controls: McpButton (primary, secondary, outline, ghost; sm, xs), McpIconButton (ghost, outline; `data-role=refresh` + `aria-busy` spins), McpCopyButton, McpSegmented (radiogroup), McpTabs (page, panel; count badge; disabled; optional `.mcp-tabs__indicator` glide), McpSelect / McpSelectTrigger (placeholder via `data-placeholder`) / McpSelectMenu (`__search` header, `__empty`, `__loading`; `data-float` overlays) / McpSelectOption, McpSearchField, McpLink (`.mcp-link`, mono via `data-font=mono`), McpTooltip (`MCPKit.tooltips`).
 
-Data: McpTable (header, row, cell, footer; expandable rows with `__detail > __detail-body`; `data-scroll` + `--mcp-max-h`; `.mcp-table-empty`; skeleton rows `data-skeleton` with bars in column lanes; `data-media` cells with a two-line `__stack` and a status mark aligned to the title line), McpFactRow / `.mcp-drawer__facts`, McpPanelSection (body needs `__body > __inner`), McpDrawer (step, panel; back link `.mcp-drawer__back`; title can mix sans and `.mcp-mono`), McpLinkRow (I/O and "Waits for" rows), McpSchemaField (required/sensitive as McpTag), McpRunCard (progress optional), McpChip, McpTag (neutral, warning, destructive), McpCountBadge, McpStatusPill, McpStatusDot, McpStatusLane, McpStatusMark (status, tile, warn), McpStatusText, McpOverride, McpVerdict, McpDelta, McpEmptyNote, McpMissing.
+Data: McpTable (header, row, cell, footer; expandable rows with `__detail > __detail-body` (the header lane is a `columnheader` with a `sr-only` label so cells line up for screen readers, and `__detail` comes after the data cells; values in cells cut to one line, in details they wrap); `data-scroll` + `--mcp-max-h`; `.mcp-table-empty`; skeleton rows `data-skeleton` with bars in column lanes; `data-media` cells with a two-line `__stack` and a status mark aligned to the title line), McpFactRow / `.mcp-drawer__facts`, McpPanelSection (body needs `__body > __inner`), McpDrawer (step, panel; back link `.mcp-drawer__back`; title can mix sans and `.mcp-mono`), McpLinkRow (I/O and "Waits for" rows), McpSchemaField (required/sensitive as McpTag), McpRunCard (progress optional), McpChip, McpTag (neutral, warning, destructive), McpCountBadge, McpStatusPill, McpStatusDot, McpStatusLane, McpStatusMark (status, tile, warn), McpStatusText, McpOverride, McpVerdict, McpDelta, McpEmptyNote, McpMissing.
 
 States: McpStateBanner (loading, empty, error; rich body with `.mcp-code-inline`), McpNotice (neutral, info, destructive; one-line, page), McpSkeleton (line, block, table, `.mcp-skeleton-facts`).
 
@@ -94,4 +94,4 @@ Code: McpCodeBlock (line numbers, error and warn lines, `<mark>` filter matches,
 
 ## Fonts
 
-Hosts block external font loads, so the kit uses the stacks `"Rethink Sans", ui-sans-serif, system-ui, …` and `"JetBrains Mono", ui-monospace, "SF Mono", Menlo, …`. The brand fonts render where installed and fall back to system fonts elsewhere. Embedding them as base64 WOFF2 is possible (about 80–110 KB per view) if brand type becomes a requirement.
+The kit loads Rethink Sans (400–600) and JetBrains Mono (400–500) from `https://fonts.gstatic.com`, so a view that wants them declares `_meta.ui.csp.resourceDomains: ["https://fonts.gstatic.com"]` on its resource. Where the host refuses the origin, `"Rethink Sans Fallback"` and `"JetBrains Mono Fallback"` (local Arial and Menlo with the brand metrics) take over without changing line heights.
