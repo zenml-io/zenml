@@ -18,8 +18,6 @@ import io
 import json
 import os
 import subprocess
-import sys
-from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -651,7 +649,6 @@ def test_pipeline_run_describe_and_compare(clean_client: Client) -> None:
         lr=0.02, seed=7
     )
 
-    zenml_bin = str(Path(sys.executable).parent / "zenml")
     env = {
         **os.environ,
         "ZENML_DISABLE_PAGER": "1",
@@ -661,7 +658,7 @@ def test_pipeline_run_describe_and_compare(clean_client: Client) -> None:
     # 1. `describe -o json` returns structured run, step metadata, and artifact URIs.
     desc_json_res = subprocess.run(
         [
-            zenml_bin,
+            "zenml",
             "pipeline",
             "runs",
             "describe",
@@ -695,7 +692,7 @@ def test_pipeline_run_describe_and_compare(clean_client: Client) -> None:
 
     # 2. `describe -o table` emits table content to stdout (pipeable).
     desc_table_res = subprocess.run(
-        [zenml_bin, "pipeline", "runs", "describe", run1.name, "-o", "table"],
+        ["zenml", "pipeline", "runs", "describe", run1.name, "-o", "table"],
         capture_output=True,
         env=env,
         text=True,
@@ -710,7 +707,7 @@ def test_pipeline_run_describe_and_compare(clean_client: Client) -> None:
     # survives markup-like unmatched metric names without crashing.
     cmp_json_res = subprocess.run(
         [
-            zenml_bin,
+            "zenml",
             "pipeline",
             "runs",
             "compare",
@@ -746,7 +743,7 @@ def test_pipeline_run_describe_and_compare(clean_client: Client) -> None:
     # 4. `compare --pipeline <name> --last 2 -o csv` emits tidy chronological rows.
     cmp_csv_res = subprocess.run(
         [
-            zenml_bin,
+            "zenml",
             "pipeline",
             "runs",
             "compare",
@@ -774,7 +771,7 @@ def test_pipeline_run_describe_and_compare(clean_client: Client) -> None:
     # 5. `compare --pipeline <name> --last 2 -o table` emits table to stdout.
     cmp_table_res = subprocess.run(
         [
-            zenml_bin,
+            "zenml",
             "pipeline",
             "runs",
             "compare",
@@ -825,14 +822,13 @@ def test_pipeline_run_describe_excludes_retried_step_attempts(
     _RETRY_TEST_ATTEMPTS["count"] = 0
     run = _flaky_describe_pipeline()
 
-    zenml_bin = str(Path(sys.executable).parent / "zenml")
     env = {
         **os.environ,
         "ZENML_DISABLE_PAGER": "1",
         "NO_COLOR": "1",
     }
     res = subprocess.run(
-        [zenml_bin, "pipeline", "runs", "describe", str(run.id), "-o", "json"],
+        ["zenml", "pipeline", "runs", "describe", str(run.id), "-o", "json"],
         capture_output=True,
         env=env,
         text=True,

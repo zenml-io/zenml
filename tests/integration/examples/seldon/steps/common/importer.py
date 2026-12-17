@@ -18,7 +18,6 @@ from io import BytesIO
 from typing import Tuple
 
 import numpy as np  # type: ignore [import]
-import pandas as pd
 import requests  # type: ignore [import]
 import tensorflow as tf  # type: ignore [import]
 from numpy import asarray
@@ -41,23 +40,11 @@ def importer() -> Tuple[
     return X_train, X_test, y_train, y_test
 
 
-def get_data_from_api():
-    url = (
-        "https://storage.googleapis.com/zenml-public-bucket/mnist"
-        "/mnist_handwritten_test.json"
-    )
-
-    df = pd.DataFrame(requests.get(url, timeout=31).json())
-    data = df["image"].map(lambda x: np.array(x)).values
-    data = np.array([x.reshape(28, 28) for x in data])
-    return data
-
-
 @step(enable_cache=False)
 def dynamic_importer() -> Annotated[np.ndarray, "data"]:
-    """Downloads the latest data from a mock API."""
-    data = get_data_from_api()
-    return data
+    """Loads MNIST test images to serve as new inference data."""
+    _, (X_test, _) = tf.keras.datasets.mnist.load_data()
+    return X_test[:100]
 
 
 @step(enable_cache=False)
