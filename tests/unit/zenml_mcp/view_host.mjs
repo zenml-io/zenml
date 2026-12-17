@@ -7,7 +7,9 @@
 // tool call the view makes from the sample answers below. A call that names
 // no workspace is refused, as a hosted server with several workspaces
 // refuses it. A probe, a JavaScript expression, is evaluated in the view's
-// scope once the view has loaded. With `--empty`, every list is empty.
+// scope once the view has loaded. It may change `answers`, the sample answer
+// of each tool, and load again; an answer that throws is a failed call. With
+// `--empty`, every list is empty.
 //
 // Prints one JSON line: every tool call (`name`, `arguments`, `refused`),
 // whether the refusal's text reached the page, and the probe's value.
@@ -56,7 +58,7 @@ const ANSWERS = {
   }),
   zenml_get_step_run: ({ step_run_id }) => ({
     id: step_run_id, name: "train", status: "failed",
-    inputs: step_run_id === TRAIN ? { train: [version(TRAIN_SET, "train_set", "DataArtifact")] } : {},
+    inputs: { [TRAIN]: { train: [version(TRAIN_SET, "train_set", "DataArtifact")] }, [SPLIT]: { data: [version(RAW, "raw", "DataArtifact")] } }[step_run_id] ?? {},
     outputs: {}, parameters: { depth: 3 }, metadata: {},
     exception: step_run_id === TRAIN ? { message: "boom", user_code_line: 2, traceback: "ValueError: boom" } : null,
   }),
@@ -84,6 +86,14 @@ const ANSWERS = {
     item: { id: resource_id, name: "k8s", body: { type: "orchestrator", flavor_name: "kubernetes" }, metadata: { labels: {} }, resources: {} },
     resource_type: "stack_component",
   }),
+};
+globalThis.answers = ANSWERS;
+const answered = (name, args) => {
+  try {
+    return (empty === "--empty" ? null : ANSWERS[name])?.(args) ?? page([]);
+  } catch (error) {
+    return { error: { kind: "unavailable", message: error.message } };
+  }
 };
 
 // The page: an object that accepts every call and keeps the text it is given.
@@ -132,11 +142,11 @@ host.postMessage = (message) => {
     calls.push({ name, arguments: args, refused });
     const body = refused
       ? { error: { kind: "invalid_target", message: REFUSAL } }
-      : (empty === "--empty" ? null : ANSWERS[name])?.(args) ?? page([]);
+      : answered(name, args);
     answer({
       content: [{ type: "text", text: JSON.stringify(body) }],
       structuredContent: body,
-      isError: refused,
+      isError: body.error != null,
     });
   } else if (message.id !== undefined) {
     answer({});
@@ -150,6 +160,11 @@ globalThis.window = {
   removeEventListener: () => {},
 };
 globalThis.document = anything();
+const elements = new Map();
+document.getElementById = (id) => {
+  if (!elements.has(id)) elements.set(id, anything());
+  return elements.get(id);
+};
 globalThis.ResizeObserver = class {
   observe() {}
   disconnect() {}
@@ -171,5 +186,5 @@ await settle();
 const probed = probe ? await globalThis.probe() : null;
 await settle();
 const refused = written.some((text) => text.includes(REFUSAL));
-process.stdout.write(`${JSON.stringify({ calls, refused, probed })}\n`);
-process.exit(0);
+// Exiting before the pipe has taken a long answer would cut it.
+process.stdout.write(`${JSON.stringify({ calls, refused, probed })}\n`, () => process.exit(0));

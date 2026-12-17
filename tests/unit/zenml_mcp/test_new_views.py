@@ -238,10 +238,9 @@ def test_the_dag_inspector_reads_in_the_workspace_it_was_opened_in(
     _check_calls(calls, "run")
     asked = {c["name"]: c["arguments"] for c in calls}
     assert asked["zenml_get_pipeline_run"]["run"] == RUN
-    assert asked["zenml_get_step_run"] == {
-        "step_run_id": STEP,
-        "workspace": "research",
-    }
+    assert {"step_run_id": STEP, "workspace": "research"} in [
+        c["arguments"] for c in calls if c["name"] == "zenml_get_step_run"
+    ]
     assert asked["zenml_get_step_logs"]["step_run_id"] == STEP
     assert asked["zenml_get_step_code"]["step_run_id"] == STEP
     assert asked["zenml_get_artifact_version"] == {
@@ -253,8 +252,8 @@ def test_the_dag_inspector_reads_in_the_workspace_it_was_opened_in(
     assert seen["probed"]["run"] == RUN
     assert seen["probed"]["artifact"] == ARTIFACT
     # The failed step reads only `train_set`, so `test_set` is a leaf.
-    assert "a|split|train_set>s|train" in seen["probed"]["edges"]
-    assert "a|split|test_set>s|train" not in seen["probed"]["edges"]
+    assert "a|split|train_set|0>s|train" in seen["probed"]["edges"]
+    assert "a|split|test_set|0>s|train" not in seen["probed"]["edges"]
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
@@ -331,3 +330,447 @@ def test_a_view_opened_on_nothing_makes_one_read_per_load(
         "research",
     ]
     assert not seen["refused"]
+
+
+def _probed(view: str, opened: dict[str, Any], body: str, folder: Path) -> Any:
+    """What `body`, the body of an async function run in a view, returns.
+
+    Args:
+        view: The tool that opens the view.
+        opened: The tool's arguments, besides the workspace.
+        body: The JavaScript to run once the view has loaded.
+        folder: Where the served view is written.
+
+    Returns:
+        The value the body returned.
+    """
+    probe = f"await (async () => {{ {body} }})()"
+    opened = {"workspace": "research", **opened}
+    return _hosted(VIEWS[view], opened, probe, folder)["probed"]
+
+
+needs_node = pytest.mark.skipif(
+    shutil.which("node") is None, reason="needs Node.js"
+)
+# A list of `n` items that a server cuts to `cut` an answer, as `fit_page` does.
+_CUT_LIST = """
+const asked = [];
+const cutList = (n, cut, item) => ({ page = 1, size }) => {
+  asked.push([page, size]);
+  const count = Math.min(size, cut), start = (page - 1) * size;
+  const items = Array.from({ length: n }, (_, i) => item(i)).slice(start, start + count);
+  const answer = { items, page, total_pages: Math.ceil(n / size), total: n };
+  return size > cut && start + count < n
+    ? { ...answer, truncated: true, note: "cut", next: { size: cut, page: start / cut + 2 } }
+    : answer;
+};
+"""
+
+
+@needs_node
+def test_the_stack_explorer_follows_a_list_cut_short(tmp_path: Path) -> None:
+    """Every page is read, and only then is a component called unused.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = (
+        _CUT_LIST
+        + """
+        const read = async (n) => {
+          asked.length = 0;
+          state.stackId = null;
+          answers.zenml_list_stacks = cutList(n, 30, (i) => ({ id: `s${i}`, name: `stack-${i}`, components: {} }));
+          await refresh({ hard: true });
+          const asks = asked.map((a) => [...a]);
+          await openComponent("lonely", "orchestrator", "lonely", "local");
+          await showView("components");
+          return { asks, stacks: state.stacks.length, truncated: state.stacksTruncated,
+            notice: noticeHtml(), pane: componentsPane(), drawer: componentDrawer(state.drawer) };
+        };
+        answers.zenml_list_stack_components = cutList(45, 20, (i) => ({ id: `c${i}`, name: `c-${i}`, type: "orchestrator" }));
+        answers.zenml_list_service_connectors = cutList(45, 20, (i) => ({ id: `k${i}`, name: `k-${i}` }));
+        const whole = await read(70);
+        const components = cache.components.get("all").data.items.length;
+        await showView("connectors");
+        const connectors = cache.connectors.get("all").data.items.length;
+        return { whole, cut: await read(400), components, connectors };
+        """
+    )
+    seen = _probed("zenml_open_stack_explorer", {}, body, tmp_path)
+    whole, cut = seen["whole"], seen["cut"]
+    assert whole["asks"] == [[1, 100], [2, 30], [3, 30]]
+    assert (whole["stacks"], whole["truncated"]) == (70, False)
+    assert (seen["components"], seen["connectors"]) == (45, 45)
+    assert whole["notice"] == ""
+    assert ">unused<" in whole["pane"]
+    assert "No stack you can see uses this component" in whole["drawer"]
+
+    assert (cut["stacks"], cut["truncated"]) == (300, True)
+    assert "Only the first 300 of 400 are loaded" in cut["notice"]
+    assert "Not in loaded stacks" in cut["pane"]
+    assert "unused" not in cut["pane"]
+    assert "Not in loaded stacks" in cut["drawer"]
+
+
+@needs_node
+def test_the_dag_inspector_follows_a_list_cut_short(tmp_path: Path) -> None:
+    """An artifact past the first answer still gets its type and version.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = (
+        _CUT_LIST
+        + """
+        const raw = answers.zenml_list_artifact_versions().items[0];
+        answers.zenml_list_artifact_versions = cutList(45, 20, (i) =>
+          i === 44 ? raw : { id: `x${i}`, artifact: `x${i}`, type: "ModelArtifact", producer_step_run_id: "x" });
+        await refresh({ hard: true });
+        await loadRunArtifacts(state.run.id);
+        const node = state.graph.nodes.find((n) => n.name === "raw");
+        return { asked, type: node.type, version: node.versionId };
+        """
+    )
+    seen = _probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
+    assert seen["asked"] == [[1, 200], [2, 20], [3, 20]]
+    assert seen["type"] == "DataArtifact"
+    assert seen["version"] == ARTIFACT
+
+
+# Loads a run of `steps` whose step details are `details`, by step run ID.
+_LOAD_RUN = """
+const load = async (steps, details, versions = []) => {
+  answers.zenml_get_pipeline_run = ({ run }) => ({ id: run, name: "r", status: "completed", steps });
+  answers.zenml_get_step_run = ({ step_run_id }) => {
+    if (!details[step_run_id]) throw new Error("no details");
+    return { id: step_run_id, inputs: {}, outputs: {}, ...details[step_run_id] };
+  };
+  answers.zenml_list_artifact_versions = () => ({ items: versions, page: 1, total_pages: 1, total: versions.length });
+  await refresh({ hard: true });
+  const before = edges();
+  await loadDetails(stepsToRead(), loadSeq);
+  await Promise.all([...cache.details.values(), ...cache.runArtifacts.values()].map((e) => e.promise));
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  return before;
+};
+const edges = () => state.graph.edges.map((e) => `${e.from}>${e.to}`);
+const step = (name, status, upstream_steps, output_artifacts) => ({ name, step_run_id: `id-${name}`, status, upstream_steps, output_artifacts });
+const ref = (id, artifact) => ({ artifact_version_id: id, artifact, version: "1", type: "ModelArtifact" });
+"""
+
+
+@needs_node
+def test_an_ordering_only_step_is_linked_to_the_step_not_its_artifact(
+    tmp_path: Path,
+) -> None:
+    """A step that only runs `after=` another does not read its one output.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = (
+        _LOAD_RUN
+        + """
+        const names = Array.from({ length: 20 }, (_, i) => `after${i}`);
+        await load(
+          [step("train", "completed", [], ["model"]), step("use", "completed", ["train"], []),
+           ...names.map((n) => step(n, "completed", ["train"], []))],
+          { "id-use": { inputs: { model: [ref("v1", "model")] } }, ...Object.fromEntries(names.map((n) => [`id-${n}`, {}])) },
+          [{ id: "v1", artifact: "model", type: "ModelArtifact", producer_step_run_id: "id-train" }],
+        );
+        return edges();
+        """
+    )
+    edges = _probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
+    assert sorted(edges) == sorted(
+        [
+            "s|train>a|train|model|0",
+            "a|train|model|0>s|use",
+            *(f"s|train>s|after{i}" for i in range(20)),
+        ]
+    )
+
+
+@needs_node
+def test_outputs_of_one_name_are_separate_nodes(tmp_path: Path) -> None:
+    """Each `checkpoint` a step saved is drawn, and opens its own version.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = (
+        _LOAD_RUN
+        + """
+        await load(
+          [step("train", "completed", [], ["checkpoint", "checkpoint", "checkpoint"]), step("use", "completed", ["train"], [])],
+          { "id-use": { inputs: { model: [ref("v2", "checkpoint")] } } },
+          ["v3", "v2", "v1"].map((id) => ({ id, artifact: "checkpoint", type: "ModelArtifact", producer_step_run_id: "id-train" })),
+        );
+        const nodes = state.graph.nodes.filter((n) => n.kind === "artifact");
+        await openDagArtifact(nodes[2]);
+        return { ids: nodes.map((n) => n.id), versions: nodes.map((n) => n.versionId), opened: state.drawer.id,
+          spots: nodes.map((n) => `${n.x},${n.y}`), html: nodes.map(artifactPill).join(""), edges: edges() };
+        """
+    )
+    seen = _probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
+    assert seen["ids"] == [f"a|train|checkpoint|{i}" for i in range(3)]
+    assert seen["versions"] == ["v1", "v2", "v3"]
+    assert seen["opened"] == "v3"
+    assert len(set(seen["spots"])) == 3
+    assert "NaN" not in seen["html"] and "undefined" not in seen["html"]
+    reads = [edge for edge in seen["edges"] if edge.endswith("s|use")]
+    assert reads == ["a|train|checkpoint|1>s|use"]
+
+
+@needs_node
+def test_a_cached_step_keeps_its_artifacts(tmp_path: Path) -> None:
+    """The versions a cached step reuses name the step that first made them.
+
+    They are found by name, and from the step's details where it has any.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = (
+        _LOAD_RUN
+        + """
+        const steps = [step("a", "cached", [], ["model"]), step("b", "cached", [], ["data"]), step("use", "completed", ["a", "b"], [])];
+        const use = { inputs: { model: [ref("v1", "p::a::model")] } };
+        const listed = [{ id: "v1", artifact: "p::a::model", type: "ModelArtifact", producer_step_run_id: "older" }];
+        const found = () => state.graph.nodes.filter((n) => n.kind === "artifact").map((n) => [n.versionId, n.type]);
+        await load(steps, { "id-use": use }, listed);
+        const byName = found();
+        await load(steps, { "id-use": use, "id-b": { outputs: { data: [ref("v2", "shared")] } } }, listed);
+        return { byName, byDetail: found(), edges: edges() };
+        """
+    )
+    seen = _probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
+    assert seen["byName"] == [["v1", "ModelArtifact"], [None, None]]
+    assert seen["byDetail"] == [
+        ["v1", "ModelArtifact"],
+        ["v2", "ModelArtifact"],
+    ]
+    assert "a|a|model|0>s|use" in seen["edges"]
+    assert "s|b>s|use" in seen["edges"]
+
+
+@needs_node
+def test_a_failed_live_update_keeps_the_dag_and_tries_again(
+    tmp_path: Path,
+) -> None:
+    """A live run's poll that fails warns, and the next one is still due.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        const run = { ...answers.zenml_get_pipeline_run(), status: "running" };
+        answers.zenml_get_pipeline_run = () => run;
+        await refresh({ hard: true });
+        const list = answers.zenml_list_artifact_versions;
+        let listings = 0;
+        answers.zenml_list_artifact_versions = () => { listings += 1; return list(); };
+        answers.zenml_get_pipeline_run = () => { throw new Error("gateway down"); };
+        const timer = pollTimer;
+        await pollRun(state.run, loadSeq);
+        renderStage();
+        const failed = { warning: state.pollError?.message, fatal: state.runError, again: pollTimer !== timer,
+          covered: !$("overlay").hidden, steps: state.graph.nodes.length };
+        answers.zenml_get_pipeline_run = () => run;
+        await pollRun(state.run, loadSeq);
+        return { failed, warning: state.pollError, listings };
+    """
+    seen = _probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
+    assert seen["failed"] == {
+        "warning": "gateway down",
+        "fatal": None,
+        "again": True,
+        "covered": False,
+        "steps": 6,
+    }
+    assert seen["warning"] is None
+    assert seen["listings"] == 1
+
+
+@needs_node
+def test_the_run_picker_says_when_the_runs_could_not_be_listed(
+    tmp_path: Path,
+) -> None:
+    """A failed list is not an empty project, and picking a run ends no load.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        const loading = refresh();
+        await pickRun("another-run");
+        await loading;
+        const settled = !state.runsLoading && state.runs.length === 1;
+        state.runs = [];
+        answers.zenml_list_pipeline_runs = () => { throw new Error("gateway down"); };
+        await refresh();
+        return { settled, items: pickerItems() };
+    """
+    seen = _probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
+    assert seen["settled"]
+    assert "gateway down" in seen["items"]
+    assert "No pipeline runs" not in seen["items"]
+
+
+@needs_node
+def test_an_artifact_is_shown_when_its_preview_fails(tmp_path: Path) -> None:
+    """The artifact is read again without the preview that failed.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        const asked = [];
+        answers.zenml_get_artifact_version = ({ artifact_version_id, include_visualization }) => {
+          asked.push(include_visualization);
+          if (include_visualization) throw new Error("store unreachable");
+          return { id: artifact_version_id, artifact: "raw", uri: "s3://bucket/raw", metadata: { rows: 7 }, visualization_types: ["html"] };
+        };
+        await openArtifactVersion("v1");
+        return { asked, drawer: artifactDrawer(state.drawer) };
+    """
+    seen = _probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
+    assert seen["asked"] == [True, False]
+    assert "preview was unavailable: store unreachable" in seen["drawer"]
+    assert "s3://bucket/raw" in seen["drawer"]
+    assert "rows" in seen["drawer"]
+    assert "err-box" not in seen["drawer"]
+
+
+@needs_node
+def test_a_failed_refresh_keeps_the_stacks_and_says_so(
+    tmp_path: Path,
+) -> None:
+    """A refresh that fails leaves what was read, under a visible error.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = f"""
+        await openComponent("{COMPONENT}");
+        await showView("components");
+        answers.zenml_list_stacks = () => {{ throw new Error("gateway down"); }};
+        await refresh({{ hard: true }});
+        return {{ notice: noticeHtml(), hidden: $("notice").hidden, pane: componentsPane(),
+          drawer: componentDrawer(state.drawer), runs: recentRuns(selectedStack()) }};
+    """
+    seen = _probed("zenml_open_stack_explorer", {}, body, tmp_path)
+    assert "gateway down" in seen["notice"] and seen["hidden"] is False
+    for part in ("pane", "drawer", "runs"):
+        assert "loading-row" not in seen[part], part
+    assert "s3-store" in seen["pane"]
+
+
+@needs_node
+def test_a_stack_whose_name_reads_as_an_option_is_set_by_id(
+    tmp_path: Path,
+) -> None:
+    """`zenml stack set` is never given a name that starts with a hyphen.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        const commands = [];
+        for (const name of ["--help", "prod"]) {
+          selectedStack().name = name;
+          commands.push(/zenml stack set [^<]*/.exec(stackDetail())[0]);
+        }
+        return commands;
+    """
+    commands = _probed("zenml_open_stack_explorer", {}, body, tmp_path)
+    assert commands == [f"zenml stack set {STACK}", "zenml stack set prod"]
+
+
+@needs_node
+def test_an_unreadable_connector_is_not_called_absent(tmp_path: Path) -> None:
+    """That no connector is linked is said only when the component was read.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = f"""
+        const item = {{ id: "{COMPONENT}", body: {{}}, metadata: {{}} }};
+        const shown = [];
+        for (const answer of [
+          () => {{ throw new Error("gateway down"); }},
+          () => ({{ item: {{ ...item, metadata: {{ connector: {{ id: "c", permission_denied: true }} }} }} }}),
+          () => ({{ item }}),
+        ]) {{
+          cache.resource.clear();
+          answers.zenml_get_resource = answer;
+          await openComponent("{COMPONENT}");
+          shown.push(componentDrawer(state.drawer));
+        }}
+        return shown;
+    """
+    shown = _probed("zenml_open_stack_explorer", {}, body, tmp_path)
+    for drawer in shown[:2]:
+        assert "details could not be read" in drawer
+        assert "authenticates on its own" not in drawer
+    assert "authenticates on its own" in shown[2]
+
+
+@needs_node
+def test_a_narrow_stack_explorer_still_has_a_stack_picker(
+    tmp_path: Path,
+) -> None:
+    """Where the rail is hidden, a select lists, searches and opens stacks.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    html = _served(views.STACK_EXPLORER_UI_URI)
+    narrow = re.search(
+        r"@media \(max-width: 760px\) \{(.*?)\n  \}", html, re.DOTALL
+    )
+    assert narrow and ".rail { display: none; }" in narrow.group(1)
+    assert ".stack-compact { display: flex; }" in narrow.group(1)
+    assert '<select class="input" id="stack-select"' in html
+    assert "on the left" not in html
+    body = """
+        const stack = selectedStack();
+        state.stacks = [stack, { ...stack, id: "two", name: "staging" }];
+        const all = stackOptions();
+        onInput({ target: { id: "q", value: "stag" } });
+        const found = stackOptions();
+        await onChange({ target: { id: "stack-select", value: "two" } });
+        return { all, found, picked: state.stackId, after: stackOptions() };
+    """
+    seen = _probed("zenml_open_stack_explorer", {}, body, tmp_path)
+    assert seen["all"].count("<option") == 2
+    assert f'value="{STACK}" selected>prod<' in seen["all"]
+    assert "1 matching stack: choose one" in seen["found"]
+    assert STACK not in seen["found"]
+    assert seen["picked"] == "two"
+    assert 'value="two" selected>staging<' in seen["after"]
+
+
+@needs_node
+@pytest.mark.parametrize("view", sorted(VIEWS))
+def test_copying_twice_gives_the_button_its_label_back(
+    view: str, tmp_path: Path
+) -> None:
+    """A second click while "Copied" shows does not make it stay.
+
+    Args:
+        view: The tool that opens the view.
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        const button = { innerHTML: "Copy", dataset: {}, classList: { add() {}, remove() {}, contains: () => false } };
+        await copyText("x", button);
+        await copyText("x", button);
+        const during = button.innerHTML;
+        await new Promise((resolve) => setTimeout(resolve, 1300));
+        return { during, after: button.innerHTML };
+    """
+    seen = _probed(view, {}, body, tmp_path)
+    assert seen["during"].endswith("Copied")
+    assert seen["after"] == "Copy"

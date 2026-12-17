@@ -697,6 +697,35 @@ async function callTool(name, args = {}) {
   }
 }
 
+/** Read a list tool's pages until it has no more, at most `maxPages` of them.
+ * An answer too long for one call is cut short and names the call that reads on
+ * in `next`. `truncated` says that some entries were not read. */
+async function listAllPages(name, args = {}, { maxPages = 10 } = {}) {
+  const items = [], seen = new Set();
+  let ask = { ...args }, total = null, truncated = false, note = null;
+  for (let read = 1; ; read += 1) {
+    let data;
+    try {
+      data = await callTool(name, ask);
+    } catch (error) {
+      if (read === 1) throw error;
+      truncated = true;
+      note = `Only the first ${items.length}${total != null ? ` of ${total}` : ""} could be read: ${error.message}`;
+      break;
+    }
+    const fresh = itemsOf(data).filter((item) => item && !seen.has(item.id ?? item));
+    for (const item of fresh) { seen.add(item.id ?? item); items.push(item); }
+    total = data?.total ?? total;
+    const page = Number(ask.page ?? 1);
+    const more = data?.next ? true : data?.total_pages != null ? page < data.total_pages : total != null && items.length < total;
+    if (!more) break;
+    if (!fresh.length || read >= maxPages) { truncated = true; break; }
+    ask = { ...ask, ...(data.next ?? { page: page + 1 }) };
+  }
+  if (truncated) note ??= `Only the first ${items.length}${total != null ? ` of ${total}` : ""} are loaded.`;
+  return { items, total, truncated, note };
+}
+
 function openLink(url) {
   if (!url) return;
   if (DEMO) { try { globalThis.open?.(url, "_blank", "noopener"); } catch {} return; }
@@ -743,6 +772,7 @@ function renderThemeSeg() {
 const state = {
   runs: [], runsLoading: false, runsError: null, runsLoaded: false,
   run: null, runId: null, runLoading: false, runError: null, userPicked: false,
+  pollError: null,      // why the last live update of `run` failed
   view: "dag",
   sel: null,            // selected graph node id
   drawer: null,         // { kind: "step", step, tab } | { kind: "artifact", id, back }
@@ -760,10 +790,26 @@ const cache = {
 };
 function clearCaches() { for (const map of Object.values(cache)) map.clear(); }
 
+/** Have the next load of `key` ask again; until it answers, the last answer
+ * is still read, so a live run's graph does not flicker on each poll. */
+function expire(map, key) {
+  const have = map.get(key);
+  if (have?.status === "ok") have.stale = true;
+}
+const isFresh = (entry) => entry != null && entry.status !== "error" && !entry.stale;
+
 /** Fetch once per key; a failed fetch is tried again next time it is asked. */
 function loadOnce(map, key, fetcher) {
   const have = map.get(key);
-  if (have && have.status !== "error") return have.promise;
+  if (isFresh(have)) return have.promise;
+  if (have?.stale) {
+    have.stale = false;
+    have.promise = fetcher().then(
+      (data) => { have.data = data; return data; },
+      () => { have.stale = true; return have.data; },
+    );
+    return have.promise;
+  }
   const entry = { status: "loading", data: null, error: null };
   entry.promise = fetcher().then(
     (data) => { entry.status = "ok"; entry.data = data; return data; },
@@ -773,6 +819,7 @@ function loadOnce(map, key, fetcher) {
   return entry.promise;
 }
 
+const itemsOf = (page) => (Array.isArray(page?.items) ? page.items : []);
 const steps = () => (Array.isArray(state.run?.steps) ? state.run.steps : []);
 const stepByName = (name) => steps().find((s) => s.name === name) ?? null;
 const stepById = (id) => steps().find((s) => s.step_run_id === id) ?? null;
@@ -816,34 +863,56 @@ const STEP_W = 240, STEP_H = 40, FAIL_H = 114, PILL_H = 28, HGAP = 25, VGAP = 28
 
 function pillWidth(name) { return Math.round(clamp(44 + String(name).length * 7.3, 96, 220)); }
 
-/** The artifact versions of the run's output named `output` of `step`. */
+const isNamed = (artifact, output) => artifact === output || String(artifact ?? "").endsWith(`::${output}`);
+
+/** The artifact versions `step` saved as `output`, one per occurrence: a step
+ * may save several under one name, as `save_artifact` in a loop does. */
 function outputVersions(step, output) {
-  const det = detailData(step);
-  const fromDetail = det?.outputs?.[output];
+  // The step's own details name its versions exactly, a cached step's too.
+  const fromDetail = detailData(step)?.outputs?.[output];
   if (Array.isArray(fromDetail) && fromDetail.length) return fromDetail.map((v) => ({ id: v.artifact_version_id, type: v.type, name: v.artifact }));
   const listed = cache.runArtifacts.get(state.run?.id);
   if (listed?.status !== "ok" || !step?.step_run_id) return [];
-  const produced = (listed.data ?? []).filter((a) => a.producer_step_run_id === step.step_run_id);
-  const named = produced.filter((a) => a.artifact === output || String(a.artifact ?? "").endsWith(`::${output}`));
-  const pick = named.length ? named : (produced.length === 1 && (step.output_artifacts ?? []).length === 1 ? produced : []);
+  const outputs = step.output_artifacts ?? [];
+  // The list is newest first; occurrences count from the oldest.
+  const all = [...itemsOf(listed.data)].reverse();
+  const produced = all.filter((a) => a.producer_step_run_id === step.step_run_id);
+  let pick = produced.filter((a) => isNamed(a.artifact, output));
+  if (!pick.length && produced.length === 1 && outputs.length === 1) pick = produced;
+  if (!pick.length) {
+    // A cached step reuses versions that a step of an earlier run produced, so
+    // only the name ties them to it: take them where no other could be meant.
+    const here = new Set(steps().map((s) => s.step_run_id));
+    const reused = all.filter((a) => !here.has(a.producer_step_run_id) && isNamed(a.artifact, output));
+    const own = reused.filter((a) => isNamed(a.artifact, `${step.name}::${output}`));
+    const named = own.length ? own : reused;
+    if (named.length === outputs.filter((o) => o === output).length) pick = named;
+  }
   return pick.map((a) => ({ id: a.id, type: a.type, name: a.artifact }));
 }
 
-/** Whether `consumer` reads `output` of `producer`; unknown counts as yes. */
-function consumes(consumer, producer, output, outputs) {
-  if (outputs.length === 1) return true;
-  const det = detailData(consumer);
-  if (!det || !det.inputs || typeof det.inputs !== "object") return true;
-  const ids = new Set(outputVersions(producer, output).map((v) => v.id).filter(Boolean));
-  for (const [inputName, versions] of Object.entries(det.inputs)) {
-    for (const v of Array.isArray(versions) ? versions : []) {
-      if (ids.has(v.artifact_version_id)) return true;
-      const artifact = String(v.artifact ?? "");
-      if (artifact === output || artifact.endsWith(`::${output}`)) return true;
-    }
-    if (inputName === output && !ids.size) return true;
-  }
-  return false;
+/** Whether `consumer` reads occurrence `idx` of `producer`'s `outputName`.
+ * Until the consumer's details are read that is unknown, and counts as yes. */
+function consumes(producer, outputName, consumer, idx = 0) {
+  const detail = detailData(consumer);
+  if (!detail) return true;
+  const known = outputVersions(producer, outputName).map((v) => v.id);
+  const id = known[idx];
+  return Object.values(detail.inputs ?? {}).flat().some((v) => {
+    if (!v) return false;
+    if (id) return v.artifact_version_id === id;
+    return !known.includes(v.artifact_version_id) && isNamed(v.artifact, outputName);
+  });
+}
+
+/** A step's outputs, each with its place among those of the same name. */
+function outputsOf(step) {
+  const count = new Map();
+  return (step?.output_artifacts ?? []).map((name) => {
+    const idx = count.get(name) ?? 0;
+    count.set(name, idx + 1);
+    return { name, idx, id: `a|${step.name}|${name}|${idx}` };
+  });
 }
 
 function buildGraph(run) {
@@ -855,9 +924,9 @@ function buildGraph(run) {
   const failedNames = new Set(list.filter((s) => s.status === "failed").map((s) => s.name));
   for (const s of list) add({ id: `s|${s.name}`, kind: "step", step: s, w: STEP_W, h: failedNames.has(s.name) ? FAIL_H : STEP_H });
   for (const s of list) {
-    for (const o of s.output_artifacts ?? []) {
-      const versions = outputVersions(s, o);
-      add({ id: `a|${s.name}|${o}`, kind: "artifact", producer: s.name, name: o, type: versions[0]?.type ?? null, versionId: versions[0]?.id ?? null, w: pillWidth(o), h: PILL_H });
+    for (const o of outputsOf(s)) {
+      const version = outputVersions(s, o.name)[o.idx];
+      add({ id: o.id, kind: "artifact", producer: s.name, name: o.name, occurrence: o.idx, type: version?.type ?? null, versionId: version?.id ?? null, w: pillWidth(o.name), h: PILL_H });
     }
   }
   const edges = [];
@@ -868,14 +937,14 @@ function buildGraph(run) {
     seen.add(key);
     edges.push({ from, to });
   };
-  for (const s of list) for (const o of s.output_artifacts ?? []) link(`s|${s.name}`, `a|${s.name}|${o}`);
+  for (const s of list) for (const o of outputsOf(s)) link(`s|${s.name}`, o.id);
   for (const d of list) {
     for (const u of d.upstream_steps ?? []) {
       const up = byName.get(u);
       if (!up) continue;
-      const outs = up.output_artifacts ?? [];
-      const used = outs.filter((o) => consumes(d, up, o, outs));
-      if (used.length) used.forEach((o) => link(`a|${u}|${o}`, `s|${d.name}`));
+      const used = outputsOf(up).filter((o) => consumes(up, o.name, d, o.idx));
+      if (used.length) used.forEach((o) => link(o.id, `s|${d.name}`));
+      // It only runs after `up`, as `after=` asks: it reads none of its outputs.
       else link(`s|${u}`, `s|${d.name}`);
     }
   }
@@ -1062,6 +1131,7 @@ function renderTopbar() {
       pipeline ? `<span class="pill" title="Pipeline"><span class="k">${icon("workflow", 12)}</span><span class="v">${esc(pipeline)}</span></span>` : "",
       stack ? `<span class="pill" title="Stack"><span class="k">${icon("layers", 12)}</span><span class="v">${esc(stack)}</span></span>` : "",
       dur != null ? `<span class="total" title="Total duration">${icon("timer", 12)}${esc(fmtDur(dur))}</span>` : "",
+      state.pollError ? `<span class="chip warn" role="status" title="${esc(state.pollError.message)}">${icon("alert", 10)}Live update failed, trying again</span>` : "",
     ].join("");
   }
   for (const button of $("view-seg").querySelectorAll("button")) {
@@ -1089,10 +1159,13 @@ function filteredRuns() {
 }
 function pickerItems() {
   const runs = filteredRuns();
+  const failed = state.runsError && !state.runsLoading
+    ? `<div class="picker-empty">Couldn't list pipeline runs: ${esc(state.runsError.message)}</div>` : "";
   if (!runs.length) {
+    if (failed && !state.runs.length) return failed;
     return `<div class="picker-empty">${state.runs.length ? "No run matches that search." : state.runsLoading ? "Loading runs…" : "No pipeline runs in this project yet."}</div>`;
   }
-  return runs.map((r) => {
+  return failed + runs.map((r) => {
     const st = statusOf(r.status);
     const dur = r.duration_seconds != null ? fmtDur(r.duration_seconds) : "";
     return `<button type="button" class="picker-item" role="option" aria-selected="${r.id === state.runId}" data-act="pick-run" data-id="${esc(r.id)}">
@@ -1655,24 +1728,31 @@ function wireCanvas() {
 // Loading data
 // ===================================================================
 let loadSeq = 0;
+let listSeq = 0;
 let pollTimer = null;
+const POLL_MS = 10000;
+// The most steps whose details one load of a run reads, and how many at once.
+const DETAIL_CAP = 40, DETAIL_BATCH = 4;
 
 async function refresh({ hard = false } = {}) {
-  const seq = ++loadSeq;
+  const seq = ++loadSeq, listing = ++listSeq;
   if (hard) clearCaches();
   const target = state.userPicked ? state.runId : (openedIn.run ?? state.runId ?? null);
   state.runsLoading = true;
   state.runsError = null;
   renderTopbar();
   if (!state.run) renderStage();
-  const listing = callTool("zenml_list_pipeline_runs", { size: 50 }).then((d) => ({ ok: true, d }), (e) => ({ ok: false, e }));
+  const listed = callTool("zenml_list_pipeline_runs", { size: 50 }).then((d) => ({ ok: true, d }), (e) => ({ ok: false, e }));
   const runLoad = target ? loadRun(target, seq) : null;
-  const res = await listing;
-  if (seq !== loadSeq) return;
-  state.runsLoading = false;
-  state.runsLoaded = true;
-  if (res.ok) state.runs = Array.isArray(res.d?.items) ? res.d.items : [];
-  else state.runsError = res.e;
+  const res = await listed;
+  // Picking a run meanwhile replaces the run being read, not this list.
+  if (listing === listSeq) {
+    state.runsLoading = false;
+    state.runsLoaded = true;
+    if (res.ok) state.runs = itemsOf(res.d);
+    else state.runsError = res.e;
+  }
+  if (seq !== loadSeq) { renderTopbar(); return; }
   if (runLoad) {
     renderTopbar();
     if (!state.run) renderStage();
@@ -1681,7 +1761,7 @@ async function refresh({ hard = false } = {}) {
   }
   const first = state.runs[0];
   if (first) await loadRun(first.id, seq);
-  else renderAll();
+  else { state.runLoading = false; renderAll(); }
 }
 
 async function loadRun(ref, seq, { keepView = false } = {}) {
@@ -1696,6 +1776,7 @@ async function loadRun(ref, seq, { keepView = false } = {}) {
     state.run = run;
     state.runId = run.id;
     state.runLoading = false;
+    state.pollError = null;
     if (changed) { state.sel = null; state.drawer = null; state.logFilter = ""; }
     rebuildGraph();
     renderAll();
@@ -1704,30 +1785,56 @@ async function loadRun(ref, seq, { keepView = false } = {}) {
   } catch (error) {
     if (seq !== loadSeq) return;
     state.runLoading = false;
+    if (keepView && state.run) {
+      // A live update failed: the run as last read stays, and is asked for again.
+      state.pollError = error;
+      renderTopbar();
+      schedulePoll(state.run, seq);
+      return;
+    }
     state.runError = error;
     renderAll();
   }
 }
 
+function loadRunArtifacts(runId) {
+  return loadOnce(cache.runArtifacts, runId, () => listAllPages("zenml_list_artifact_versions", { run: runId, size: 200 }));
+}
+
 function afterRunLoaded(run, seq) {
-  loadOnce(cache.runArtifacts, run.id, async () => {
-    const page = await callTool("zenml_list_artifact_versions", { run: run.id, size: 200 });
-    return Array.isArray(page?.items) ? page.items : [];
-  }).then(() => { if (seq === loadSeq && state.run?.id === run.id) regraph(); });
-  // Resolve which output each consumer reads where a producer has several.
-  const byName = new Map(steps().map((s) => [s.name, s]));
-  const ambiguous = steps().filter((d) => d.step_run_id && (d.upstream_steps ?? []).some((u) => (byName.get(u)?.output_artifacts ?? []).length > 1));
-  for (const d of ambiguous.slice(0, 12)) loadStepDetail(d, { quiet: true });
-  for (const s of steps().filter((x) => x.status === "failed" && x.step_run_id)) loadStepDetail(s, { quiet: true });
+  loadRunArtifacts(run.id).then(() => { if (seq === loadSeq && state.run?.id === run.id) regraph(); });
+  loadDetails(stepsToRead(), seq);
   reloadOpenDrawer();
-  clearTimeout(pollTimer);
-  if (ACTIVE.has(String(run.status))) {
-    pollTimer = setTimeout(() => {
-      if (state.run?.id !== run.id || seq !== loadSeq) return;
-      for (const s of steps()) if (!DONE_OK.has(s.status) && s.step_run_id) { cache.details.delete(s.step_run_id); cache.logs.delete(s.step_run_id); }
-      loadRun(run.id, seq, { keepView: true });
-    }, 10000);
+  schedulePoll(run, seq);
+}
+
+/** The steps whose details the graph needs: a failed one for its error, one
+ * after a step with outputs for which of them it reads, if any, and a cached
+ * one for the versions it reuses. */
+function stepsToRead() {
+  const saves = new Set(steps().filter((s) => s.output_artifacts?.length).map((s) => s.name));
+  const unread = steps().filter((s) => s.step_run_id && !isFresh(detailOf(s)));
+  const failed = unread.filter((s) => s.status === "failed");
+  const consumers = unread.filter((s) => (s.upstream_steps ?? []).some((u) => saves.has(u)));
+  const cached = unread.filter((s) => s.status === "cached" && saves.has(s.name));
+  return [...new Set([...failed, ...[...consumers, ...cached].slice(0, DETAIL_CAP)])];
+}
+async function loadDetails(list, seq) {
+  for (let i = 0; i < list.length && seq === loadSeq; i += DETAIL_BATCH) {
+    await Promise.all(list.slice(i, i + DETAIL_BATCH).map((s) => loadStepDetail(s, { quiet: true })));
   }
+}
+
+function schedulePoll(run, seq) {
+  clearTimeout(pollTimer);
+  if (ACTIVE.has(String(run.status))) pollTimer = setTimeout(() => pollRun(run, seq), POLL_MS);
+}
+/** Read a live run again, with what may have changed since the last time. */
+async function pollRun(run, seq) {
+  if (state.run?.id !== run.id || seq !== loadSeq) return;
+  expire(cache.runArtifacts, run.id);
+  for (const s of steps()) if (!DONE_OK.has(s.status) && s.step_run_id) { expire(cache.details, s.step_run_id); expire(cache.logs, s.step_run_id); }
+  await loadRun(run.id, seq, { keepView: true });
 }
 
 /** Rebuild the graph after new facts; re-render only what changed. */
@@ -1748,17 +1855,25 @@ function reloadOpenDrawer() {
     if (state.drawer.tab === "code") loadCode(step);
   } else if (state.drawer.kind === "artifact" && state.drawer.id) {
     const artId = state.drawer.id;
-    loadOnce(cache.artifacts, artId, () => callTool("zenml_get_artifact_version", { artifact_version_id: artId, include_visualization: true }))
-      .then(() => { if (state.drawer?.kind === "artifact" && state.drawer.id === artId) renderDrawer(); });
+    loadArtifact(artId).then(() => { if (state.drawer?.kind === "artifact" && state.drawer.id === artId) renderDrawer(); });
   }
 }
 
+/** Read an artifact version with its preview, or without it if that fails: a
+ * preview that can't be loaded must not hide what is known of the artifact. */
+function loadArtifact(id) {
+  const ask = (preview) => callTool("zenml_get_artifact_version", { artifact_version_id: id, include_visualization: preview });
+  return loadOnce(cache.artifacts, id, () => ask(true).catch(async (error) => {
+    const data = await ask(false);
+    return { ...data, visualization_unavailable: `The visualization preview was unavailable: ${error.message}` };
+  }));
+}
 function loadStepDetail(step, { quiet = false } = {}) {
   if (!step?.step_run_id) return Promise.resolve(null);
   const runId = state.run?.id;
-  const had = cache.details.get(step.step_run_id);
+  const known = detailOf(step)?.status === "ok" && isFresh(detailOf(step));
   const promise = loadOnce(cache.details, step.step_run_id, () => callTool("zenml_get_step_run", { step_run_id: step.step_run_id }));
-  if (had?.status === "ok") return promise;
+  if (known) return promise;
   return promise.then((data) => {
     if (state.run?.id !== runId) return data;
     regraph();
@@ -1811,7 +1926,7 @@ async function openArtifactVersion(id, { back = null, label = null, type = null 
   state.drawer = { kind: "artifact", id, back, label, type };
   if (state.view === "dag") renderDag();
   renderDrawer();
-  await loadOnce(cache.artifacts, id, () => callTool("zenml_get_artifact_version", { artifact_version_id: id, include_visualization: true }));
+  await loadArtifact(id);
   if (state.drawer?.kind === "artifact" && state.drawer.id === id) renderDrawer();
 }
 
@@ -1825,18 +1940,16 @@ async function openDagArtifact(node) {
   requestAnimationFrame(() => ensureVisible(node.id));
   const producer = stepByName(node.producer);
   const runId = state.run?.id;
-  let id = outputVersions(producer, node.name)[0]?.id ?? null;
+  const versionId = () => outputVersions(producer, node.name)[node.occurrence]?.id ?? null;
+  let id = versionId();
   try {
     if (!id && runId) {
-      await loadOnce(cache.runArtifacts, runId, async () => {
-        const page = await callTool("zenml_list_artifact_versions", { run: runId, size: 200 });
-        return Array.isArray(page?.items) ? page.items : [];
-      });
-      id = outputVersions(producer, node.name)[0]?.id ?? null;
+      await loadRunArtifacts(runId);
+      id = versionId();
     }
     if (!id && producer?.step_run_id) {
       await loadStepDetail(producer, { quiet: true });
-      id = outputVersions(producer, node.name)[0]?.id ?? null;
+      id = versionId();
     }
   } catch {}
   if (state.drawer?.kind !== "artifact" || state.sel !== node.id) return;
@@ -1862,6 +1975,7 @@ async function pickRun(id) {
   await loadRun(id, seq);
 }
 
+const copyTimers = new WeakMap();
 async function copyText(text, button) {
   let ok = false;
   try { await navigator.clipboard.writeText(String(text)); ok = true; } catch {}
@@ -1878,10 +1992,16 @@ async function copyText(text, button) {
     } catch {}
   }
   if (button && ok) {
-    const before = button.innerHTML;
+    // A second click within the 1.2s must not take "Copied" for the label.
+    button.dataset.origHtml ??= button.innerHTML;
     button.classList.add("done");
     button.innerHTML = button.classList.contains("copy-btn") ? icon("check", 12) : `${icon("check", 12)}Copied`;
-    setTimeout(() => { button.classList.remove("done"); button.innerHTML = before; }, 1200);
+    clearTimeout(copyTimers.get(button));
+    copyTimers.set(button, setTimeout(() => {
+      button.classList.remove("done");
+      button.innerHTML = button.dataset.origHtml;
+      delete button.dataset.origHtml;
+    }, 1200));
   }
 }
 

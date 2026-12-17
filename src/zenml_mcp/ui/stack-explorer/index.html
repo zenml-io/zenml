@@ -83,7 +83,7 @@
     font-family: var(--sans); font-size: 14px; line-height: 20px; font-weight: 400;
     font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased;
   }
-  button, input { font: inherit; color: inherit; }
+  button, input, select { font: inherit; color: inherit; }
   [hidden] { display: none !important; }
   .mono { font-family: var(--mono); }
   .ell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
@@ -181,6 +181,10 @@
   .count { font-size: 10px; color: var(--ink-tertiary); font-weight: 500; }
   .seg button .count { margin-left: 2px; }
 
+  .notice { display: flex; flex-direction: column; gap: 8px; padding: 8px 16px; background: var(--card); border-bottom: 1px solid var(--border); }
+  .note.bad { align-items: center; background: var(--bad-muted); color: var(--bad-text); }
+  .note.bad span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
   /* Body */
   .body { position: relative; display: flex; height: 600px; min-height: 0; }
   .main { position: relative; flex: 1; min-width: 0; display: flex; min-height: 0; }
@@ -208,6 +212,8 @@
   .remote.unknown { background: transparent; color: var(--ink-tertiary); border: 1px dashed var(--input); }
 
   .detail { flex: 1; min-width: 0; overflow: auto; padding: 20px 24px 24px; display: flex; flex-direction: column; gap: 16px; }
+  .stack-compact { display: none; align-items: center; gap: 8px; }
+  .stack-compact select { flex: 1; min-width: 0; height: 32px; font-weight: 500; }
   .detail > *, .pane > *, .dbody > * { flex: none; }
   .dhead { display: flex; align-items: flex-start; gap: 12px; }
   .dhead-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -317,6 +323,7 @@
   @media (max-width: 760px) {
     .drawer { position: absolute; inset: 0; width: auto; z-index: 20; border-left: 0; }
     .rail { display: none; }
+    .stack-compact { display: flex; }
     .searchbox input { width: 160px; }
     .crow { grid-template-columns: 28px minmax(0, 1fr) auto; }
     .crow .ctype { display: none; }
@@ -341,6 +348,7 @@
       <button type="button" class="btn btn-icon" id="refresh" data-act="refresh" title="Refresh"></button>
     </div>
   </header>
+  <div class="notice" id="notice" role="status" hidden></div>
   <div class="body">
     <div class="main" id="main"></div>
     <aside class="drawer" id="drawer" hidden aria-label="Component inspector"></aside>
@@ -581,6 +589,35 @@ async function callTool(name, args = {}) {
   }
 }
 
+/** Read a list tool's pages until it has no more, at most `maxPages` of them.
+ * An answer too long for one call is cut short and names the call that reads on
+ * in `next`. `truncated` says that some entries were not read. */
+async function listAllPages(name, args = {}, { maxPages = 10 } = {}) {
+  const items = [], seen = new Set();
+  let ask = { ...args }, total = null, truncated = false, note = null;
+  for (let read = 1; ; read += 1) {
+    let data;
+    try {
+      data = await callTool(name, ask);
+    } catch (error) {
+      if (read === 1) throw error;
+      truncated = true;
+      note = `Only the first ${items.length}${total != null ? ` of ${total}` : ""} could be read: ${error.message}`;
+      break;
+    }
+    const fresh = itemsOf(data).filter((item) => item && !seen.has(item.id ?? item));
+    for (const item of fresh) { seen.add(item.id ?? item); items.push(item); }
+    total = data?.total ?? total;
+    const page = Number(ask.page ?? 1);
+    const more = data?.next ? true : data?.total_pages != null ? page < data.total_pages : total != null && items.length < total;
+    if (!more) break;
+    if (!fresh.length || read >= maxPages) { truncated = true; break; }
+    ask = { ...ask, ...(data.next ?? { page: page + 1 }) };
+  }
+  if (truncated) note ??= `Only the first ${items.length}${total != null ? ` of ${total}` : ""} are loaded.`;
+  return { items, total, truncated, note };
+}
+
 function openLink(url) {
   if (!url) return;
   if (DEMO) { try { globalThis.open?.(url, "_blank", "noopener"); } catch {} return; }
@@ -628,14 +665,15 @@ const state = {
   view: "stacks",
   query: "",
   stacks: [], stacksLoading: false, stacksLoaded: false, stacksError: null,
+  stacksTruncated: false, stacksNote: null,
   stackId: null, userPicked: false,
   typeFilter: null,
   drawer: null,           // { id, type, name, flavor, schemaMode }
 };
 const cache = {
   runs: new Map(),        // stack id -> entry
-  components: new Map(),  // "all" -> entry
-  connectors: new Map(),  // "all" -> entry
+  components: new Map(),  // "all" -> entry with a `listAllPages` answer
+  connectors: new Map(),  // "all" -> entry with a `listAllPages` answer
   resource: new Map(),    // component id -> entry
   flavors: new Map(),     // "type/flavor" -> entry
 };
@@ -663,6 +701,8 @@ function matchStack(ref) {
 function stacksUsing(componentId) {
   return state.stacks.filter((s) => stackComponents(s).some((c) => c.id === componentId));
 }
+/** Whether a component that no loaded stack names is used by none. */
+const knowsEveryStack = () => state.stacksLoaded && !state.stacksError && !state.stacksTruncated;
 const matches = (q, ...values) => !q || values.some((v) => String(v ?? "").toLowerCase().includes(q));
 
 // ===================================================================
@@ -676,9 +716,9 @@ function renderTopbar() {
   const count = (n) => (n == null ? "" : ` <span class="count">${n}</span>`);
   const tab = (id, label, n) => `<button type="button" data-act="view" data-view="${id}" aria-pressed="${state.view === id}">${label}${count(n)}</button>`;
   $("view-seg").innerHTML =
-    tab("stacks", "Stacks", state.stacksLoaded ? state.stacks.length : null) +
-    tab("components", "Components", comps?.status === "ok" ? comps.data.length : null) +
-    tab("connectors", "Connectors", conns?.status === "ok" ? conns.data.length : null);
+    tab("stacks", "Stacks", state.stacksLoaded ? `${state.stacks.length}${state.stacksTruncated ? "+" : ""}` : null) +
+    tab("components", "Components", comps?.status === "ok" ? `${comps.data.items.length}${comps.data.truncated ? "+" : ""}` : null) +
+    tab("connectors", "Connectors", conns?.status === "ok" ? `${conns.data.items.length}${conns.data.truncated ? "+" : ""}` : null);
   const placeholder = { stacks: "Search stacks", components: "Search components", connectors: "Search connectors" }[state.view];
   const box = $("searchbox");
   const input = $("q");
@@ -698,6 +738,23 @@ function renderTopbar() {
     chip.title = "Sample data: this view is not connected to a ZenML server.";
   }
   renderThemeSeg();
+  renderNotice();
+}
+
+/** What is wrong or missing in the stacks on screen, above every view. */
+function noticeHtml() {
+  // With no stack to show, the Stacks view's own error card says it.
+  const failed = state.stacksError && (state.stacks.length || state.view !== "stacks");
+  return [
+    failed ? `<div class="note bad">${icon("alert", 14)}<span>Couldn't refresh the stacks: ${esc(state.stacksError.message)}${state.stacks.length ? " What was loaded before is still shown." : ""}</span><button type="button" class="btn btn-sm" data-act="refresh">${icon("refresh", 12)}Try again</button></div>` : "",
+    state.stacksTruncated ? `<div class="note">${icon("info", 14)}<span>Not every stack is loaded, so search and the stacks shown for a component may miss some. ${esc(state.stacksNote)}</span></div>` : "",
+  ].join("");
+}
+function renderNotice() {
+  const el = $("notice");
+  const html = noticeHtml();
+  el.hidden = !html;
+  el.innerHTML = html;
 }
 
 function stateCard(kind, title, text, action) {
@@ -717,18 +774,32 @@ function renderMain() {
   if (state.view === "connectors") { overlay(""); $("main").innerHTML = connectorsPane(); return; }
   if (!state.stacks.length) {
     $("main").innerHTML = "";
-    if (state.stacksError) overlay(stateCard("error", "Couldn't list stacks", esc(state.stacksError.message), retryButton));
+    if (state.stacksError && !state.stacksLoading) overlay(stateCard("error", "Couldn't list stacks", esc(state.stacksError.message), retryButton));
     else if (state.stacksLoading || !state.stacksLoaded) overlay(stateCard("loading", "Loading stacks", ""));
     else overlay(stateCard("empty", "No stacks yet", "Register one with <code>zenml stack register</code>, then press Refresh."));
     return;
   }
   overlay("");
-  $("main").innerHTML = `<nav class="rail" aria-label="Stacks"><div class="rail-head"><span>Stacks</span><span class="count">${state.stacks.length}</span></div><div class="rail-list" id="rail-list">${railItems()}</div></nav><section class="detail" id="detail">${stackDetail()}</section>`;
+  $("main").innerHTML = `<nav class="rail" aria-label="Stacks"><div class="rail-head"><span>Stacks</span><span class="count">${state.stacks.length}</span></div><div class="rail-list" id="rail-list">${railItems()}</div></nav><section class="detail" id="detail"><label class="stack-compact" id="stack-compact"><span class="itile sage">${icon("layers", 14)}</span><select class="input" id="stack-select" aria-label="Stack">${stackOptions()}</select></label>${stackDetail()}</section>`;
+}
+
+function filteredStacks() {
+  const q = state.query.trim().toLowerCase();
+  return state.stacks.filter((s) => matches(q, s.name, s.id, s.description, ...stackComponents(s).map((c) => c.flavor)));
+}
+/** The options of the picker that takes the rail's place on a narrow screen. */
+function stackOptions() {
+  const list = filteredStacks();
+  const shown = list.some((s) => s.id === state.stackId);
+  const searching = Boolean(state.query.trim());
+  const prompt = !list.length ? "No stack matches that search"
+    : searching ? `${list.length} matching stack${list.length === 1 ? "" : "s"}: choose one` : "Choose a stack";
+  return (shown ? "" : `<option value="" selected disabled>${esc(prompt)}</option>`) +
+    list.map((s) => `<option value="${esc(s.id)}"${s.id === state.stackId ? " selected" : ""}>${esc(s.name)}</option>`).join("");
 }
 
 function railItems() {
-  const q = state.query.trim().toLowerCase();
-  const list = state.stacks.filter((s) => matches(q, s.name, s.id, s.description, ...stackComponents(s).map((c) => c.flavor)));
+  const list = filteredStacks();
   if (!list.length) return `<div class="card-empty">No stack matches that search.</div>`;
   return list.map((s) => {
     const comps = stackComponents(s);
@@ -742,16 +813,17 @@ function railItems() {
   }).join("");
 }
 
-const SAFE_CLI_ARG = /^[A-Za-z0-9._-]+$/;
+// A leading `-` would make the terminal read a stack's name as an option.
+const SAFE_CLI_ARG = /^[A-Za-z0-9._][A-Za-z0-9._-]*$/;
 
 function stackDetail() {
   const s = selectedStack();
   if (!s) {
     if (state.missingStack) {
       const msg = state.missingStack.error?.message || `Stack "${state.missingStack.ref}" could not be loaded.`;
-      return `<div class="card"><div class="card-empty"><strong>Requested stack not found:</strong> ${esc(state.missingStack.ref)}<div style="margin-top:6px;color:var(--muted-fg)">${esc(msg)}</div>${state.stacks.length ? '<div style="margin-top:10px">Choose an available stack on the left.</div>' : ""}</div></div>`;
+      return `<div class="card"><div class="card-empty"><strong>Requested stack not found:</strong> ${esc(state.missingStack.ref)}<div style="margin-top:6px;color:var(--muted-fg)">${esc(msg)}</div>${state.stacks.length ? '<div style="margin-top:10px">Choose another stack from the list, or search for one.</div>' : ""}</div></div>`;
     }
-    return `<div class="card-empty">Choose a stack on the left.</div>`;
+    return `<div class="card-empty">Choose a stack from the list.</div>`;
   }
   const comps = stackComponents(s);
   const cliTarget = SAFE_CLI_ARG.test(String(s.name ?? "")) ? s.name : (SAFE_CLI_ARG.test(String(s.id ?? "")) ? s.id : null);
@@ -801,11 +873,17 @@ function recentRuns(stack) {
   </div>`).join("")}</div>`;
 }
 
+/** Says when a list was too long to read whole. */
+function listNote(list) {
+  return list?.truncated ? `<div class="note">${icon("info", 14)}<span>${esc(list.note)}</span></div>` : "";
+}
+
 function componentsPane() {
   const entry = cache.components.get("all");
   if (!entry || entry.status === "loading") return `<div class="pane">${loadingBlock("Listing stack components…")}</div>`;
   if (entry.status === "error") return `<div class="pane">${errorBlock(entry.error, "retry-components")}</div>`;
-  const all = entry.data ?? [];
+  const all = entry.data?.items ?? [];
+  const unused = knowsEveryStack() ? "unused" : "Not in loaded stacks";
   const q = state.query.trim().toLowerCase();
   const counts = new Map();
   for (const c of all) counts.set(c.type, (counts.get(c.type) ?? 0) + 1);
@@ -823,13 +901,12 @@ function componentsPane() {
       <td><span class="tt">${esc(t.label)}</span></td>
       <td>${flavorBadge(c.flavor)}</td>
       <td class="muted">${esc(c.integration ?? "built-in")}</td>
-      <td class="muted">${used.length ? esc(used.map((s) => s.name).join(", ")) : '<span class="faint">unused</span>'}</td>
+      <td class="muted">${used.length ? esc(used.map((s) => s.name).join(", ")) : `<span class="faint">${unused}</span>`}</td>
     </tr>`;
   }).join("");
-  const more = entry.total != null && entry.total > all.length ? `<div class="note">${icon("info", 14)}<span>Showing the first ${all.length} of ${entry.total} components.</span></div>` : "";
   return `<div class="pane">
     <div class="filters">${chip(null, "All", all.length)}${types.map((t) => chip(t, esc(ctype(t).label), counts.get(t))).join("")}</div>
-    ${more}
+    ${listNote(entry.data)}
     <div class="card">${shown.length ? `<table class="ctable"><thead><tr><th>Name</th><th>Type</th><th>Flavor</th><th>Integration</th><th>Stacks</th></tr></thead><tbody>${rows}</tbody></table>` : `<div class="card-empty">${all.length ? "No component matches." : "No stack components are registered yet."}</div>`}</div>
   </div>`;
 }
@@ -847,11 +924,12 @@ function connectorsPane() {
   if (!entry || entry.status === "loading") return `<div class="pane">${loadingBlock("Listing service connectors…")}</div>`;
   if (entry.status === "error") return `<div class="pane">${errorBlock(entry.error, "retry-connectors")}</div>`;
   const q = state.query.trim().toLowerCase();
-  const all = (entry.data ?? []).filter(Boolean);
+  const all = entry.data?.items ?? [];
   const shown = all.filter((c) => matches(q, c.name, c.connector_type, c.auth_method, c.resource_id, ...(c.resource_types ?? [])));
-  if (!shown.length) return `<div class="pane"><div class="card"><div class="card-empty">${all.length ? "No connector matches." : "No service connectors are registered. Register one in your terminal with <code>zenml service-connector register</code>; credentials never pass through this view."}</div></div></div>`;
+  if (!shown.length) return `<div class="pane">${listNote(entry.data)}<div class="card"><div class="card-empty">${all.length ? "No connector matches." : "No service connectors are registered. Register one in your terminal with <code>zenml service-connector register</code>; credentials never pass through this view."}</div></div></div>`;
   return `<div class="pane">
     <div class="note">${icon("lock", 14)}<span>Service connectors hold cloud credentials. This view shows how each one authenticates and what it reaches, never the credentials themselves.</span></div>
+    ${listNote(entry.data)}
     <div class="grid2">${shown.map((c) => `<div class="conn">
       <div class="conn-head"><span class="itile sage">${icon("plug", 14)}</span><div style="min-width:0;flex:1"><div class="conn-name ell">${esc(c.name)}</div><div class="faint" style="font-size:12px">${esc(c.connector_type ?? "unknown type")}</div></div>${expiry(c.expires_at)}</div>
       <dl class="conn-kv">
@@ -878,6 +956,17 @@ function labelsOf(labels) {
   const entries = labels && typeof labels === "object" ? Object.entries(labels) : [];
   return entries.length ? entries.map(([k, v]) => `<span class="chip">${esc(k)}${v != null && v !== "" ? `=${esc(v)}` : ""}</span>`).join("") : '<span class="faint">none</span>';
 }
+/** The component's connector; that it has none is said only when it was read. */
+function connectorInfo(res) {
+  const item = res.status === "ok" ? res.data?.item ?? res.data : null;
+  const meta = item?.metadata;
+  const connector = meta?.connector;
+  const note = (text) => `<div class="empty-note">${text}</div>`;
+  if (connector?.permission_denied) return note("A service connector is linked, but its details could not be read: you may not have permission to see it.");
+  if (!meta || item.permission_denied) return note("Service connector details could not be read.");
+  if (!connector) return note("No service connector is linked; the component authenticates on its own.");
+  return `<dl class="kv"><dt>Connector</dt><dd><button type="button" class="linkbtn" data-act="view" data-view="connectors">${esc(connector.name ?? shortId(connector.id))}</button></dd>${meta.connector_resource_id ? `<dt>Resource</dt><dd><span class="mono">${esc(meta.connector_resource_id)}</span></dd>` : ""}</dl>`;
+}
 function componentDrawer(d) {
   const t = ctype(d.type);
   const res = cache.resource.get(d.id);
@@ -885,11 +974,11 @@ function componentDrawer(d) {
   const body = item?.body ?? {}, meta = item?.metadata ?? {};
   const flavor = d.flavor || body.flavor_name || nameOf(item?.resources?.flavor);
   const used = stacksUsing(d.id);
+  const connectorSection = () => `<div style="margin-top:16px"><div class="sec-title">${icon("plug", 10)}Service connector</div>${connectorInfo(res)}</div>`;
   let info;
   if (!res || res.status === "loading") info = loadingBlock("Reading the component…");
-  else if (res.status === "error") info = errorBlock(res.error, "retry-component");
+  else if (res.status === "error") info = errorBlock(res.error, "retry-component") + connectorSection();
   else {
-    const connector = meta.connector && !meta.connector.permission_denied ? meta.connector : null;
     info = `<dl class="kv">
       <dt>ID</dt><dd><span class="copyable"><span class="mono ell">${esc(item?.id ?? d.id)}</span>${copyBtn(item?.id ?? d.id, "Copy component ID")}</span></dd>
       <dt>Type</dt><dd>${esc(t.label)}</dd>
@@ -898,17 +987,14 @@ function componentDrawer(d) {
       <dt>Created</dt><dd>${esc(fmtDate(body.created))}</dd>
       <dt>Updated</dt><dd>${esc(fmtDate(body.updated))}</dd>
       <dt>Labels</dt><dd>${labelsOf(meta.labels)}</dd>
-    </dl>
-    <div style="margin-top:16px"><div class="sec-title">${icon("plug", 10)}Service connector</div>
-      ${connector ? `<dl class="kv"><dt>Connector</dt><dd><button type="button" class="linkbtn" data-act="view" data-view="connectors">${esc(connector.name ?? shortId(connector.id))}</button></dd>${meta.connector_resource_id ? `<dt>Resource</dt><dd><span class="mono">${esc(meta.connector_resource_id)}</span></dd>` : ""}</dl>` : `<div class="empty-note">No service connector is linked; the component authenticates on its own.</div>`}
-    </div>`;
+    </dl>${connectorSection()}`;
   }
   return `<div class="dh"><span class="itile sage">${icon(t.icon, 14)}</span>
     <div class="dh-main"><div class="dh-title">${esc(d.name)}</div><div class="dh-sub"><span>${esc(t.label)}</span>${flavor ? flavorBadge(flavor) : ""}</div></div>${closeBtn()}</div>
     <div class="dbody">
       <section><div class="sec-title">Component</div>${info}</section>
-      <section><div class="sec-title">${icon("layers", 10)}Used by ${used.length} stack${used.length === 1 ? "" : "s"}</div>
-        ${used.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px">${used.map((s) => `<button type="button" class="fchip" data-act="stack" data-id="${esc(s.id)}">${icon("layers", 12)}${esc(s.name)}</button>`).join("")}</div>` : `<div class="empty-note">No stack you can see uses this component.</div>`}
+      <section><div class="sec-title">${icon("layers", 10)}Used by ${used.length}${knowsEveryStack() ? "" : " loaded"} stack${used.length === 1 ? "" : "s"}</div>
+        ${used.length ? `<div style="display:flex;flex-wrap:wrap;gap:6px">${used.map((s) => `<button type="button" class="fchip" data-act="stack" data-id="${esc(s.id)}">${icon("layers", 12)}${esc(s.name)}</button>`).join("")}</div>` : `<div class="empty-note">${knowsEveryStack() ? "No stack you can see uses this component." : "Not in loaded stacks. One that is not loaded may still use it."}</div>`}
       </section>
       <section>${flavorSchema(d, flavor)}</section>
     </div>`;
@@ -956,17 +1042,17 @@ function yamlOf(flavor, type, fields) {
 // Loading data
 // ===================================================================
 let loadSeq = 0;
+let clearDue = false;
 
 async function refresh({ hard = false } = {}) {
   const seq = ++loadSeq;
-  if (hard) clearCaches();
+  if (hard) clearDue = true;
   state.stacksLoading = true;
-  state.stacksError = null;
   renderTopbar();
   if (!state.stacks.length) renderMain();
-  let stacks = [];
+  let listed;
   try {
-    stacks = itemsOf(await callTool("zenml_list_stacks", { size: 100 }));
+    listed = await listAllPages("zenml_list_stacks", { size: 100 });
   } catch (error) {
     if (seq !== loadSeq) return;
     state.stacksLoading = false;
@@ -976,7 +1062,10 @@ async function refresh({ hard = false } = {}) {
     return;
   }
   if (seq !== loadSeq) return;
-  state.stacks = stacks;
+  state.stacksError = null;
+  state.stacks = listed.items;
+  state.stacksTruncated = listed.truncated;
+  state.stacksNote = listed.note;
   const wanted = state.userPicked ? state.stackId : (openedIn.stack ?? state.stackId);
   state.missingStack = null;
   let chosen = matchStack(wanted);
@@ -994,6 +1083,9 @@ async function refresh({ hard = false } = {}) {
   state.stackId = state.missingStack ? null : (chosen ?? state.stacks[0])?.id ?? null;
   state.stacksLoading = false;
   state.stacksLoaded = true;
+  // Only now is everything below read again: a refresh that fails before this
+  // point leaves what was loaded on screen.
+  if (clearDue) { clearCaches(); clearDue = false; }
   renderAll();
   const work = [];
   if (state.stackId) work.push(loadRuns(state.stackId));
@@ -1013,16 +1105,11 @@ function loadRuns(stackId) {
     });
 }
 function loadComponents() {
-  const promise = loadOnce(cache.components, "all", async () => {
-    const page = await callTool("zenml_list_stack_components", { size: 200 });
-    const entry = cache.components.get("all");
-    if (entry) entry.total = page?.total ?? null;
-    return itemsOf(page);
-  });
-  return promise.then(() => { renderTopbar(); if (state.view === "components") renderMain(); });
+  return loadOnce(cache.components, "all", () => listAllPages("zenml_list_stack_components", { size: 200 }))
+    .then(() => { renderTopbar(); if (state.view === "components") renderMain(); });
 }
 function loadConnectors() {
-  return loadOnce(cache.connectors, "all", async () => itemsOf(await callTool("zenml_list_service_connectors", { size: 100 })))
+  return loadOnce(cache.connectors, "all", () => listAllPages("zenml_list_service_connectors", { size: 100 }))
     .then(() => { renderTopbar(); if (state.view === "connectors") renderMain(); });
 }
 function loadComponentDetail(d) {
@@ -1067,13 +1154,14 @@ async function showView(view) {
 }
 async function openComponent(id, type, name, flavor) {
   const known = state.stacks.flatMap(stackComponents).find((c) => c.id === id)
-    ?? (cache.components.get("all")?.data ?? []).find((c) => c.id === id);
+    ?? (cache.components.get("all")?.data?.items ?? []).find((c) => c.id === id);
   state.drawer = { id, type: type || known?.type, name: name || known?.name || shortId(id), flavor: flavor || known?.flavor || null, schemaMode: "fields" };
   renderDrawer();
   renderMain();
   await loadComponentDetail(state.drawer);
 }
 
+const copyTimers = new WeakMap();
 async function copyText(text, button) {
   let ok = false;
   try { await navigator.clipboard.writeText(String(text)); ok = true; } catch {}
@@ -1090,10 +1178,16 @@ async function copyText(text, button) {
     } catch {}
   }
   if (button && ok) {
-    const before = button.innerHTML;
+    // A second click within the 1.2s must not take "Copied" for the label.
+    button.dataset.origHtml ??= button.innerHTML;
     button.classList.add("done");
     button.innerHTML = button.classList.contains("copy-btn") ? icon("check", 12) : `${icon("check", 12)}Copied`;
-    setTimeout(() => { button.classList.remove("done"); button.innerHTML = before; }, 1200);
+    clearTimeout(copyTimers.get(button));
+    copyTimers.set(button, setTimeout(() => {
+      button.classList.remove("done");
+      button.innerHTML = button.dataset.origHtml;
+      delete button.dataset.origHtml;
+    }, 1200));
   }
 }
 
@@ -1125,9 +1219,18 @@ function onInput(e) {
   if (state.view === "stacks") {
     const rail = $("rail-list");
     if (rail) rail.innerHTML = railItems();
+    const select = $("stack-select");
+    if (select) select.innerHTML = stackOptions();
   } else {
     renderMain();
   }
+}
+function onChange(e) {
+  if (e.target?.id !== "stack-select" || !e.target.value) return null;
+  const picked = selectStack(e.target.value);
+  // Selecting draws the pane again; keep the keyboard on the picker.
+  $("stack-select")?.focus?.();
+  return picked;
 }
 function onKey(e) {
   const t = e.target;
@@ -1139,6 +1242,7 @@ function onKey(e) {
 }
 document.addEventListener("click", onClick);
 document.addEventListener("input", onInput);
+document.addEventListener("change", onChange);
 document.addEventListener("keydown", onKey);
 
 // ===================================================================
