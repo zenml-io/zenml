@@ -28,6 +28,23 @@ from zenml.enums import (
     HookType,
     RunWaitConditionResolution,
 )
+from zenml.integrations.registry import integration_registry
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _warm_up_integration_activation() -> None:
+    """Activate all installed integrations before any test runs a pipeline.
+
+    Every pipeline run activates the installed integrations before it creates
+    its run. The first activation in a process imports heavy libraries such as
+    torch, transformers and tensorflow, which can take a minute on CI runners
+    where every integration is installed. The tests below start pipelines in
+    a background thread and give the run 20 seconds to appear, so doing this
+    in the first test would time out, and a rerun would race the abandoned
+    thread from the earlier attempt. Doing it here moves that one-off cost out
+    of the polling window.
+    """
+    integration_registry.activate_integrations()
 
 
 def _hook_noop() -> None:
