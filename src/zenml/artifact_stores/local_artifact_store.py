@@ -19,6 +19,7 @@ artifacts get stored.
 """
 
 import os
+import re
 from typing import TYPE_CHECKING, ClassVar, Optional, Set, Type, Union
 
 from pydantic import field_validator
@@ -32,6 +33,7 @@ from zenml.config.global_config import GlobalConfiguration
 from zenml.exceptions import ArtifactStoreInterfaceError
 from zenml.io.local_filesystem import LocalFilesystem
 from zenml.utils import io_utils
+from zenml.utils.filesystem_access import is_server_process
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -64,11 +66,14 @@ class LocalArtifactStoreConfig(BaseArtifactStoreConfig):
         Raises:
             ArtifactStoreInterfaceError: If the given path is not a local path.
         """
-        remote_prefixes = ["gs://", "hdfs://", "s3://", "az://", "abfs://"]
-        if any(path.startswith(prefix) for prefix in remote_prefixes):
+        # A drive letter is a local path on Windows. Reject URI schemes,
+        # including bare scheme names that could become directory names.
+        if (
+            re.match(r"^[A-Za-z][A-Za-z0-9+.\-]*:", path)
+            and not os.path.splitdrive(path)[0]
+        ):
             raise ArtifactStoreInterfaceError(
-                f"The path '{path}' you defined for your local artifact store "
-                f"starts with a remote prefix."
+                "Local artifact stores require a filesystem path without a URI scheme."
             )
         return path
 
@@ -109,8 +114,8 @@ class LocalArtifactStore(LocalFilesystem, BaseArtifactStore):
     def path(self) -> str:
         """Returns the path to the local artifact store.
 
-        If the user has not defined a path in the config, this will create a
-        sub-folder in the global config directory.
+        The client initializes the directory. On the server, reading store
+        metadata must never create a user-specified directory.
 
         Returns:
             The path to the local artifact store.
@@ -122,7 +127,8 @@ class LocalArtifactStore(LocalFilesystem, BaseArtifactStore):
             self._path = self.config.path
         else:
             self._path = self.get_default_local_path(self.id)
-        io_utils.create_dir_recursive_if_not_exists(self._path)
+        if not is_server_process():
+            io_utils.create_dir_recursive_if_not_exists(self._path)
         return self._path
 
     @property
