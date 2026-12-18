@@ -294,7 +294,21 @@ class BaseOrchestrator(StackComponent, ABC):
         # in the orchestrator environment
         base_environment.update(secrets)
 
-        if placeholder_run and placeholder_run.original_run:
+        # The runner that submits server-triggered snapshots sets this flag.
+        # When it is set, no pre-submission step processing (replay pruning or
+        # client-side caching) runs here, because both evaluate
+        # snapshot-controlled sources, cache functions and lazy loaders via
+        # `populate_request`. The orchestrator performs this work in its own
+        # execution environment instead.
+        prevent_client_side_caching = handle_bool_env_var(
+            ENV_ZENML_PREVENT_CLIENT_SIDE_CACHING, default=False
+        )
+
+        if (
+            placeholder_run
+            and placeholder_run.original_run
+            and not prevent_client_side_caching
+        ):
             from zenml.execution.pipeline.utils import (
                 skip_steps_and_prune_snapshot,
             )
@@ -307,10 +321,6 @@ class BaseOrchestrator(StackComponent, ABC):
             if not run_required:
                 self._cleanup_run()
                 return
-
-        prevent_client_side_caching = handle_bool_env_var(
-            ENV_ZENML_PREVENT_CLIENT_SIDE_CACHING, default=False
-        )
 
         if (
             placeholder_run
