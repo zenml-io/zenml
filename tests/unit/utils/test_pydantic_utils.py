@@ -14,6 +14,8 @@
 
 import gc
 import inspect
+import sys
+import types
 from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, Optional
 
@@ -212,15 +214,15 @@ def test_validate_function_args_caches_signature_and_validator(monkeypatch):
     from zenml.steps import utils as step_utils
 
     resolve_calls = 0
-    original_get_resolved_signature = step_utils.get_resolved_signature
+    original_resolve_signature = step_utils.resolve_function_signature
 
-    def counting_get_resolved_signature(func):
+    def counting_resolve_signature(func):
         nonlocal resolve_calls
         resolve_calls += 1
-        return original_get_resolved_signature(func)
+        return original_resolve_signature(func)
 
     monkeypatch.setattr(
-        step_utils, "get_resolved_signature", counting_get_resolved_signature
+        step_utils, "resolve_function_signature", counting_resolve_signature
     )
 
     def f(a: int, b: str = "x") -> None:
@@ -302,3 +304,117 @@ def test_validate_function_args_thread_safe_and_gc_friendly():
         getattr(fn, "__name__", None) != "temp"
         for fn in pydantic_utils._VALIDATE_FUNCTION_ARGS_CACHE.keys()
     )
+
+
+@pytest.mark.parametrize(
+    ("definition", "valid_value", "invalid_value"),
+    [
+        (
+            "def fn(value: 'Expected') -> None:\n    pass\n",
+            42,
+            "not-an-int",
+        ),
+        (
+            (
+                "from __future__ import annotations\n"
+                "def fn(value: Expected) -> None:\n"
+                "    pass\n"
+            ),
+            42,
+            "not-an-int",
+        ),
+        (
+            (
+                "from __future__ import annotations\n"
+                "def fn(value: list[Expected]) -> None:\n"
+                "    pass\n"
+            ),
+            [1, 2],
+            ["not-an-int"],
+        ),
+        (
+            (
+                "from __future__ import annotations\n"
+                "from typing import Annotated\n"
+                "def fn(value: Annotated[Expected, 'm']) -> None:\n"
+                "    pass\n"
+            ),
+            42,
+            "not-an-int",
+        ),
+        (
+            (
+                "from typing import ForwardRef\n"
+                "def fn(value: ForwardRef('Expected')) -> None:\n"
+                "    pass\n"
+            ),
+            42,
+            "not-an-int",
+        ),
+    ],
+)
+def test_validate_function_args_skips_caching_unresolved_forward_ref(
+    monkeypatch: pytest.MonkeyPatch,
+    definition: str,
+    valid_value,
+    invalid_value,
+) -> None:
+    """Verify unresolved forward refs are not cached as `Any`."""
+    module_name = "_zenml_forward_ref_test_mod"
+    module = types.ModuleType(module_name)
+    monkeypatch.setitem(sys.modules, module_name, module)
+    module.__dict__["__name__"] = module_name
+    exec(definition, module.__dict__)
+    fn = module.__dict__["fn"]
+    config = ConfigDict(arbitrary_types_allowed=True)
+
+    # Before Expected is bound, fallback to Any accepts non-numeric input.
+    result = pydantic_utils.validate_function_args(fn, config, invalid_value)
+    assert result == {"value": invalid_value}
+    assert fn not in pydantic_utils._VALIDATE_FUNCTION_ARGS_CACHE
+
+    module.__dict__["Expected"] = int
+
+    with pytest.raises(ValidationError):
+        pydantic_utils.validate_function_args(fn, config, invalid_value)
+
+    validated = pydantic_utils.validate_function_args(fn, config, valid_value)
+    assert validated == {"value": valid_value}
+    assert fn in pydantic_utils._VALIDATE_FUNCTION_ARGS_CACHE
+
+
+def test_validate_function_args_caches_any_alias_and_bounds_configs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify `Any` aliases still cache and config cache keys stay bounded."""
+    module_name = "_zenml_any_alias_test_mod"
+    module = types.ModuleType(module_name)
+    monkeypatch.setitem(sys.modules, module_name, module)
+    module.__dict__["__name__"] = module_name
+    exec(
+        (
+            "from __future__ import annotations\n"
+            "from typing import Any as TAny\n"
+            "def fn(value: TAny) -> None:\n"
+            "    pass\n"
+        ),
+        module.__dict__,
+    )
+    fn = module.__dict__["fn"]
+    assert pydantic_utils.validate_function_args(fn, None, "ok") == {
+        "value": "ok"
+    }
+    assert fn in pydantic_utils._VALIDATE_FUNCTION_ARGS_CACHE
+
+    assert pydantic_utils._make_config_cache_key(
+        ConfigDict(strict=True)
+    ) != pydantic_utils._make_config_cache_key(
+        ConfigDict(strict=1)  # type: ignore[typeddict-item]
+    )
+
+    for i in range(pydantic_utils._MAX_CONFIGS_PER_FUNC + 5):
+        pydantic_utils.validate_function_args(
+            fn, ConfigDict(title=f"cfg_{i}"), "ok"
+        )
+    _, _, validators = pydantic_utils._VALIDATE_FUNCTION_ARGS_CACHE[fn]
+    assert len(validators) <= pydantic_utils._MAX_CONFIGS_PER_FUNC

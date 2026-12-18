@@ -345,7 +345,8 @@ class YAMLSerializationMixin(BaseModel):
         return cls.model_validate(dict_)
 
 
-_ConfigCacheKey = Tuple[Tuple[str, Any], ...]
+_MAX_CONFIGS_PER_FUNC = 16
+_ConfigCacheKey = Tuple[Tuple[str, Type[Any], Any], ...]
 _ValidatedCallable = Callable[..., Tuple[Tuple[Any, ...], Dict[str, Any]]]
 _FunctionValidationCacheEntry = Tuple[
     inspect.Signature,
@@ -361,19 +362,23 @@ _VALIDATE_FUNCTION_ARGS_CACHE: weakref.WeakKeyDictionary[
 
 def _make_config_cache_key(
     config: Optional[ConfigDict],
-) -> Optional[Tuple[Tuple[str, Any], ...]]:
+) -> Optional[_ConfigCacheKey]:
     """Build a hashable cache key for an optional Pydantic ConfigDict.
 
     Args:
         config: Optional Pydantic configuration dictionary.
 
     Returns:
-        A sorted tuple of config items if hashable, otherwise None.
+        A sorted tuple of `(key, value_type, value)` entries if hashable,
+        otherwise None.
     """
-    if config is None:
+    if not config:
         return ()
     try:
-        key = tuple(sorted(config.items()))
+        key = tuple(
+            (k, type(v), v)
+            for k, v in sorted(config.items(), key=lambda item: item[0])
+        )
         hash(key)
         return key
     except TypeError:
@@ -439,14 +444,13 @@ def validate_function_args(
     Returns:
         The validated arguments.
     """
-    from zenml.steps.utils import get_resolved_signature
+    from zenml.steps.utils import resolve_function_signature
 
     config_key = _make_config_cache_key(__config)
     signature: Optional[inspect.Signature] = None
     variadic_keyword_parameter: Optional[str] = None
-    validated_function: Optional[
-        Callable[..., Tuple[Tuple[Any, ...], Dict[str, Any]]]
-    ] = None
+    validated_function: Optional[_ValidatedCallable] = None
+    can_cache_signature = True
 
     with _VALIDATE_FUNCTION_ARGS_LOCK:
         try:
@@ -460,7 +464,9 @@ def validate_function_args(
                 validated_function = validators.get(config_key)
 
     if signature is None:
-        signature = get_resolved_signature(__func)
+        resolved = resolve_function_signature(__func)
+        signature = resolved.signature
+        can_cache_signature = not resolved.has_unresolved_param_annotations
         variadic_keyword_parameter = next(
             (
                 parameter.name
@@ -472,24 +478,30 @@ def validate_function_args(
 
     if validated_function is None:
         validated_function = _build_validated_callable(signature, __config)
-        with _VALIDATE_FUNCTION_ARGS_LOCK:
-            try:
-                cached_entry = _VALIDATE_FUNCTION_ARGS_CACHE.get(__func)
-                if cached_entry is None:
-                    new_validators: Dict[
-                        Optional[_ConfigCacheKey], _ValidatedCallable
-                    ] = {}
-                    if config_key is not None:
-                        new_validators[config_key] = validated_function
-                    _VALIDATE_FUNCTION_ARGS_CACHE[__func] = (
-                        signature,
-                        variadic_keyword_parameter,
-                        new_validators,
-                    )
-                elif config_key is not None:
-                    cached_entry[2].setdefault(config_key, validated_function)
-            except TypeError:
-                pass
+        if can_cache_signature:
+            with _VALIDATE_FUNCTION_ARGS_LOCK:
+                try:
+                    cached_entry = _VALIDATE_FUNCTION_ARGS_CACHE.get(__func)
+                    if cached_entry is None:
+                        new_validators: Dict[
+                            Optional[_ConfigCacheKey], _ValidatedCallable
+                        ] = {}
+                        if config_key is not None:
+                            new_validators[config_key] = validated_function
+                        _VALIDATE_FUNCTION_ARGS_CACHE[__func] = (
+                            signature,
+                            variadic_keyword_parameter,
+                            new_validators,
+                        )
+                    elif config_key is not None and (
+                        config_key in cached_entry[2]
+                        or len(cached_entry[2]) < _MAX_CONFIGS_PER_FUNC
+                    ):
+                        cached_entry[2].setdefault(
+                            config_key, validated_function
+                        )
+                except TypeError:
+                    pass
 
     # This raises a pydantic.ValidationError in case the arguments are not valid
     validated_args, validated_kwargs = validated_function(*args, **kwargs)
