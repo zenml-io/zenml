@@ -289,6 +289,12 @@ class BaseOrchestrator(StackComponent, ABC):
         # in the orchestrator environment
         base_environment.update(secrets)
 
+        # The runner that submits server-triggered snapshots sets this flag.
+        # When it is set, no pre-submission step processing (client-side
+        # caching) runs here, because it evaluates snapshot-controlled
+        # sources, cache functions and lazy loaders via `populate_request`.
+        # The orchestrator performs this work in its own execution
+        # environment instead.
         prevent_client_side_caching = handle_bool_env_var(
             ENV_ZENML_PREVENT_CLIENT_SIDE_CACHING, default=False
         )
