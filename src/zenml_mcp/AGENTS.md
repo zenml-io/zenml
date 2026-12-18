@@ -42,10 +42,17 @@ trigger-update semantics. Keep those copies aligned when ZenML core changes;
 - **Generic resource tools**: `generic_tools.py`, `resource_spec.py`,
   `resource_catalog.py`, `resources.py`, `resource_writes.py`,
   `resource_actions.py`.
-- **Views, prompts, resources, and UI assets**: `views.py` and `ui/`. HTML
-  views under `ui/` mirror upstream `mcp-zenml`; `views.py` inlines
-  `ui/ext-apps-1.0.1/app-with-deps.js` so views load nothing from external
-  origins, and rewrites upstream tool and error names to match `zenml_mcp`.
+- **Views, prompts, resources, and UI assets**: `views.py` and `ui/`. The
+  `pipeline-runs` and `run-activity-chart` views mirror upstream `mcp-zenml`;
+  `views.py` inlines `ui/ext-apps-1.0.1/app-with-deps.js` so views load
+  nothing from external origins, and rewrites upstream tool and error names to
+  match `zenml_mcp`. The `dag-inspector` and `stack-explorer` views are this
+  package's own: they call `zenml_mcp` tools by name, mark the library's place
+  with `/* {{EXT_APPS}} */`, and forward only the opening call's `workspace`
+  to their tool calls, because every tool refuses unknown arguments.
+  `tests/unit/zenml_mcp/test_new_views.py` runs them in Node against a mock
+  host (`view_host.mjs`) and checks each call's arguments against its tool's
+  model. Each has a `?demo=1` preview with sample data.
 
 ## Invariants to Preserve
 

@@ -1,0 +1,847 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mcp-kit · every component, every state</title>
+<link rel="stylesheet" href="mcp-kit.css">
+<style>
+  /* Test-page layout only (mirrors the K1–K4 boards on Pa2). Not part of the kit. */
+  body { margin: 0; background: #0f0e0c; }
+  .kit-pair { display: flex; align-items: flex-start; gap: 80px; padding: 40px; width: max-content; }
+  .kit-board { display: flex; flex-direction: column; gap: 48px; padding: 64px; width: 2056px; }
+  .kit-board[data-board="states"] { gap: 40px; width: 1520px; }
+  .kit-board[data-board="gaps"] { width: 2056px; }
+  .kit-title { color: var(--foreground); font-size: 20px; line-height: 28px; font-weight: 500; margin: 0 0 -24px; }
+  .kit-row { display: flex; align-items: flex-start; gap: 48px; }
+  .kit-card { display: flex; align-items: flex-start; gap: 56px; padding: 24px; border-radius: 8px; background: var(--card); border: 1px solid var(--border); }
+  .kit-card[data-col] { flex-direction: column; gap: 20px; }
+  .kit-col { display: flex; flex-direction: column; gap: 16px; }
+  .kit-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+  .kit-label { font-size: 12px; line-height: 16px; color: var(--tertiary-foreground); }
+  .kit-states { display: grid; grid-template-columns: repeat(6, 210px); column-gap: 16px; align-items: center; min-height: 32px; }
+  .kit-states > * { justify-self: start; }
+  .kit-inner { padding: 0; border: 0; }
+  .kit-frame { flex: none; }
+  .kit-dag { display: flex; flex-direction: column; align-items: center; }
+</style>
+<script>
+  // First paint: theme from the OS until a host says otherwise (each board below locks its own).
+  document.documentElement.dataset.theme = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+</script>
+</head>
+<body>
+
+<!-- ═══════════════ K1 / K2: kit ═══════════════ -->
+<div class="kit-pair" id="pair-kit"></div>
+<!-- ═══════════════ K3 / K4: states ═══════════════ -->
+<div class="kit-pair" id="pair-states"></div>
+<!-- ═══════════════ Kit gaps (§9 + coordinator) ═══════════════ -->
+<div class="kit-pair" id="pair-gaps"></div>
+
+<template id="tpl-kit">
+  <!-- Frames -->
+  <div class="kit-row">
+    <div class="mcp-app kit-frame" data-mcp-app data-brand="kitaru" style="width:760px">
+      <div class="mcp-host-frame" data-size="inline">
+        <div class="mcp-host-frame__app">
+          <header class="mcp-host-frame__top-bar">
+            <a class="mcp-brand-mark" data-variant="lockup" data-brand="kitaru" href="https://cloud.zenml.io" aria-label="Kitaru"><i data-brand="kitaru"></i></a>
+            <div class="mcp-host-frame__actions">
+              <button class="mcp-icon-button" type="button" data-role="refresh" aria-label="Refresh"><i data-i="refresh-cw" data-s="14"></i></button>
+              <button class="mcp-icon-button" type="button" aria-label="Fullscreen" aria-pressed="false"><i data-i="maximize-2" data-s="14"></i></button>
+            </div>
+          </header>
+          <div class="mcp-host-frame__body">
+            <main class="mcp-host-frame__content">
+              <div class="mcp-host-frame__pickers">
+                <div class="mcp-select" data-float>
+                  <button class="mcp-select-trigger" type="button" data-size="sm" data-listbox="exp"><span class="mcp-select-trigger__label">Experiment</span><span class="mcp-select-trigger__value">refund-policy-v2</span><i data-i="chevron-down"></i></button>
+                  <div class="mcp-select-menu" role="listbox" aria-label="Experiment" style="width:280px" data-menu="exp">
+                    <div class="mcp-select-option" role="option" aria-selected="true"><span class="mcp-select-option__text"><span class="mcp-select-option__label">refund-policy-v2</span></span><span class="mcp-select-option__check"><i data-i="check"></i></span></div>
+                    <div class="mcp-select-option" role="option" aria-selected="false"><span class="mcp-select-option__text"><span class="mcp-select-option__label">refund-policy-v1</span></span><span class="mcp-select-option__check"><i data-i="check"></i></span></div>
+                  </div>
+                </div>
+              </div>
+              <div class="mcp-section">
+                <div class="mcp-section-head"><h2 class="mcp-section-head__title">Runs</h2>
+                  <div class="mcp-section-head__trailing">
+                    <div class="mcp-segmented" role="radiogroup" aria-label="View"><button class="mcp-segmented__item" role="radio" aria-checked="true" type="button">Runs</button><button class="mcp-segmented__item" role="radio" aria-checked="false" type="button">Evaluators</button></div>
+                  </div>
+                </div>
+                <div class="mcp-table" role="table" aria-label="Runs" data-expandable style="--mcp-cols:36px minmax(0,1fr) 120px 160px 88px">
+                  <div class="mcp-table-header" role="row"><div class="mcp-table-header__lane" role="columnheader"><span class="sr-only">Details</span></div><div class="mcp-table-cell" role="columnheader" data-header>Run</div><div class="mcp-table-cell" role="columnheader" data-header>Status</div><div class="mcp-table-cell" role="columnheader" data-header>Evaluators</div><div class="mcp-table-cell" role="columnheader" data-header data-edge="end">Duration</div></div>
+                  <div class="mcp-table-row" role="row" aria-expanded="true">
+                    <div class="mcp-table-row__lane" role="cell"><button class="mcp-table-row__chevron" type="button" aria-expanded="true" aria-label="Run #3 · v14"><i data-i="chevron-right"></i></button></div>
+                    <div class="mcp-table-cell" role="cell" data-lead>Run #3 · v14</div>
+                    <div class="mcp-table-cell" role="cell"><span class="mcp-status-pill" data-status="completed"><span class="mcp-status-dot" data-status="completed"></span>Completed</span></div>
+                    <div class="mcp-table-cell" role="cell"><div class="mcp-pass-fail-tally" role="img" aria-label="6 of 7 pass"><div class="mcp-pass-fail-tally__bar"><span data-tone="good" style="--v:6"></span><span data-tone="bad" style="--v:1"></span></div><span class="mcp-pass-fail-tally__count">6 of 7 <span>pass</span></span></div></div>
+                    <div class="mcp-table-cell" role="cell" data-edge="end">4m 12s</div>
+                    <div class="mcp-table-row__detail" role="cell"><div class="mcp-table-row__detail-body">
+                      <div class="mcp-fact-row"><span class="mcp-fact-row__label">Stack</span><span class="mcp-fact-row__value">default</span></div>
+                      <div class="mcp-fact-row"><span class="mcp-fact-row__label">Run id</span><span class="mcp-fact-row__value" data-mono>8f3a2c1e</span></div>
+                    </div></div>
+                  </div>
+                  <div class="mcp-table-row" role="row" aria-expanded="false">
+                    <div class="mcp-table-row__lane" role="cell"><button class="mcp-table-row__chevron" type="button" aria-expanded="false" aria-label="Run #2 · v13"><i data-i="chevron-right"></i></button></div>
+                    <div class="mcp-table-cell" role="cell" data-lead>Run #2 · v13</div>
+                    <div class="mcp-table-cell" role="cell"><span class="mcp-status-pill" data-status="failed"><span class="mcp-status-dot" data-status="failed"></span>Failed</span></div>
+                    <div class="mcp-table-cell" role="cell"><div class="mcp-pass-fail-tally"><div class="mcp-pass-fail-tally__bar"><span data-tone="good" style="--v:3"></span><span data-tone="bad" style="--v:4"></span></div><span class="mcp-pass-fail-tally__count">3 of 7 <span>pass</span></span></div></div>
+                    <div class="mcp-table-cell" role="cell" data-edge="end">3m 58s</div>
+                    <div class="mcp-table-row__detail" role="cell"><div class="mcp-table-row__detail-body"><div class="mcp-fact-row"><span class="mcp-fact-row__label">Stack</span><span class="mcp-fact-row__value">default</span></div></div></div>
+                  </div>
+                  <div class="mcp-table-row" role="row" aria-expanded="false" data-last>
+                    <div class="mcp-table-row__lane" role="cell"><button class="mcp-table-row__chevron" type="button" aria-expanded="false" aria-label="Run #1 · v12"><i data-i="chevron-right"></i></button></div>
+                    <div class="mcp-table-cell" role="cell" data-lead>Run #1 · v12</div>
+                    <div class="mcp-table-cell" role="cell"><span class="mcp-status-pill" data-status="cached"><span class="mcp-status-dot" data-status="cached"></span>Cached</span></div>
+                    <div class="mcp-table-cell" role="cell"><div class="mcp-pass-fail-tally"><div class="mcp-pass-fail-tally__bar"><span data-tone="good" style="--v:5"></span><span data-tone="bad" style="--v:2"></span></div><span class="mcp-pass-fail-tally__count">5 of 7 <span>pass</span></span></div></div>
+                    <div class="mcp-table-cell" role="cell" data-edge="end">4m 40s</div>
+                    <div class="mcp-table-row__detail" role="cell"><div class="mcp-table-row__detail-body"><div class="mcp-fact-row"><span class="mcp-fact-row__label">Stack</span><span class="mcp-fact-row__value">default</span></div></div></div>
+                  </div>
+                  <div class="mcp-table-footer"><button class="mcp-table-footer__link" type="button">Show more</button><span class="mcp-table-footer__spacer"></span><span class="mcp-table-footer__meta">1–3 of 9</span></div>
+                </div>
+              </div>
+            </main>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="mcp-app kit-frame" data-mcp-app data-brand="zenml" style="width:1120px">
+      <div class="mcp-host-frame" data-size="fullscreen" data-panel-layout="side" data-panel-open>
+        <div class="mcp-host-frame__app">
+          <header class="mcp-host-frame__top-bar">
+            <a class="mcp-brand-mark" data-variant="lockup" data-brand="zenml" href="https://cloud.zenml.io" aria-label="ZenML"><i data-brand="zenml"></i></a>
+            <div class="mcp-host-frame__actions">
+              <button class="mcp-icon-button" type="button" data-role="refresh" aria-label="Refresh"><i data-i="refresh-cw" data-s="14"></i></button>
+              <button class="mcp-icon-button" type="button" aria-label="Fullscreen" aria-pressed="true"><i data-i="minimize-2" data-s="14"></i></button>
+            </div>
+          </header>
+          <div class="mcp-host-frame__body">
+            <main class="mcp-host-frame__content">
+              <div class="mcp-host-frame__pickers">
+                <button class="mcp-select-trigger" type="button" data-size="sm"><span class="mcp-select-trigger__label">Pipeline</span><span class="mcp-select-trigger__value">training</span><i data-i="chevron-down"></i></button>
+                <button class="mcp-select-trigger" type="button" data-size="sm"><span class="mcp-select-trigger__label">Run</span><span class="mcp-select-trigger__value">#0087</span><i data-i="chevron-down"></i></button>
+              </div>
+              <div class="mcp-section">
+                <div class="mcp-section-head"><h2 class="mcp-section-head__title">Steps</h2></div>
+                <div class="mcp-table" role="table" aria-label="Steps" style="--mcp-cols:minmax(0,1fr) 120px 88px">
+                  <div class="mcp-table-header" role="row"><div class="mcp-table-cell" role="columnheader" data-header data-edge="start">Step</div><div class="mcp-table-cell" role="columnheader" data-header>Status</div><div class="mcp-table-cell" role="columnheader" data-header data-edge="end">Duration</div></div>
+                  <div class="mcp-table-row" role="row" data-clickable><div class="mcp-table-cell" role="cell" data-lead data-edge="start">data_loader</div><div class="mcp-table-cell" role="cell"><span class="mcp-status-pill" data-status="completed"><span class="mcp-status-dot" data-status="completed"></span>Completed</span></div><div class="mcp-table-cell" role="cell" data-edge="end">38s</div></div>
+                  <div class="mcp-table-row" role="row" data-clickable aria-current="true"><div class="mcp-table-cell" role="cell" data-lead data-edge="start">trainer</div><div class="mcp-table-cell" role="cell"><span class="mcp-status-pill" data-status="running"><span class="mcp-status-dot" data-status="running"></span>Running</span></div><div class="mcp-table-cell" role="cell" data-edge="end">4m 12s</div></div>
+                  <div class="mcp-table-row" role="row" data-clickable><div class="mcp-table-cell" role="cell" data-lead data-edge="start">evaluator</div><div class="mcp-table-cell" role="cell"><span class="mcp-status-pill" data-status="queued"><span class="mcp-status-dot" data-status="queued"></span>Queued</span></div><div class="mcp-table-cell" role="cell" data-edge="end"><span class="mcp-missing">—</span></div></div>
+                  <div class="mcp-table-row" role="row" data-clickable data-last><div class="mcp-table-cell" role="cell" data-lead data-edge="start">deployer</div><div class="mcp-table-cell" role="cell"><span class="mcp-status-pill" data-status="skipped"><span class="mcp-status-dot" data-status="skipped"></span>Skipped</span></div><div class="mcp-table-cell" role="cell" data-edge="end"><span class="mcp-missing">—</span></div></div>
+                </div>
+              </div>
+            </main>
+            <aside class="mcp-drawer" data-variant="step" data-body="flush" role="dialog" aria-modal="false" aria-label="trainer">
+              <header class="mcp-drawer__header">
+                <div class="mcp-drawer__head"><div class="mcp-drawer__title-block"><div class="mcp-drawer__title-line"><h2 class="mcp-drawer__title" tabindex="-1">trainer</h2></div></div>
+                  <button class="mcp-icon-button mcp-drawer__close" type="button" data-size="sm" aria-label="Close"><i data-i="x" data-s="14"></i></button></div>
+                <div class="mcp-tabs" data-variant="panel"><div class="mcp-tabs__list" role="tablist" aria-label="Step">
+                  <button class="mcp-tabs__tab" role="tab" aria-selected="true" type="button">Overview</button>
+                  <button class="mcp-tabs__tab" role="tab" aria-selected="false" type="button">I/O<span class="mcp-count-badge">1</span></button>
+                  <button class="mcp-tabs__tab" role="tab" aria-selected="false" type="button">Logs</button>
+                  <button class="mcp-tabs__tab" role="tab" aria-selected="false" type="button">Code</button>
+                  <span class="mcp-tabs__indicator"></span>
+                </div></div>
+              </header>
+              <div class="mcp-drawer__body">
+                <dl class="mcp-drawer__facts">
+                  <div class="mcp-fact-row"><dt class="mcp-fact-row__label">Status</dt><dd class="mcp-fact-row__value"><span class="mcp-status-pill" data-status="running"><span class="mcp-status-dot" data-status="running"></span>Running</span></dd></div>
+                  <div class="mcp-fact-row"><dt class="mcp-fact-row__label">Duration</dt><dd class="mcp-fact-row__value">4m 12s</dd></div>
+                  <div class="mcp-fact-row"><dt class="mcp-fact-row__label">Step id</dt><dd class="mcp-fact-row__value" data-mono>8f3a2c1e</dd></div>
+                </dl>
+                <section class="mcp-panel-section">
+                  <button class="mcp-panel-section__head" type="button" aria-expanded="true"><i data-i="chevron-right" data-chevron></i><span class="mcp-panel-section__title">Parameters</span></button>
+                  <div class="mcp-panel-section__body"><div class="mcp-panel-section__inner">Train a gradient-boosted churn classifier.</div></div>
+                </section>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Parts -->
+  <div class="kit-card">
+    <div class="kit-col">
+      <div class="kit-line">
+        <span class="mcp-status-pill" data-status="completed"><span class="mcp-status-dot" data-status="completed"></span>Completed</span>
+        <span class="mcp-status-pill" data-status="running"><span class="mcp-status-dot" data-status="running"></span>Running</span>
+        <span class="mcp-status-pill" data-status="queued"><span class="mcp-status-dot" data-status="queued"></span>Queued</span>
+        <span class="mcp-status-pill" data-status="failed"><span class="mcp-status-dot" data-status="failed"></span>Failed</span>
+        <span class="mcp-status-pill" data-status="cached"><span class="mcp-status-dot" data-status="cached"></span>Cached</span>
+        <span class="mcp-status-pill" data-status="canceled"><span class="mcp-status-dot" data-status="canceled"></span>Canceled</span>
+      </div>
+      <div class="kit-line" style="gap:16px">
+        <span class="mcp-status-lane"><span class="mcp-status-dot" data-status="completed"></span></span>
+        <span class="mcp-status-lane"><span class="mcp-status-dot" data-status="running"></span></span>
+        <span class="mcp-status-lane"><span class="mcp-status-dot" data-status="queued"></span></span>
+        <span class="mcp-status-lane"><span class="mcp-status-dot" data-status="initializing"></span></span>
+        <span class="mcp-status-lane"><span class="mcp-status-dot" data-status="failed"></span></span>
+        <span class="mcp-status-lane"><span class="mcp-status-dot" data-status="stopped"></span></span>
+      </div>
+    </div>
+    <div class="kit-col">
+      <div class="kit-line"><span class="mcp-chip"><span class="mcp-chip__key">region:</span><span class="mcp-chip__value">eu-west-1</span></span><span class="mcp-chip"><span class="mcp-chip__key">team:</span><span class="mcp-chip__value">platform</span></span><span class="mcp-chip"><span class="mcp-chip__value">env=prod</span></span></div>
+      <div class="kit-line"><span class="mcp-tag">production</span><span class="mcp-tag">staging</span><span class="mcp-count-badge">4</span><span class="mcp-count-badge">128</span></div>
+    </div>
+    <div class="kit-col">
+      <div class="kit-line">
+        <div class="mcp-segmented" data-size="sm" role="radiogroup" aria-label="Group"><button class="mcp-segmented__item" role="radio" aria-checked="true" type="button">Runs</button><button class="mcp-segmented__item" role="radio" aria-checked="false" type="button">Evaluators</button><button class="mcp-segmented__item" role="radio" aria-checked="false" type="button">Cost</button></div>
+        <div class="mcp-segmented" role="radiogroup" aria-label="Mode"><button class="mcp-segmented__item" role="radio" aria-checked="false" type="button">Graph</button><button class="mcp-segmented__item" role="radio" aria-checked="true" type="button">List</button></div>
+      </div>
+      <div class="kit-line">
+        <button class="mcp-select-trigger" type="button" data-size="sm"><span class="mcp-select-trigger__label">Stack</span><span class="mcp-select-trigger__value">default</span><i data-i="chevron-down"></i></button>
+        <button class="mcp-select-trigger" type="button" data-size="sm"><span class="mcp-select-trigger__value">Run #3 · v14</span><i data-i="chevron-down"></i></button>
+        <button class="mcp-icon-button" type="button" aria-label="Refresh"><i data-i="refresh-cw" data-s="14"></i></button>
+        <button class="mcp-icon-button" type="button" data-variant="outline" aria-label="Fullscreen" aria-pressed="true"><i data-i="maximize-2" data-s="14"></i></button>
+        <button class="mcp-icon-button" type="button" data-variant="outline" aria-label="More"><i data-i="ellipsis" data-s="14"></i></button>
+        <button class="mcp-icon-button mcp-drawer__close" type="button" data-size="sm" aria-label="Close"><i data-i="x" data-s="14"></i></button>
+      </div>
+    </div>
+    <div class="kit-col">
+      <div class="kit-line">
+        <button class="mcp-button" type="button" data-variant="primary"><i data-i="external-link"></i><span class="mcp-button__label">Open</span></button>
+        <button class="mcp-button" type="button" data-variant="primary"><i data-i="external-link"></i><span class="mcp-button__label">Open</span></button>
+        <button class="mcp-button" type="button" data-variant="ghost">Show more</button>
+        <button class="mcp-button" type="button" data-variant="secondary">Show more</button>
+      </div>
+      <div class="kit-line">
+        <button class="mcp-button" type="button" data-variant="outline" data-size="sm">Retry</button>
+        <button class="mcp-button" type="button" data-variant="secondary" data-size="sm">Retry</button>
+        <button class="mcp-button" type="button" data-variant="ghost" data-size="sm">Open link</button>
+        <button class="mcp-button" type="button" data-variant="primary" data-size="xs">Open</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tabs, panels and menus -->
+  <div class="kit-row">
+    <div class="kit-card" data-col style="padding:0;gap:16px;width:480px;overflow:hidden">
+      <div class="mcp-tabs" data-variant="page"><div class="mcp-tabs__list" role="tablist" aria-label="Sections">
+        <button class="mcp-tabs__tab" role="tab" aria-selected="true" type="button">Stacks<span class="mcp-count-badge">3</span></button>
+        <button class="mcp-tabs__tab" role="tab" aria-selected="false" type="button">Components<span class="mcp-count-badge">14</span></button>
+        <button class="mcp-tabs__tab" role="tab" aria-selected="false" type="button">Connectors<span class="mcp-count-badge">4</span></button>
+      </div></div>
+      <div class="kit-line" style="padding:0 20px 20px;gap:12px">
+        <div class="mcp-segmented" role="radiogroup" aria-label="View"><button class="mcp-segmented__item" role="radio" aria-checked="true" type="button">DAG</button><button class="mcp-segmented__item" role="radio" aria-checked="false" type="button">Timeline</button></div>
+        <div class="mcp-segmented" role="radiogroup" aria-label="Scope"><button class="mcp-segmented__item" role="radio" aria-checked="true" type="button">Shared</button><button class="mcp-segmented__item" role="radio" aria-checked="false" type="button">All</button></div>
+        <div class="mcp-segmented" data-size="sm" role="radiogroup" aria-label="Format"><button class="mcp-segmented__item" role="radio" aria-checked="true" type="button">Fields</button><button class="mcp-segmented__item" role="radio" aria-checked="false" type="button">YAML</button></div>
+      </div>
+    </div>
+    <div class="kit-card kit-inner" style="width:442px;overflow:hidden">
+      <aside class="mcp-drawer" data-variant="panel" data-fill style="min-height:360px" aria-label="trainer">
+        <header class="mcp-drawer__header"><div class="mcp-drawer__head">
+          <div class="mcp-drawer__title-block"><div class="mcp-drawer__title-line"><h2 class="mcp-drawer__title">trainer</h2></div><span class="mcp-drawer__subtitle text-label-mono">8f3a2c1e</span></div>
+          <button class="mcp-icon-button mcp-drawer__close" type="button" data-size="sm" aria-label="Close"><i data-i="x" data-s="14"></i></button>
+        </div></header>
+        <div class="mcp-drawer__body">
+          <dl class="mcp-drawer__facts">
+            <div class="mcp-fact-row"><dt class="mcp-fact-row__label">Status</dt><dd class="mcp-fact-row__value"><span class="mcp-status-pill" data-status="running"><span class="mcp-status-dot" data-status="running"></span>Running</span></dd></div>
+            <div class="mcp-fact-row"><dt class="mcp-fact-row__label">Duration</dt><dd class="mcp-fact-row__value">4m 12s</dd></div>
+            <div class="mcp-fact-row"><dt class="mcp-fact-row__label">Step id</dt><dd class="mcp-fact-row__value" data-mono>8f3a2c1e</dd></div>
+          </dl>
+          <section class="mcp-panel-section">
+            <button class="mcp-panel-section__head" type="button" aria-expanded="true"><i data-i="chevron-right" data-chevron></i><span class="mcp-panel-section__title">Docstring</span></button>
+            <div class="mcp-panel-section__body"><div class="mcp-panel-section__inner">Train a gradient-boosted churn classifier.</div></div>
+          </section>
+          <section class="mcp-panel-section">
+            <button class="mcp-panel-section__head" type="button" aria-expanded="false"><i data-i="chevron-right" data-chevron></i><span class="mcp-panel-section__title">Parameters</span><span class="mcp-count-badge">3</span></button>
+            <div class="mcp-panel-section__body"><div class="mcp-panel-section__inner"><div class="mcp-fact-row" data-mono-label><span class="mcp-fact-row__label">learning_rate</span><span class="mcp-fact-row__value">0.05</span></div></div></div>
+          </section>
+        </div>
+      </aside>
+    </div>
+    <div class="kit-card" style="width:360px;height:360px">
+      <div class="mcp-select">
+        <button class="mcp-select-trigger" type="button" data-size="sm" aria-expanded="true" data-state="open"><span class="mcp-select-trigger__label">Stack</span><span class="mcp-select-trigger__value">prod-aws-kubernetes</span><i data-i="chevron-down"></i></button>
+        <div class="mcp-select-menu" role="listbox" aria-label="Stack" style="width:280px">
+          <div class="mcp-select-option" role="option" aria-selected="false" data-lines="two"><span class="mcp-select-option__icon"><i data-i="laptop"></i></span><span class="mcp-select-option__text"><span class="mcp-select-option__label">default</span><span class="mcp-select-option__description">Local · local · local</span></span><span class="mcp-select-option__meta">2</span><span class="mcp-select-option__check"><i data-i="check"></i></span></div>
+          <div class="mcp-select-option" role="option" aria-selected="true" data-highlighted data-lines="two"><span class="mcp-select-option__icon"><i data-i="cloud"></i></span><span class="mcp-select-option__text"><span class="mcp-select-option__label">prod-aws-kubernetes</span><span class="mcp-select-option__description">Remote · kubernetes · s3 · aws</span></span><span class="mcp-select-option__meta">7</span><span class="mcp-select-option__check"><i data-i="check"></i></span></div>
+          <div class="mcp-select-option" role="option" aria-selected="false" data-lines="two"><span class="mcp-select-option__icon"><i data-i="cloud"></i></span><span class="mcp-select-option__text"><span class="mcp-select-option__label">staging-gcp-vertex</span><span class="mcp-select-option__description">Remote · vertex · gcp · gcp</span></span><span class="mcp-select-option__meta">5</span><span class="mcp-select-option__check"><i data-i="check"></i></span></div>
+        </div>
+      </div>
+    </div>
+    <div class="kit-card kit-inner" style="width:574px;background:transparent;border:0">
+      <div class="mcp-table" role="table" aria-label="Runs" style="--mcp-cols:minmax(0,1fr) 120px 88px">
+        <div class="mcp-table-header" role="row"><div class="mcp-table-cell" role="columnheader" data-header data-edge="start">Run</div><div class="mcp-table-cell" role="columnheader" data-header>Status</div><div class="mcp-table-cell" role="columnheader" data-header data-edge="end">Duration</div></div>
+        <div class="mcp-table-row" role="row" data-clickable><div class="mcp-table-cell" role="cell" data-lead data-edge="start">Run #3 · v14</div><div class="mcp-table-cell" role="cell"><span class="mcp-status-pill" data-status="completed"><span class="mcp-status-dot" data-status="completed"></span>Completed</span></div><div class="mcp-table-cell" role="cell" data-edge="end">4m 12s</div></div>
+        <div class="mcp-table-row" role="row" data-lines="two" data-clickable><div class="mcp-table-cell" role="cell" data-edge="start"><span class="mcp-table-cell__stack"><span class="mcp-table-cell__title">trainer</span><span class="mcp-table-cell__subtitle text-label-mono">8f3a2c1e</span></span></div><div class="mcp-table-cell" role="cell"><span class="mcp-status-pill" data-status="running"><span class="mcp-status-dot" data-status="running"></span>Running</span></div><div class="mcp-table-cell" role="cell" data-edge="end">4m 12s</div></div>
+        <div class="mcp-table-row" role="row" aria-selected="true" data-clickable><div class="mcp-table-cell" role="cell" data-lead data-edge="start">Run #3 · v14</div><div class="mcp-table-cell" role="cell"><span class="mcp-status-pill" data-status="completed"><span class="mcp-status-dot" data-status="completed"></span>Completed</span></div><div class="mcp-table-cell" role="cell" data-edge="end">4m 12s</div></div>
+        <div class="mcp-table-footer"><span class="mcp-table-footer__spacer"></span><span class="mcp-table-footer__meta">1–3 of 9</span><div class="mcp-table-footer__pager"><button class="mcp-icon-button" type="button" data-variant="outline" data-size="sm" aria-label="Previous page"><i data-i="chevron-left"></i></button><button class="mcp-icon-button" type="button" data-variant="outline" data-size="sm" aria-label="Next page"><i data-i="chevron-right"></i></button></div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- States and charts -->
+  <div class="kit-row">
+    <div class="kit-card kit-inner" style="width:400px;height:210px"><div class="mcp-state-banner" data-state="loading" aria-busy="true">
+      <div class="mcp-state-banner__row"><span class="mcp-skeleton"></span><span class="mcp-skeleton" style="width:64px"></span><span class="mcp-skeleton" style="width:48px"></span></div>
+      <div class="mcp-state-banner__row"><span class="mcp-skeleton" style="max-width:92%"></span><span class="mcp-skeleton" style="width:64px"></span><span class="mcp-skeleton" style="width:48px"></span></div>
+      <div class="mcp-state-banner__row"><span class="mcp-skeleton" style="max-width:96%"></span><span class="mcp-skeleton" style="width:64px"></span><span class="mcp-skeleton" style="width:48px"></span></div>
+      <div class="mcp-state-banner__row"><span class="mcp-skeleton" style="max-width:84%"></span><span class="mcp-skeleton" style="width:64px"></span><span class="mcp-skeleton" style="width:48px"></span></div>
+    </div></div>
+    <div class="kit-card kit-inner" style="width:400px;height:210px"><div class="mcp-state-banner" data-state="empty" role="status">
+      <div class="mcp-state-banner__media"><i data-i="workflow" data-s="20"></i></div><p class="mcp-state-banner__title">No runs yet</p>
+      <div class="mcp-state-banner__action"><button class="mcp-button" type="button" data-variant="outline" data-size="sm">Refresh</button></div>
+    </div></div>
+    <div class="kit-card kit-inner" style="width:400px;height:210px"><div class="mcp-state-banner" data-state="error" role="alert">
+      <div class="mcp-state-banner__media"><i data-i="circle-alert" data-s="20"></i></div><p class="mcp-state-banner__title">Couldn't load this stack</p>
+      <div class="mcp-state-banner__action"><button class="mcp-button" type="button" data-variant="outline" data-size="sm"><i data-i="rotate-ccw"></i><span class="mcp-button__label">Retry</span></button></div>
+    </div></div>
+    <div class="kit-card" data-col style="width:656px;gap:16px">
+      <div class="kit-line" style="gap:12px">
+        <span class="mcp-legend-item" style="--mcp-swatch:var(--chart-1)"><span class="mcp-legend-item__swatch"></span><span>Run #3 · v14</span><span class="mcp-legend-item__value">0.82</span></span>
+        <span class="mcp-legend-item" style="--mcp-swatch:var(--chart-2)"><span class="mcp-legend-item__swatch"></span><span>Run #2 · v13</span><span class="mcp-legend-item__value">0.84</span></span>
+        <span class="mcp-legend-item" style="--mcp-swatch:var(--chart-3)"><span class="mcp-legend-item__swatch"></span><span>Run #1 · v12</span><span class="mcp-legend-item__value">0.71</span></span>
+        <span class="mcp-legend-item" style="--mcp-swatch:var(--chart-4)"><span class="mcp-legend-item__swatch"></span><span>Baseline</span><span class="mcp-legend-item__value">0.58</span></span>
+      </div>
+      <div class="mcp-proportional-bar" data-size="md" role="img" aria-label="14 completed, 5 cached, 3 failed"><span style="--v:14;--c:var(--chart-good)"></span><span style="--v:5;--c:var(--chart-neutral)"></span><span style="--v:3;--c:var(--chart-bad)"></span></div>
+      <div class="mcp-pass-fail-tally" data-fill><div class="mcp-pass-fail-tally__bar"><span data-tone="good" style="--v:6"></span><span data-tone="bad" style="--v:1"></span></div><span class="mcp-pass-fail-tally__count">6 of 7 <span>pass</span></span></div>
+      <div class="kit-line" style="gap:24px">
+        <div class="mcp-mini-bars" role="img" aria-label="Last 8 runs"><span style="height:11px"></span><span style="height:16px"></span><span style="height:9px"></span><span style="height:20px"></span><span style="height:14px"></span><span style="height:18px"></span><span style="height:22px"></span><span data-focus="kitaru" style="height:32px"></span></div>
+        <div class="mcp-mini-bars"><span style="height:24px"></span><span style="height:12px"></span><span style="height:28px"></span><span data-focus="zenml" style="height:32px"></span><span style="height:20px"></span><span style="height:16px"></span><span style="height:26px"></span><span style="height:10px"></span></div>
+        <div class="mcp-mini-bars"><span style="height:12px"></span><span style="height:14px"></span><span style="height:18px"></span><span style="height:16px"></span><span style="height:22px"></span><span style="height:20px"></span><span style="height:24px"></span><span style="height:28px"></span><span style="height:26px"></span><span style="height:30px"></span><span style="height:28px"></span><span style="height:32px"></span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Run graph -->
+  <div class="kit-row" style="gap:24px">
+    <div class="kit-card" style="gap:32px">
+      <div class="kit-dag mcp-dag-canvas" style="padding:16px;border-radius:8px">
+        <button class="mcp-dag-step" type="button" data-status="completed"><span class="mcp-dag-step__head"><span class="mcp-dag-step__tile"><i data-mark="completed" data-tone="tile"></i></span><span class="mcp-dag-step__name">split_dataset</span><span class="mcp-dag-step__duration">6.1s</span></span></button>
+        <svg class="mcp-dag-edge" width="4" height="16" viewBox="0 0 4 16" aria-hidden="true"><path d="M2 0 V16"/></svg>
+        <button class="mcp-artifact-pill" type="button" data-type="data"><span class="mcp-artifact-pill__mark"><i data-i="database" data-s="12"></i></span><span class="mcp-artifact-pill__name">train_set</span></button>
+        <svg class="mcp-dag-edge" data-state="failed" width="4" height="16" viewBox="0 0 4 16" aria-hidden="true"><path d="M2 0 V16"/></svg>
+        <button class="mcp-dag-step" type="button" data-status="failed" aria-selected="true"><span class="mcp-dag-step__head"><span class="mcp-dag-step__tile"><i data-mark="failed" data-tone="tile"></i></span><span class="mcp-dag-step__name">train_xgboost</span><span class="mcp-dag-step__duration">19s</span></span>
+          <span class="mcp-dag-step__body"><span class="mcp-dag-step__error">ValueError: Invalid classes inferred from unique values of `y`. Expected: [0 1], got [1 2]</span><span class="mcp-dag-step__actions"><span class="mcp-button" data-variant="outline" data-size="xs">Logs</span><span class="mcp-button" data-variant="outline" data-size="xs">Code</span></span></span></button>
+        <svg class="mcp-dag-edge" data-dimmed width="4" height="16" viewBox="0 0 4 16" aria-hidden="true"><path d="M2 0 V16"/></svg>
+        <button class="mcp-dag-step" type="button" data-status="skipped"><span class="mcp-dag-step__head"><span class="mcp-dag-step__tile"><i data-mark="skipped" data-tone="tile"></i></span><span class="mcp-dag-step__name">evaluate_models</span><span class="mcp-dag-step__duration"></span></span></button>
+      </div>
+      <div class="kit-col" style="gap:12px">
+        <button class="mcp-dag-step" type="button" data-status="completed"><span class="mcp-dag-step__head"><span class="mcp-dag-step__tile"><i data-mark="completed" data-tone="tile"></i></span><span class="mcp-dag-step__name">engineer_features</span><span class="mcp-dag-step__duration">48s</span></span></button>
+        <button class="mcp-dag-step" type="button" data-status="completed" data-force="hover"><span class="mcp-dag-step__head"><span class="mcp-dag-step__tile"><i data-mark="completed" data-tone="tile"></i></span><span class="mcp-dag-step__name">engineer_features</span><span class="mcp-dag-step__duration">48s</span></span></button>
+        <button class="mcp-dag-step" type="button" data-status="completed" aria-selected="true"><span class="mcp-dag-step__head"><span class="mcp-dag-step__tile"><i data-mark="completed" data-tone="tile"></i></span><span class="mcp-dag-step__name">engineer_features</span><span class="mcp-dag-step__duration">48s</span></span></button>
+        <button class="mcp-dag-step" type="button" data-status="completed" data-force="focus"><span class="mcp-dag-step__head"><span class="mcp-dag-step__tile"><i data-mark="completed" data-tone="tile"></i></span><span class="mcp-dag-step__name">engineer_features</span><span class="mcp-dag-step__duration">48s</span></span></button>
+        <button class="mcp-dag-step" type="button" data-status="cached"><span class="mcp-dag-step__head"><span class="mcp-dag-step__tile"><i data-mark="cached" data-tone="tile"></i></span><span class="mcp-dag-step__name">load_data</span><span class="mcp-dag-step__duration">14s</span></span></button>
+        <button class="mcp-dag-step" type="button" data-status="running"><span class="mcp-dag-step__head"><span class="mcp-dag-step__tile"><i data-mark="running" data-tone="tile"></i></span><span class="mcp-dag-step__name">train_baseline</span><span class="mcp-dag-step__duration">2m 11s</span></span><span class="mcp-dag-step__strip"><span></span></span></button>
+        <button class="mcp-dag-step" type="button" data-status="queued" data-dimmed><span class="mcp-dag-step__head"><span class="mcp-dag-step__tile"><i data-mark="queued" data-tone="tile"></i></span><span class="mcp-dag-step__name">evaluate_models</span><span class="mcp-dag-step__duration"></span></span></button>
+      </div>
+      <div class="kit-col" style="gap:12px">
+        <button class="mcp-artifact-pill" type="button" data-type="data"><span class="mcp-artifact-pill__mark"><i data-i="database" data-s="12"></i></span><span class="mcp-artifact-pill__name">train_set</span></button>
+        <button class="mcp-artifact-pill" type="button" data-type="model"><span class="mcp-artifact-pill__mark"><i data-i="cpu" data-s="12"></i></span><span class="mcp-artifact-pill__name">baseline_model</span></button>
+        <button class="mcp-artifact-pill" type="button" data-type="schema"><span class="mcp-artifact-pill__mark"><i data-i="braces" data-s="12"></i></span><span class="mcp-artifact-pill__name">data_schema</span></button>
+        <button class="mcp-artifact-pill" type="button" data-type="analysis"><span class="mcp-artifact-pill__mark"><i data-i="file-search" data-s="12"></i></span><span class="mcp-artifact-pill__name">data_profile</span></button>
+        <button class="mcp-artifact-pill" type="button" data-type="statistics"><span class="mcp-artifact-pill__mark"><i data-i="chart-column" data-s="12"></i></span><span class="mcp-artifact-pill__name">features</span></button>
+        <button class="mcp-artifact-pill" type="button" data-type="service"><span class="mcp-artifact-pill__mark"><i data-i="server" data-s="12"></i></span><span class="mcp-artifact-pill__name">test_set</span></button>
+        <button class="mcp-artifact-pill" type="button" data-type="other" data-force="hover"><span class="mcp-artifact-pill__mark"><i data-i="file" data-s="12"></i></span><span class="mcp-artifact-pill__name">test_set</span></button>
+        <button class="mcp-artifact-pill" type="button" data-type="model" aria-selected="true"><span class="mcp-artifact-pill__mark"><i data-i="cpu" data-s="12"></i></span><span class="mcp-artifact-pill__name">baseline_model</span></button>
+        <div class="kit-line" style="gap:12px;margin-top:8px;height:48px">
+          <svg class="mcp-dag-edge" width="4" height="48" viewBox="0 0 4 48"><path d="M2 0 V48"/></svg>
+          <svg class="mcp-dag-edge" data-state="failed" width="4" height="48" viewBox="0 0 4 48"><path d="M2 0 V48"/></svg>
+          <svg class="mcp-dag-edge" data-state="running" width="4" height="48" viewBox="0 0 4 48"><path d="M2 0 V48"/></svg>
+          <svg class="mcp-dag-edge" data-state="lazy" width="4" height="48" viewBox="0 0 4 48"><path d="M2 0 V48"/></svg>
+          <svg class="mcp-dag-edge" data-state="selected" width="4" height="48" viewBox="0 0 4 48"><path d="M2 0 V48"/></svg>
+          <svg class="mcp-dag-edge" width="24" height="48" viewBox="0 0 24 48"><path d="M2 0 V20 Q2 24 6 24 H18 Q22 24 22 28 V48"/></svg>
+          <svg class="mcp-dag-edge" data-dimmed width="24" height="48" viewBox="0 0 24 48"><path d="M22 0 V20 Q22 24 18 24 H6 Q2 24 2 28 V48"/></svg>
+        </div>
+      </div>
+    </div>
+    <div class="kit-card kit-inner" style="width:1130px;overflow:hidden">
+      <div class="mcp-timeline" style="width:100%">
+        <div class="mcp-timeline-header"><div class="mcp-timeline-header__name">Step</div><div class="mcp-timeline-header__lane"><div class="mcp-timeline-header__axis"><span>0s</span><span>1m</span><span>2m</span><span>3m</span></div><div class="mcp-timeline-header__spacer"></div></div></div>
+        <div class="mcp-timeline-row" data-status="completed" tabindex="0"><div class="mcp-timeline-row__name-lane"><span class="mcp-timeline-row__tile"><i data-mark="completed" data-tone="tile" data-s="12"></i></span><span class="mcp-timeline-row__name">load_data</span></div><div class="mcp-timeline-row__track-lane"><div class="mcp-timeline-row__track"><span class="mcp-timeline-row__bar" style="--start:0;--span:7"></span></div><span class="mcp-timeline-row__duration">14s</span></div></div>
+        <div class="mcp-timeline-row" data-status="cached" tabindex="0"><div class="mcp-timeline-row__name-lane"><span class="mcp-timeline-row__tile"><i data-mark="cached" data-tone="tile" data-s="12"></i></span><span class="mcp-timeline-row__name">validate_data</span></div><div class="mcp-timeline-row__track-lane"><div class="mcp-timeline-row__track"><span class="mcp-timeline-row__bar" style="--start:7;--span:0.4"></span></div><span class="mcp-timeline-row__duration">800ms</span></div></div>
+        <div class="mcp-timeline-row" data-status="completed" tabindex="0" data-force="hover"><div class="mcp-timeline-row__name-lane"><span class="mcp-timeline-row__tile"><i data-mark="completed" data-tone="tile" data-s="12"></i></span><span class="mcp-timeline-row__name">engineer_features</span></div><div class="mcp-timeline-row__track-lane"><div class="mcp-timeline-row__track"><span class="mcp-timeline-row__bar" style="--start:8;--span:24"></span></div><span class="mcp-timeline-row__duration">48s</span></div></div>
+        <div class="mcp-timeline-row" data-status="completed" tabindex="0" data-force="focus"><div class="mcp-timeline-row__name-lane"><span class="mcp-timeline-row__tile"><i data-mark="completed" data-tone="tile" data-s="12"></i></span><span class="mcp-timeline-row__name">split_dataset</span></div><div class="mcp-timeline-row__track-lane"><div class="mcp-timeline-row__track"><span class="mcp-timeline-row__bar" style="--start:32;--span:3"></span></div><span class="mcp-timeline-row__duration">6.1s</span></div></div>
+        <div class="mcp-timeline-row" data-status="running" tabindex="0"><div class="mcp-timeline-row__name-lane"><span class="mcp-timeline-row__tile"><i data-mark="running" data-tone="tile" data-s="12"></i></span><span class="mcp-timeline-row__name">train_baseline</span></div><div class="mcp-timeline-row__track-lane"><div class="mcp-timeline-row__track"><span class="mcp-timeline-row__bar" style="--start:35;--span:60"></span></div><span class="mcp-timeline-row__duration">2m 11s</span></div></div>
+        <div class="mcp-timeline-row" data-status="failed" tabindex="0" aria-selected="true"><div class="mcp-timeline-row__name-lane"><span class="mcp-timeline-row__tile"><i data-mark="failed" data-tone="tile" data-s="12"></i></span><span class="mcp-timeline-row__name">train_xgboost</span></div><div class="mcp-timeline-row__track-lane"><div class="mcp-timeline-row__track"><span class="mcp-timeline-row__bar" style="--start:35;--span:9"></span></div><span class="mcp-timeline-row__duration">19s</span></div></div>
+        <div class="mcp-timeline-row" data-status="skipped" tabindex="0" data-last><div class="mcp-timeline-row__name-lane"><span class="mcp-timeline-row__tile"><i data-mark="skipped" data-tone="tile" data-s="12"></i></span><span class="mcp-timeline-row__name">evaluate_models</span></div><div class="mcp-timeline-row__track-lane"><div class="mcp-timeline-row__track"><span class="mcp-timeline-row__skipped" style="--start:44">skipped</span></div><span class="mcp-timeline-row__duration" data-empty></span></div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Cards and cell charts -->
+  <div class="kit-row" style="gap:24px">
+    <article class="mcp-run-card" tabindex="0" style="width:400px;flex:none">
+      <div class="mcp-run-card__head"><span class="mcp-run-card__title">Run #12</span><span class="mcp-tag">Baseline</span><span class="mcp-run-card__spacer"></span><span class="mcp-status-pill" data-status="completed"><span class="mcp-status-dot" data-status="completed"></span>completed</span></div>
+      <div class="mcp-run-card__facts">
+        <div class="mcp-fact-row"><span class="mcp-fact-row__label">Agent</span><span class="mcp-fact-row__value">v6 · gpt-4o</span></div>
+        <div class="mcp-fact-row"><span class="mcp-fact-row__label">Cohort</span><span class="mcp-fact-row__value">refund-disputes v3 · 28 sessions</span></div>
+      </div>
+      <div class="mcp-proportional-bar" data-size="sm"><span style="--v:20;--c:var(--chart-good)"></span><span style="--v:1;--c:var(--chart-bad)"></span><span style="--v:1;--c:var(--chart-neutral)"></span></div>
+      <div class="mcp-run-card__legend">
+        <span class="mcp-legend-item" style="--mcp-swatch:var(--chart-good)"><span class="mcp-legend-item__swatch"></span><span>Completed</span><span class="mcp-legend-item__value">20</span></span>
+        <span class="mcp-legend-item" style="--mcp-swatch:var(--chart-bad)"><span class="mcp-legend-item__swatch"></span><span>Failed</span><span class="mcp-legend-item__value">1</span></span>
+        <span class="mcp-legend-item" style="--mcp-swatch:var(--chart-neutral)"><span class="mcp-legend-item__swatch"></span><span>Canceled</span><span class="mcp-legend-item__value">1</span></span>
+        <span class="mcp-run-card__total">22 total</span>
+      </div>
+    </article>
+    <div class="kit-card" style="gap:24px;flex-wrap:wrap;width:434px">
+      <div class="mcp-share-bar" role="img" aria-label="18 of 20"><span class="mcp-share-bar__value">18 of 20</span><div class="mcp-share-bar__track"><div class="mcp-share-bar__fill" style="width:90%"></div></div></div>
+      <div class="mcp-split-bar" role="img" aria-label="↑ 8 ↓ 2"><div class="mcp-split-bar__bar"><span data-tone="good" style="--v:8"></span><span data-tone="neutral" style="--v:10"></span><span data-tone="bad" style="--v:2"></span></div><div class="mcp-split-bar__counts"><span><i data-i="arrow-up" data-s="12" data-dir="up"></i><span>8</span></span><span><i data-i="arrow-down" data-s="12" data-dir="down"></i><span>2</span></span></div></div>
+      <span class="mcp-delta" data-sentiment="good"><i data-i="arrow-up" data-s="12"></i><span>+0.095 · +12.2%</span></span>
+      <div class="mcp-dot-strip" data-size="sm" style="width:280px;--plot:24px;--zero:28.6%">
+        <div class="mcp-dot-strip__plot"><span class="mcp-dot-strip__zero"></span><i data-tone="bad" style="--x:12"></i><i data-tone="bad" style="--x:20"></i><i data-tone="good" style="--x:40"></i><i data-tone="good" style="--x:48"></i><i data-tone="good" style="--x:56"></i><i data-tone="good" style="--x:64"></i></div>
+        <div class="mcp-dot-strip__axis"><div class="mcp-dot-strip__below"><span>−0.1</span></div><div class="mcp-dot-strip__above"><span>0</span><span>+0.25</span></div></div>
+      </div>
+    </div>
+    <div class="kit-card" style="width:410px">
+      <div class="mcp-dot-strip" data-size="md" style="width:360px;--plot:112px;--zero:28.6%">
+        <div class="mcp-dot-strip__plot"><span class="mcp-dot-strip__zero"></span><i data-tone="bad" style="--x:12;--lvl:0"></i><i data-tone="bad" style="--x:12;--lvl:1"></i><i data-tone="good" style="--x:40;--lvl:0"></i><i data-tone="good" style="--x:48;--lvl:0"></i><i data-tone="good" style="--x:48;--lvl:1"></i><i data-tone="good" style="--x:48;--lvl:2"></i><i data-tone="good" style="--x:56;--lvl:0"></i><i data-tone="good" style="--x:64;--lvl:0"></i></div>
+        <div class="mcp-dot-strip__axis"><div class="mcp-dot-strip__below"><span>−0.1</span></div><div class="mcp-dot-strip__above"><span>0</span><span>+0.25</span></div></div>
+      </div>
+    </div>
+    <div class="kit-card" data-col style="width:272px;gap:16px">
+      <div class="kit-line" style="gap:12px"><i data-mark="completed"></i><i data-mark="failed"></i><i data-mark="running" data-still></i><i data-mark="initializing"></i><i data-mark="queued"></i><i data-mark="cached"></i><i data-mark="skipped"></i><i data-mark="stopped"></i><i data-mark="paused"></i></div>
+      <div class="kit-line" style="gap:12px"><i data-mark="completed" data-tone="tile"></i><i data-mark="failed" data-tone="tile"></i><i data-mark="running" data-tone="tile" data-still></i></div>
+    </div>
+  </div>
+
+  <!-- Code, fields and loading -->
+  <div class="kit-row" style="gap:24px">
+    <div class="kit-card" style="width:640px">
+      <div class="mcp-log-viewer">
+        <div class="mcp-log-viewer__toolbar">
+          <label class="mcp-search-field" data-size="sm"><i data-i="search" data-s="14"></i><input class="mcp-search-field__input" type="search" placeholder="Filter lines" aria-label="Filter lines"></label>
+          <span class="mcp-log-viewer__count">17 lines</span>
+          <button class="mcp-button" type="button" data-variant="outline" data-size="xs"><i data-i="copy" data-s="12"></i><span class="mcp-button__label">Copy</span></button>
+        </div>
+        <div class="mcp-code-block" data-fade><pre class="mcp-code-block__body" tabindex="0" aria-label="Logs">
+<span class="mcp-code-block__line"><span class="mcp-code-block__num">1</span><span class="mcp-code-block__text">09:43:22 INFO     Step train_xgboost has started.</span></span>
+<span class="mcp-code-block__line"><span class="mcp-code-block__num">2</span><span class="mcp-code-block__text">09:43:22 INFO     Preparing 38,568 training rows with 46 features</span></span>
+<span class="mcp-code-block__line"><span class="mcp-code-block__num">3</span><span class="mcp-code-block__text">09:43:25 INFO     XGBoost 2.1.3, tree_method=hist, device=cpu</span></span>
+<span class="mcp-code-block__line" data-error><span class="mcp-code-block__num">4</span><span class="mcp-code-block__text">09:43:41 ERROR    Failed to run step train_xgboost.</span></span>
+<span class="mcp-code-block__line" data-error><span class="mcp-code-block__num">5</span><span class="mcp-code-block__text">Traceback (most recent call last):</span></span>
+<span class="mcp-code-block__line"><span class="mcp-code-block__num">6</span><span class="mcp-code-block__text">    raise ValueError(</span></span>
+<span class="mcp-code-block__line" data-error><span class="mcp-code-block__num">7</span><span class="mcp-code-block__text">ValueError: Invalid classes inferred from unique values of `y`.  Expected: [0 1], got [1 2]</span></span>
+<span class="mcp-code-block__line" data-error><span class="mcp-code-block__num">8</span><span class="mcp-code-block__text">09:43:41 ERROR    Step train_xgboost failed after 19.4s.</span></span>
+</pre><span class="mcp-code-block__fade"></span></div>
+      </div>
+    </div>
+    <div class="kit-card" data-col style="width:440px;gap:16px">
+      <div class="mcp-command-box"><span class="mcp-command-box__text">zenml stack set prod-aws-kubernetes</span><button class="mcp-icon-button mcp-copy-button" type="button" data-variant="ghost" data-size="xs" aria-label="Copy command"><i data-i="copy" data-s="12"></i></button></div>
+      <div class="mcp-code-block" data-copy data-fade><pre class="mcp-code-block__body" tabindex="0" aria-label="Traceback">
+<span class="mcp-code-block__line"><span class="mcp-code-block__num">1</span><span class="mcp-code-block__text">  File "/app/steps/train_xgboost.py", line 27, in train_xgboost</span></span>
+<span class="mcp-code-block__line"><span class="mcp-code-block__num">2</span><span class="mcp-code-block__text">    model.fit(X_train, y_train, eval_set=[(X_val, y_val)])</span></span>
+<span class="mcp-code-block__line"><span class="mcp-code-block__num">3</span><span class="mcp-code-block__text">    raise ValueError(</span></span>
+<span class="mcp-code-block__line" data-error><span class="mcp-code-block__num">4</span><span class="mcp-code-block__text">ValueError: Invalid classes inferred from unique values of `y`.</span></span>
+</pre><span class="mcp-code-block__fade"></span><div class="mcp-code-block__copy"><button class="mcp-icon-button mcp-copy-button" type="button" data-variant="ghost" data-size="xs" aria-label="Copy"><i data-i="copy" data-s="12"></i></button></div></div>
+      <div>
+        <div class="mcp-schema-field" data-divider><div class="mcp-schema-field__head"><span class="mcp-schema-field__name">kubernetes_namespace</span><span class="mcp-tag">string</span></div><span class="mcp-schema-field__description">Namespace that pipeline pods run in.</span><span class="mcp-schema-field__default">default: "zenml"</span></div>
+        <div class="mcp-schema-field"><div class="mcp-schema-field__head"><span class="mcp-schema-field__name">kubernetes_namespace</span><span class="mcp-tag">string</span></div><span class="mcp-schema-field__description">Namespace that pipeline pods run in.</span><span class="mcp-schema-field__default">default: "zenml"</span></div>
+      </div>
+    </div>
+    <div class="kit-card" data-col style="width:280px;gap:16px">
+      <label class="mcp-search-field" style="width:100%"><i data-i="search" data-s="14"></i><input class="mcp-search-field__input" type="search" placeholder="Search stacks" aria-label="Search stacks"></label>
+      <label class="mcp-search-field" style="width:100%" data-force="focus-within"><i data-i="search" data-s="14"></i><input class="mcp-search-field__input" type="search" placeholder="Search stacks" aria-label="Search stacks"></label>
+      <label class="mcp-search-field" style="width:100%"><i data-i="search" data-s="14"></i><input class="mcp-search-field__input" type="search" value="kubernetes" aria-label="Search stacks"><button class="mcp-search-field__clear" type="button" aria-label="Clear"><i data-i="x" data-s="12"></i></button></label>
+      <label class="mcp-search-field" data-size="sm" style="width:100%"><i data-i="search" data-s="14"></i><input class="mcp-search-field__input" type="search" placeholder="Filter lines" aria-label="Filter lines"></label>
+      <div class="kit-line" style="gap:12px"><span class="mcp-logo-chip" data-variant="chip"><i data-i="box" data-s="14"></i><span>Kubernetes</span></span><span class="mcp-logo-chip" data-variant="cell"><i data-i="box" data-s="16"></i><span>Kubernetes</span></span></div>
+      <div class="kit-line"><span class="mcp-tag"><i data-i="cloud" data-s="12"></i>Remote</span><span class="mcp-tag"><i data-i="laptop" data-s="12"></i>Local</span></div>
+      <div class="kit-line" style="gap:4px"><button class="mcp-icon-button mcp-copy-button" type="button" data-variant="ghost" data-size="xs" aria-label="Copy"><i data-i="copy" data-s="12"></i></button><button class="mcp-icon-button mcp-copy-button" type="button" data-variant="ghost" data-size="xs" aria-label="Copy" data-force="hover"><i data-i="copy" data-s="12"></i></button><button class="mcp-icon-button mcp-copy-button" type="button" data-variant="ghost" data-size="xs" aria-label="Copy" data-force="focus"><i data-i="copy" data-s="12"></i></button><button class="mcp-icon-button mcp-copy-button" type="button" data-variant="ghost" data-size="xs" aria-label="Copied" data-copied><i data-i="check" data-s="12"></i></button></div>
+    </div>
+    <div class="kit-card" data-col style="width:496px;gap:24px">
+      <div class="kit-line" style="gap:16px;align-items:flex-start"><span class="mcp-skeleton" data-variant="block" style="width:160px;--h:80px"></span><div class="kit-col" style="gap:8px"><span class="mcp-skeleton" style="width:160px"></span><span class="mcp-skeleton" style="width:120px"></span><span class="mcp-skeleton" style="width:140px"></span></div></div>
+      <div class="mcp-skeleton-table" aria-hidden="true" style="width:100%">
+        <div class="mcp-skeleton__row"><span style="width:40%"></span><span style="width:18%"></span><span style="width:14%"></span></div>
+        <div class="mcp-skeleton__row"><span style="width:32%"></span><span style="width:22%"></span><span style="width:10%"></span></div>
+        <div class="mcp-skeleton__row"><span style="width:46%"></span><span style="width:14%"></span><span style="width:16%"></span></div>
+        <div class="mcp-skeleton__row"><span style="width:28%"></span><span style="width:20%"></span><span style="width:12%"></span></div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<template id="tpl-states">
+  <div class="kit-card" data-col>
+    <div class="kit-states kit-label"><span>Rest</span><span>Hover</span><span>Focus visible</span><span>Pressed</span><span>Disabled</span><span>Selected / open</span></div>
+    <div class="kit-states" data-row="button-primary"></div>
+    <div class="kit-states" data-row="button-secondary"></div>
+    <div class="kit-states" data-row="button-outline"></div>
+    <div class="kit-states" data-row="button-ghost"></div>
+    <div class="kit-states" data-row="icon-ghost"></div>
+    <div class="kit-states" data-row="icon-outline"></div>
+    <div class="kit-states" data-row="close"></div>
+    <div class="kit-states" data-row="copy"></div>
+  </div>
+  <div class="kit-card" data-col>
+    <div class="kit-states" data-row="segmented"></div>
+    <div class="kit-states" data-row="trigger"></div>
+    <div class="kit-states" data-row="option"></div>
+    <div class="kit-states" data-row="search"></div>
+    <div class="kit-states" data-row="footer" style="min-height:44px"></div>
+    <div class="kit-states" data-row="logo"></div>
+  </div>
+  <div class="kit-row" style="gap:16px">
+    <div class="kit-card kit-inner" data-col style="width:440px;gap:0;overflow:hidden" data-row="tabs"></div>
+    <div class="kit-card kit-inner" style="width:928px;overflow:hidden;align-self:flex-start" data-row="rows"></div>
+  </div>
+  <div class="kit-row" style="gap:16px">
+    <div class="mcp-app kit-frame" data-mcp-app data-brand="kitaru" style="width:600px">
+      <div class="mcp-host-frame" data-size="inline">
+        <div class="mcp-host-frame__app">
+          <header class="mcp-host-frame__top-bar"><a class="mcp-brand-mark" data-variant="lockup" data-brand="kitaru" href="https://cloud.zenml.io" aria-label="Kitaru"><i data-brand="kitaru"></i></a><div class="mcp-host-frame__actions"><button class="mcp-icon-button" type="button" data-role="refresh" aria-label="Refresh"><i data-i="refresh-cw" data-s="14"></i></button><button class="mcp-icon-button" type="button" aria-label="Fullscreen"><i data-i="maximize-2" data-s="14"></i></button></div></header>
+          <div class="mcp-host-frame__body"><main class="mcp-host-frame__content">
+            <div class="mcp-host-frame__pickers">
+              <button class="mcp-select-trigger" type="button" data-size="sm"><span class="mcp-select-trigger__label">Experiment</span><span class="mcp-select-trigger__value">refund-policy-v2</span><i data-i="chevron-down"></i></button>
+              <button class="mcp-select-trigger" type="button" data-size="sm"><span class="mcp-select-trigger__label">Run</span><span class="mcp-select-trigger__value">Run #3 · v14</span><i data-i="chevron-down"></i></button>
+            </div>
+            <div class="mcp-section">
+              <div class="mcp-section-head"><h2 class="mcp-section-head__title">Runs</h2><div class="mcp-section-head__trailing"><div class="mcp-segmented" role="radiogroup" aria-label="View"><button class="mcp-segmented__item" role="radio" aria-checked="true" type="button">Runs</button><button class="mcp-segmented__item" role="radio" aria-checked="false" type="button">Evaluators</button></div></div></div>
+              <div class="mcp-table" role="table" aria-label="Runs" data-expandable style="--mcp-cols:36px minmax(0,1fr) 120px 160px 88px;--mcp-cols-narrow:36px minmax(0,1fr) 120px 88px">
+                <div class="mcp-table-header" role="row"><div class="mcp-table-header__lane" role="columnheader"><span class="sr-only">Details</span></div><div class="mcp-table-cell" role="columnheader" data-header>Run</div><div class="mcp-table-cell" role="columnheader" data-header>Status</div><div class="mcp-table-cell" role="columnheader" data-header data-priority="secondary">Evaluators</div><div class="mcp-table-cell" role="columnheader" data-header data-edge="end">Duration</div></div>
+                <div class="mcp-table-row" role="row" aria-expanded="false"><div class="mcp-table-row__lane" role="cell"><button class="mcp-table-row__chevron" type="button" aria-expanded="false" aria-label="Run #3 · v14"><i data-i="chevron-right"></i></button></div><div class="mcp-table-cell" role="cell" data-lead>Run #3 · v14</div><div class="mcp-table-cell" role="cell"><span class="mcp-status-pill" data-status="completed"><span class="mcp-status-dot" data-status="completed"></span>Completed</span></div><div class="mcp-table-cell" role="cell" data-priority="secondary">6 of 7 pass</div><div class="mcp-table-cell" role="cell" data-edge="end">4m 12s</div></div>
+                <div class="mcp-table-row" role="row" aria-expanded="false" data-last><div class="mcp-table-row__lane" role="cell"><button class="mcp-table-row__chevron" type="button" aria-expanded="false" aria-label="Run #2 · v13"><i data-i="chevron-right"></i></button></div><div class="mcp-table-cell" role="cell" data-lead>Run #2 · v13</div><div class="mcp-table-cell" role="cell"><span class="mcp-status-pill" data-status="failed"><span class="mcp-status-dot" data-status="failed"></span>Failed</span></div><div class="mcp-table-cell" role="cell" data-priority="secondary">3 of 7 pass</div><div class="mcp-table-cell" role="cell" data-edge="end">3m 58s</div></div>
+                <div class="mcp-table-footer"><button class="mcp-table-footer__link" type="button">Show more</button><span class="mcp-table-footer__spacer"></span><span class="mcp-table-footer__meta">1–3 of 9</span></div>
+              </div>
+            </div>
+          </main></div>
+        </div>
+      </div>
+    </div>
+    <div class="mcp-app kit-frame" data-mcp-app style="width:600px;align-self:flex-start;border-radius:8px;overflow:hidden;border:1px solid var(--border)">
+      <div class="mcp-tabs" data-variant="page" data-scroll style="border-bottom:0"><div class="mcp-tabs__list" role="tablist" aria-label="Sections">
+        <button class="mcp-tabs__tab" role="tab" aria-selected="true" type="button">Stacks<span class="mcp-count-badge">3</span></button>
+        <button class="mcp-tabs__tab" role="tab" aria-selected="false" type="button">Components<span class="mcp-count-badge">14</span></button>
+        <button class="mcp-tabs__tab" role="tab" aria-selected="false" type="button">Connectors<span class="mcp-count-badge">4</span></button>
+      </div><div class="mcp-tabs__end"><label class="mcp-search-field" style="width:200px"><i data-i="search" data-s="14"></i><input class="mcp-search-field__input" type="search" placeholder="Search stacks" aria-label="Search stacks"></label><button class="mcp-icon-button" type="button" data-role="search" aria-label="Search stacks"><i data-i="search" data-s="14"></i></button></div></div>
+    </div>
+  </div>
+</template>
+
+<template id="tpl-gaps">
+  <h2 class="kit-title">Kit gaps closed in code (§9 and the SE9–SE20 / E7–E15 boards)</h2>
+  <div class="kit-row">
+    <!-- Content header: title picker, override chips, tag tones, links -->
+    <div class="kit-card" data-col style="width:560px">
+      <h1 class="mcp-title-picker"><button type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Experiment"><span class="mcp-title-picker__text">refund-policy-v3-model-swap</span><i data-i="chevron-down"></i></button></h1>
+      <h1 class="mcp-title-picker"><button type="button" aria-haspopup="listbox" aria-expanded="true" aria-label="Experiment"><span class="mcp-title-picker__text">refund-policy-v3-model-swap</span><i data-i="chevron-down"></i></button></h1>
+      <h1 class="mcp-title-picker"><button type="button" disabled aria-label="Experiment"><span class="mcp-title-picker__text">refund-policy-v3-model-swap</span><i data-i="chevron-down"></i></button></h1>
+      <div class="mcp-overrides"><span class="mcp-override"><span class="mcp-override__key">model</span><span class="mcp-override__value">gpt-4o → claude-sonnet-4-5</span></span><span class="mcp-override"><span class="mcp-override__key">temperature</span><span class="mcp-override__value">0.2 → 0</span></span></div>
+      <div class="kit-line"><span class="mcp-tag">Attempt 2</span><span class="mcp-tag" data-tone="destructive">failed</span><span class="mcp-tag" data-tone="warning">Expires in 3h</span><span class="mcp-tag">required</span><span class="mcp-tag"><i data-i="lock" data-s="12"></i>sensitive</span></div>
+      <div class="kit-line" style="gap:16px"><span class="mcp-status-text">Never expires</span><span class="mcp-status-text" data-tone="warning">Expires in 3h</span><span class="mcp-status-text" data-tone="destructive">Expired 2d ago</span></div>
+      <div class="kit-line text-label" style="gap:16px"><a class="mcp-link" href="https://docs.zenml.io">Flavor docs<i data-i="external-link" data-s="12"></i></a><button class="mcp-link" type="button">aws-prod-iam</button><button class="mcp-link" type="button" data-font="mono">train_xgboost</button><button class="mcp-link" type="button" disabled>Producer step</button></div>
+      <div class="kit-line" style="gap:16px">
+        <span class="mcp-delta" data-direction="changed"><i data-i="arrow-right" data-s="12"></i><span>changed</span></span>
+        <span class="mcp-delta" data-direction="unchanged"><span>—</span></span>
+        <span class="mcp-delta" data-sentiment="bad"><i data-i="arrow-down" data-s="12"></i><span>−0.035 · −4.2%</span></span>
+        <span class="mcp-verdict" data-tone="good"><i data-i="check" data-s="12"></i><span>true</span></span>
+        <span class="mcp-verdict" data-tone="bad"><i data-i="x" data-s="12"></i><span>false</span><i data-i="arrow-up" data-s="12" style="color:var(--success-text)"></i></span>
+      </div>
+      <div class="kit-line"><button class="mcp-button" type="button" data-variant="outline" data-size="sm"><i data-i="message-square"></i><span class="mcp-button__label">Discuss replay in chat</span></button>
+        <button class="mcp-icon-button" type="button" data-role="refresh" aria-busy="true" aria-label="Refresh"><i data-i="refresh-cw" data-s="14"></i></button>
+        <i data-i="timer" data-s="14" style="color:var(--muted-foreground)"></i><i data-i="plug" data-s="14" style="color:var(--muted-foreground)"></i><i data-i="info" data-s="14" style="color:var(--muted-foreground)"></i><i data-i="loader-circle" data-s="14" class="mcp-status-mark" data-status="running"></i>
+      </div>
+      <div style="position:relative;height:64px;align-self:stretch"><button class="mcp-segmented__item" type="button" style="position:absolute;right:0;top:0">All</button><div class="mcp-tooltip" data-static style="right:0;top:36px">Each run over everything it replayed, which a difference in coverage will skew.</div></div>
+    </div>
+    <!-- Notices, state banner rich body, empty notes -->
+    <div class="kit-card" data-col style="width:640px">
+      <div class="mcp-notice" data-tone="neutral" data-size="page" data-lines="one" role="note"><i data-i="lock" data-s="14"></i><div class="mcp-notice__body">Service connectors hold cloud credentials. This view shows how each one authenticates and what it reaches, never the credentials themselves.</div></div>
+      <div class="mcp-notice" data-tone="neutral" data-lines="one" role="note" style="padding:12px 16px"><div class="mcp-notice__body" style="color:var(--muted-foreground)">Showing the first 200 of 236 components.</div></div>
+      <div class="mcp-notice" data-tone="destructive" role="alert"><i data-i="circle-alert" data-s="14"></i><div class="mcp-notice__body">ReplayError: tool <span class="mcp-mono">lookup_order</span> had no recorded call to replay (on miss: fail)</div></div>
+      <div class="mcp-notice" data-tone="destructive" role="alert"><i data-i="circle-alert" data-s="14"></i><div class="mcp-notice__body"><span class="mcp-notice__title">Line 27 raised</span><span>ValueError: Invalid classes inferred from unique values of <span class="mcp-mono">y</span>.</span></div><div class="mcp-notice__actions"><button class="mcp-button" type="button" data-variant="outline" data-size="xs">Logs</button></div></div>
+      <div class="mcp-state-banner" data-state="empty" role="status" style="padding:24px 20px"><div class="mcp-state-banner__media"><i data-i="workflow" data-s="20"></i></div><p class="mcp-state-banner__title">No runs yet</p><p class="mcp-state-banner__body">Run a pipeline, for example with <code class="mcp-code-inline">python run.py</code>, then press Refresh to inspect its DAG here.</p></div>
+      <div class="mcp-state-banner" data-state="error" role="alert" style="padding:24px 20px"><div class="mcp-state-banner__media"><i data-i="circle-alert" data-s="20"></i></div><p class="mcp-state-banner__title">Couldn't load stack prod-eks.</p><p class="mcp-state-banner__body">No stack named 'prod-eks'. Choose an available stack.</p></div>
+      <p class="mcp-empty-note">No service connector is linked; the component authenticates on its own.</p>
+    </div>
+    <!-- Drawer: mixed title, facts skeleton, schema flags, empty section -->
+    <div class="kit-card kit-inner" style="width:440px;overflow:hidden">
+      <aside class="mcp-drawer" data-variant="panel" data-fill aria-label="Replay">
+        <header class="mcp-drawer__header"><div class="mcp-drawer__head">
+          <div class="mcp-drawer__title-block"><div class="mcp-drawer__title-line"><h2 class="mcp-drawer__title">Replay <span class="mcp-mono">7c1d0e55</span></h2><span class="mcp-status-pill" data-status="failed"><span class="mcp-status-dot" data-status="failed"></span>failed</span></div></div>
+          <div class="mcp-drawer__actions"><button class="mcp-button" type="button" data-variant="outline" data-size="sm"><i data-i="message-square"></i><span class="mcp-button__label">Discuss replay in chat</span></button></div>
+          <button class="mcp-icon-button mcp-drawer__close" type="button" data-size="sm" aria-label="Close"><i data-i="x" data-s="14"></i></button>
+        </div></header>
+        <div class="mcp-drawer__body">
+          <div class="mcp-skeleton-facts" aria-hidden="true">
+            <div><span class="mcp-skeleton"></span><span class="mcp-skeleton" style="width:280px"></span></div>
+            <div><span class="mcp-skeleton"></span><span class="mcp-skeleton" style="width:120px"></span></div>
+            <div><span class="mcp-skeleton"></span><span class="mcp-skeleton" style="width:96px"></span></div>
+          </div>
+          <dl class="mcp-drawer__facts" style="padding-top:0">
+            <div class="mcp-fact-row"><dt class="mcp-fact-row__label">Type</dt><dd class="mcp-fact-row__value"><span class="mcp-artifact-type-mark" data-type="model" data-size="12"><i data-i="cpu" data-s="12"></i></span>model</dd></div>
+            <div class="mcp-fact-row"><dt class="mcp-fact-row__label">ID</dt><dd class="mcp-fact-row__value"><span class="text-label-mono truncate">7a10cbb7-3b2d-4c1e-8a9f-2c4e6a8b2462</span><button class="mcp-icon-button mcp-copy-button" type="button" data-variant="ghost" data-size="xs" aria-label="Copy component ID"><i data-i="copy" data-s="12"></i></button></dd></div>
+            <div class="mcp-fact-row"><dt class="mcp-fact-row__label">Labels</dt><dd class="mcp-fact-row__value"><span class="mcp-missing" style="font-weight:400">none</span></dd></div>
+          </dl>
+          <section class="mcp-panel-section">
+            <button class="mcp-panel-section__head" type="button" aria-expanded="true"><i data-i="chevron-right" data-chevron></i><span class="mcp-panel-section__title">Flavor configuration schema</span>
+              <span class="mcp-panel-section__meta"><span class="mcp-segmented" data-size="sm" role="radiogroup" aria-label="Format"><span class="mcp-segmented__item" role="radio" aria-checked="true">Fields</span><span class="mcp-segmented__item" role="radio" aria-checked="false">YAML</span></span></span></button>
+            <div class="mcp-panel-section__body"><div class="mcp-panel-section__inner" style="gap:0">
+              <div class="mcp-schema-field" data-divider><div class="mcp-schema-field__head"><span class="mcp-schema-field__name">path</span><span class="mcp-tag">string</span><span class="mcp-tag">required</span></div><span class="mcp-schema-field__description">Root path of the store, such as s3://bucket/prefix.</span></div>
+              <div class="mcp-schema-field"><div class="mcp-schema-field__head"><span class="mcp-schema-field__name">key</span><span class="mcp-tag">string</span><span class="mcp-tag"><i data-i="lock" data-s="12"></i>sensitive</span></div><span class="mcp-schema-field__description">AWS access key ID.</span></div>
+            </div></div>
+          </section>
+          <section class="mcp-panel-section">
+            <button class="mcp-panel-section__head" type="button" aria-expanded="true"><i data-i="chevron-right" data-chevron></i><span class="mcp-panel-section__title">Service connector</span></button>
+            <div class="mcp-panel-section__body"><div class="mcp-panel-section__inner"><p class="mcp-empty-note">No service connector is linked; the component authenticates on its own.</p></div></div>
+          </section>
+        </div>
+      </aside>
+    </div>
+  </div>
+  <div class="kit-row">
+    <!-- Tables: media cell, skeleton rows in lanes, empty, scroll, footer expand -->
+    <div class="kit-col" style="width:720px">
+      <div class="mcp-table" role="table" aria-label="Paired replays" style="--mcp-cols:minmax(0,1fr) 120px 88px">
+        <div class="mcp-table-header" role="row"><div class="mcp-table-cell" role="columnheader" data-header data-edge="start">Replay</div><div class="mcp-table-cell" role="columnheader" data-header>Took</div><div class="mcp-table-cell" role="columnheader" data-header data-edge="end">Cost</div></div>
+        <div class="mcp-table-row" role="row" data-lines="two" data-clickable><div class="mcp-table-cell" role="cell" data-lead data-media data-edge="start"><span class="mcp-status-lane"><i data-mark="failed" data-s="16"></i></span><span class="mcp-table-cell__stack"><span class="mcp-table-cell__title text-body-mono">580f987e</span><span class="mcp-table-cell__subtitle text-label-mono">8c53845c <i data-i="arrow-right" data-s="12"></i> 68dc1b26</span></span></div><div class="mcp-table-cell" role="cell">38.8s</div><div class="mcp-table-cell" role="cell" data-edge="end">$0.0187</div></div>
+        <div class="mcp-table-row" role="row" data-lines="two" data-clickable><div class="mcp-table-cell" role="cell" data-lead data-media data-edge="start"><span class="mcp-status-lane"><i data-mark="completed" data-s="16"></i></span><span class="mcp-table-cell__stack"><span class="mcp-table-cell__title text-body-mono">a0e001b9</span><span class="mcp-table-cell__subtitle">no session</span></span></div><div class="mcp-table-cell" role="cell">40.0s</div><div class="mcp-table-cell" role="cell" data-edge="end">$0.0204</div></div>
+        <div class="mcp-table-row" role="row" data-skeleton aria-hidden="true"><div class="mcp-table-cell" data-edge="start"><span class="mcp-skeleton" style="--w:60%"></span></div><div class="mcp-table-cell"><span class="mcp-skeleton" style="--w:70%"></span></div><div class="mcp-table-cell" data-edge="end"><span class="mcp-skeleton" style="--w:80%"></span></div></div>
+        <div class="mcp-table-row" role="row" data-skeleton aria-hidden="true" data-last><div class="mcp-table-cell" data-edge="start"><span class="mcp-skeleton" style="--w:45%"></span></div><div class="mcp-table-cell"><span class="mcp-skeleton" style="--w:55%"></span></div><div class="mcp-table-cell" data-edge="end"><span class="mcp-skeleton" style="--w:60%"></span></div></div>
+        <div class="mcp-table-footer" data-variant="expand"><button class="mcp-table-footer__link" type="button" aria-expanded="false">Show more<i data-i="chevron-down"></i></button><span class="mcp-table-footer__spacer"></span><span class="mcp-table-footer__meta">Showing the 10 most recent of 24 replays.</span></div>
+      </div>
+      <div class="mcp-table" role="table" aria-label="Components" style="--mcp-cols:minmax(0,1fr) 160px 128px">
+        <div class="mcp-table-header" role="row"><div class="mcp-table-cell" role="columnheader" data-header data-edge="start">Name</div><div class="mcp-table-cell" role="columnheader" data-header>Type</div><div class="mcp-table-cell" role="columnheader" data-header data-edge="end">Flavor</div></div>
+        <div class="mcp-table-empty">No component matches.</div>
+      </div>
+    </div>
+    <div class="kit-col" style="width:640px">
+      <div class="mcp-table" role="table" aria-label="Recordings" data-scroll style="--mcp-cols:minmax(0,1fr) 120px 120px 120px;--mcp-max-h:200px">
+        <div class="mcp-table-header" role="row"><div class="mcp-table-cell" role="columnheader" data-header data-edge="start">Recording</div><div class="mcp-table-cell" role="columnheader" data-header>Run #12</div><div class="mcp-table-cell" role="columnheader" data-header>Run #14</div><div class="mcp-table-cell" role="columnheader" data-header data-edge="end">Δ</div></div>
+        <div class="mcp-table-row" role="row"><div class="mcp-table-cell text-label-mono" role="cell" data-edge="start">8c53845c</div><div class="mcp-table-cell" role="cell"><span class="mcp-verdict" data-tone="good"><i data-i="check" data-s="12"></i><span>true</span></span></div><div class="mcp-table-cell" role="cell"><span class="mcp-verdict" data-tone="good"><i data-i="check" data-s="12"></i><span>true</span></span></div><div class="mcp-table-cell" role="cell" data-edge="end"><span class="mcp-missing">—</span></div></div>
+        <div class="mcp-table-row" role="row"><div class="mcp-table-cell text-label-mono" role="cell" data-edge="start">87639767</div><div class="mcp-table-cell" role="cell"><span class="mcp-verdict" data-tone="bad"><i data-i="x" data-s="12"></i><span>false</span></span></div><div class="mcp-table-cell" role="cell"><span class="mcp-verdict" data-tone="good"><i data-i="check" data-s="12"></i><span>true</span></span></div><div class="mcp-table-cell" role="cell" data-edge="end"><span class="mcp-delta" data-sentiment="good"><i data-i="arrow-up" data-s="12"></i><span>+100.0 pp</span></span></div></div>
+        <div class="mcp-table-row" role="row"><div class="mcp-table-cell text-label-mono" role="cell" data-edge="start">3861a444</div><div class="mcp-table-cell" role="cell"><span class="mcp-verdict" data-tone="good"><i data-i="check" data-s="12"></i><span>true</span></span></div><div class="mcp-table-cell" role="cell"><span class="mcp-verdict" data-tone="good"><i data-i="check" data-s="12"></i><span>true</span></span></div><div class="mcp-table-cell" role="cell" data-edge="end"><span class="mcp-missing">—</span></div></div>
+        <div class="mcp-table-row" role="row"><div class="mcp-table-cell text-label-mono" role="cell" data-edge="start">6726d719</div><div class="mcp-table-cell" role="cell"><span class="mcp-verdict" data-tone="good"><i data-i="check" data-s="12"></i><span>true</span></span></div><div class="mcp-table-cell" role="cell"><span class="mcp-verdict" data-tone="bad"><i data-i="x" data-s="12"></i><span>false</span></span></div><div class="mcp-table-cell" role="cell" data-edge="end"><span class="mcp-delta" data-sentiment="bad"><i data-i="arrow-down" data-s="12"></i><span>−100.0 pp</span></span></div></div>
+        <div class="mcp-table-row" role="row" data-last><div class="mcp-table-cell text-label-mono" role="cell" data-edge="start">7f50a353</div><div class="mcp-table-cell" role="cell"><span class="mcp-verdict" data-tone="good"><i data-i="check" data-s="12"></i><span>true</span></span></div><div class="mcp-table-cell" role="cell"><span class="mcp-verdict" data-tone="good"><i data-i="check" data-s="12"></i><span>true</span></span></div><div class="mcp-table-cell" role="cell" data-edge="end"><span class="mcp-missing">—</span></div></div>
+      </div>
+      <div class="kit-card" style="gap:24px;align-items:center">
+        <div class="mcp-dot-strip" data-size="sm" style="width:200px;--zero:30%"><div class="mcp-dot-strip__plot"><span class="mcp-dot-strip__zero"></span><i data-tone="neutral" style="--x:30"></i><i data-tone="neutral" style="--x:30;--lvl:1"></i><i data-tone="good" style="--x:60"></i><i data-tone="bad" style="--x:10"></i></div><div class="mcp-dot-strip__axis"><div class="mcp-dot-strip__below"><span>−1</span></div><div class="mcp-dot-strip__above"><span>0</span><span>+1</span></div></div></div>
+        <span class="mcp-artifact-type-mark" data-type="model" data-size="24"><i data-i="cpu" data-s="14"></i></span>
+        <span class="mcp-artifact-type-mark" data-type="data"><i data-i="database" data-s="12"></i></span>
+        <span class="mcp-artifact-type-mark" data-type="unknown"><i data-i="file" data-s="12"></i></span>
+        <button class="mcp-artifact-pill" type="button" data-type="unknown"><span class="mcp-artifact-pill__mark"><i data-i="file" data-s="12"></i></span><span class="mcp-artifact-pill__name">mystery_blob</span></button>
+      </div>
+    </div>
+    <div class="kit-col" style="width:520px">
+      <!-- Run card with no progress yet -->
+      <article class="mcp-run-card"><div class="mcp-run-card__head"><span class="mcp-run-card__title">Run #14</span><span class="mcp-tag">Candidate</span><span class="mcp-run-card__spacer"></span><span class="mcp-status-pill" data-status="queued"><span class="mcp-status-dot" data-status="queued"></span>queued</span></div><div class="mcp-run-card__facts"><div class="mcp-fact-row"><span class="mcp-fact-row__label">Agent</span><span class="mcp-fact-row__value">v7 · claude-sonnet-4-5</span></div></div></article>
+      <!-- Select: placeholder, no match, loading list -->
+      <div class="kit-line" style="align-items:flex-start;gap:16px">
+        <div class="mcp-select"><button class="mcp-select-trigger" type="button" data-size="sm"><span class="mcp-select-trigger__value" data-placeholder>Choose a stack</span><i data-i="chevron-down"></i></button></div>
+        <div class="mcp-select"><button class="mcp-select-trigger" type="button" data-size="sm" aria-expanded="true"><span class="mcp-select-trigger__value">prod-aws-kubernetes</span><i data-i="chevron-down"></i></button><div class="mcp-select-menu" role="listbox" style="width:240px"><div class="mcp-select-menu__empty">No stack matches that search.</div></div></div>
+      </div>
+      <div class="mcp-select"><div class="mcp-select-menu" role="listbox" aria-busy="true" style="width:280px"><div class="mcp-select-menu__loading"><span class="mcp-skeleton" style="width:70%"></span><span class="mcp-skeleton" style="width:50%"></span><span class="mcp-skeleton" style="width:60%"></span></div></div></div>
+      <!-- Timeline: value-placed ticks + grid -->
+      <div class="kit-card kit-inner" style="overflow:hidden">
+        <div class="mcp-timeline" data-grid style="width:100%;--mcp-name-w:160px" data-ticks="203"></div>
+      </div>
+      <!-- Host frame without pickers, refreshing (content dims, glyph spins) -->
+      <div class="mcp-app" data-mcp-app style="width:520px">
+        <div class="mcp-host-frame mcp-busy" data-size="inline"><div class="mcp-host-frame__app">
+          <header class="mcp-host-frame__top-bar"><a class="mcp-brand-mark" data-variant="lockup" data-brand="zenml" href="https://cloud.zenml.io" aria-label="ZenML"><i data-brand="zenml"></i></a><div class="mcp-host-frame__actions"><button class="mcp-icon-button" type="button" data-role="refresh" aria-label="Refresh"><i data-i="refresh-cw" data-s="14"></i></button></div></header>
+          <div class="mcp-host-frame__body"><main class="mcp-host-frame__content" aria-busy="true"><div class="mcp-section-head"><h2 class="mcp-section-head__title">Steps</h2><span class="mcp-count-badge">4</span></div><p class="mcp-empty-note">Refreshing keeps the content in place at 60% opacity.</p></main></div>
+        </div></div>
+      </div>
+      <div class="kit-line"><span class="mcp-brand-mark" data-variant="mark" data-brand="kitaru"><i data-brand="kitaru" data-variant="mark"></i></span><span class="mcp-brand-mark" data-variant="mark" data-brand="zenml"><i data-brand="zenml" data-variant="mark"></i></span><span class="mcp-brand-mark" data-variant="mark" data-brand="kitaru" style="--size:24px"><i data-brand="kitaru" data-variant="mark"></i></span></div>
+    </div>
+  </div>
+  <div class="kit-row">
+    <!-- DAG drawer pieces: back link, link rows, viz (CSV, markdown), info notice, log match, disabled tab -->
+    <div class="kit-card kit-inner" style="width:560px;overflow:hidden">
+      <aside class="mcp-drawer" data-variant="panel" data-fill aria-label="raw_data">
+        <header class="mcp-drawer__header"><div class="mcp-drawer__head">
+          <span class="mcp-artifact-type-mark" data-type="data" data-size="24"><i data-i="database" data-s="14"></i></span>
+          <div class="mcp-drawer__title-block"><div class="mcp-drawer__title-line"><h2 class="mcp-drawer__title text-body-mono">raw_data</h2><span class="mcp-chip"><span class="mcp-chip__value">v3</span></span></div><span class="mcp-drawer__subtitle">Data artifact</span></div>
+          <button class="mcp-icon-button mcp-drawer__close" type="button" data-size="sm" aria-label="Close"><i data-i="x" data-s="14"></i></button>
+        </div>
+        <div class="mcp-tabs" data-variant="panel"><div class="mcp-tabs__list" role="tablist" aria-label="Step"><button class="mcp-tabs__tab" role="tab" aria-selected="true" type="button">Overview</button><button class="mcp-tabs__tab" role="tab" aria-selected="false" type="button" aria-disabled="true">I/O</button><button class="mcp-tabs__tab" role="tab" aria-selected="false" type="button" aria-disabled="true">Logs</button><button class="mcp-tabs__tab" role="tab" aria-selected="false" type="button" aria-disabled="true">Code</button></div></div></header>
+        <div class="mcp-drawer__body">
+          <button class="mcp-drawer__back" type="button"><i data-i="chevron-left" data-s="12"></i>engineer_features</button>
+          <section class="mcp-panel-section">
+            <button class="mcp-panel-section__head" type="button" aria-expanded="true"><i data-i="chevron-right" data-chevron></i><span class="mcp-panel-section__title">Inputs</span><span class="mcp-count-badge">1</span></button>
+            <div class="mcp-panel-section__body"><div class="mcp-panel-section__inner"><div class="mcp-link-rows">
+              <button class="mcp-link-row" type="button"><span class="mcp-artifact-type-mark" data-type="data"><i data-i="database" data-s="12"></i></span><span class="mcp-link-row__text"><span class="mcp-link-row__line"><span class="mcp-link-row__name">train_set</span><span class="mcp-chip"><span class="mcp-chip__value">v11</span></span></span><span class="mcp-link-row__meta">Data · input train · 5e3a9c1a</span></span><i data-i="chevron-right"></i></button>
+            </div></div></div>
+          </section>
+          <section class="mcp-panel-section">
+            <button class="mcp-panel-section__head" type="button" aria-expanded="true"><i data-i="chevron-right" data-chevron></i><span class="mcp-panel-section__title">Waits for</span><span class="mcp-count-badge">2</span></button>
+            <div class="mcp-panel-section__body"><div class="mcp-panel-section__inner"><div class="mcp-link-rows">
+              <button class="mcp-link-row" type="button"><i data-mark="completed" data-s="16"></i><span class="mcp-link-row__text"><span class="mcp-link-row__name">split_dataset</span></span><i data-i="chevron-right"></i></button>
+              <button class="mcp-link-row" type="button"><i data-mark="running" data-s="16"></i><span class="mcp-link-row__text"><span class="mcp-link-row__name">train_baseline</span></span><i data-i="chevron-right"></i></button>
+            </div></div></div>
+          </section>
+          <section class="mcp-panel-section">
+            <button class="mcp-panel-section__head" type="button" aria-expanded="true"><i data-i="chevron-right" data-chevron></i><span class="mcp-panel-section__title">Visualization</span></button>
+            <div class="mcp-panel-section__body"><div class="mcp-panel-section__inner">
+              <div class="mcp-viz"><div class="mcp-viz__head">csv preview</div><div class="mcp-viz__body"><table class="mcp-csv"><thead><tr><th style="--w:120px">customer_id</th><th style="--w:120px">tenure_months</th><th style="--w:130px">monthly_charges</th><th style="--w:80px">churned</th></tr></thead><tbody><tr><td>C-10293</td><td>4</td><td>89.10</td><td>yes</td></tr><tr><td>C-10294</td><td>51</td><td>56.25</td><td>no</td></tr><tr><td>C-10295</td><td>17</td><td>74.40</td><td>no</td></tr></tbody></table></div></div>
+              <div class="mcp-viz"><div class="mcp-viz__head">markdown preview<span class="mcp-tag" data-tone="warning">cut short</span></div><div class="mcp-viz__body mcp-markdown"><h2>Baseline model card</h2><p><strong>Model:</strong> logistic regression (<code>C=0.5</code>, balanced classes)</p><table><thead><tr><th>Metric</th><th>Train</th></tr></thead><tbody><tr><td>Accuracy</td><td>0.842</td></tr><tr><td>F1</td><td>0.711</td></tr></tbody></table><ul><li>Trained on 38,568 rows</li><li>46 features</li></ul></div></div>
+            </div></div>
+          </section>
+        </div>
+      </aside>
+    </div>
+    <div class="kit-col" style="width:640px">
+      <div class="mcp-notice" data-tone="info" data-lines="one" role="note"><i data-i="info" data-s="14"></i><div class="mcp-notice__body">Only the newest lines are shown.</div></div>
+      <div class="mcp-log-viewer">
+        <div class="mcp-log-viewer__toolbar"><label class="mcp-search-field" data-size="sm"><i data-i="search" data-s="14"></i><input class="mcp-search-field__input" type="search" value="error" aria-label="Filter lines"><button class="mcp-search-field__clear" type="button" aria-label="Clear"><i data-i="x" data-s="12"></i></button></label><span class="mcp-log-viewer__count">3 of 17</span><button class="mcp-button" type="button" data-variant="outline" data-size="xs"><i data-i="copy" data-s="12"></i><span class="mcp-button__label">Copy</span></button></div>
+        <div class="mcp-code-block"><pre class="mcp-code-block__body" tabindex="0" aria-label="Logs">
+<span class="mcp-code-block__line" data-warn><span class="mcp-code-block__text">09:43:30 WARNING  Class weights ignored for tree_method=hist; see the <mark>error</mark> budget docs.</span></span>
+<span class="mcp-code-block__line" data-error><span class="mcp-code-block__text">09:43:41 ERROR    Failed to run step train_xgboost.</span></span>
+<span class="mcp-code-block__line"><span class="mcp-code-block__text">09:43:41 INFO     Retrying with <mark>error</mark>_policy=fail.</span></span>
+</pre></div>
+      </div>
+      <div class="mcp-run-meta"><span class="mcp-status-pill" data-status="running"><span class="mcp-status-dot" data-status="running"></span>Running</span><span class="mcp-run-meta__item"><i data-i="workflow" data-s="14"></i>customer_churn_training</span><span class="mcp-run-meta__item"><i data-i="layers" data-s="14"></i>prod-aws-kubernetes</span><span class="mcp-run-meta__item"><i data-i="clock" data-s="14"></i>Started 09:42</span><span class="mcp-run-meta__item"><i data-i="history" data-s="14"></i>Attempt 2</span></div>
+      <div class="kit-card kit-inner" style="overflow:hidden">
+        <div class="mcp-timeline" style="width:100%">
+          <div class="mcp-timeline-header"><div class="mcp-timeline-header__name">Step</div><div class="mcp-timeline-header__lane"><div class="mcp-timeline-header__axis"><span>0s</span><span>30s</span><span>1m</span><span>1m 30s</span><span>2m</span></div><span class="mcp-timeline-header__range">09:42–09:44</span></div></div>
+          <div class="mcp-timeline-row" data-status="running" tabindex="0"><div class="mcp-timeline-row__name-lane"><span class="mcp-timeline-row__tile"><i data-mark="running" data-tone="tile" data-s="12"></i></span><span class="mcp-timeline-row__name">train_baseline</span></div><div class="mcp-timeline-row__track-lane"><div class="mcp-timeline-row__track"><span class="mcp-timeline-row__bar" style="--start:60;--span:17"></span></div><span class="mcp-timeline-row__duration"></span></div></div>
+          <div class="mcp-timeline-row" data-status="queued" tabindex="0"><div class="mcp-timeline-row__name-lane"><span class="mcp-timeline-row__tile"><i data-mark="queued" data-tone="tile" data-s="12"></i></span><span class="mcp-timeline-row__name">train_xgboost</span></div><div class="mcp-timeline-row__track-lane"><div class="mcp-timeline-row__track"><span class="mcp-timeline-row__note">Not started</span></div><span class="mcp-timeline-row__duration"></span></div></div>
+          <div class="mcp-timeline-row" data-status="queued" tabindex="0" data-last><div class="mcp-timeline-row__name-lane"><span class="mcp-timeline-row__tile"><i data-mark="queued" data-tone="tile" data-s="12"></i></span><span class="mcp-timeline-row__name">evaluate_models</span></div><div class="mcp-timeline-row__track-lane"><div class="mcp-timeline-row__track"><span class="mcp-timeline-row__note">Not started</span></div><span class="mcp-timeline-row__duration"></span></div></div>
+        </div>
+      </div>
+    </div>
+    <div class="kit-col" style="width:560px">
+      <div class="mcp-select"><div class="mcp-select-menu" role="listbox" aria-label="Run" style="width:420px">
+        <div class="mcp-select-menu__search"><label class="mcp-search-field" data-size="sm" data-force="focus-within"><i data-i="search" data-s="14"></i><input class="mcp-search-field__input" type="search" placeholder="Search runs, pipelines, stacks" aria-label="Search runs"></label></div>
+        <div class="mcp-select-option" role="option" aria-selected="true" data-highlighted data-lines="two"><span class="mcp-select-option__icon"><span class="mcp-status-dot" data-status="failed"></span></span><span class="mcp-select-option__text"><span class="mcp-select-option__label text-label-mono">customer_churn_training-2026_12_17-09_42_10</span><span class="mcp-select-option__description">customer_churn_training · prod-aws-kubernetes · 2h ago</span></span><span class="mcp-select-option__meta">19s</span><span class="mcp-select-option__check"><i data-i="check"></i></span></div>
+        <div class="mcp-select-menu__empty">No run matches that search.</div>
+      </div></div>
+      <div class="kit-line" style="gap:12px;align-items:flex-start">
+        <button class="mcp-dag-step" type="button" data-status="pending"><span class="mcp-dag-step__head"><span class="mcp-dag-step__tile"><i data-mark="queued" data-tone="tile"></i></span><span class="mcp-dag-step__name">evaluate_models</span><span class="mcp-dag-step__duration"></span></span></button>
+        <button class="mcp-dag-step" type="button" data-status="completed" data-tone="warn"><span class="mcp-dag-step__head"><span class="mcp-dag-step__tile"><i data-i="triangle-alert" data-s="14" class="mcp-status-mark" data-tone="warn"></i></span><span class="mcp-dag-step__name">validate_data</span><span class="mcp-dag-step__duration">2.4s</span></span></button>
+      </div>
+      <div style="position:relative;height:250px">
+        <div class="mcp-legend-popover" style="left:0;bottom:40px">
+          <div class="mcp-legend-popover__row"><span class="mcp-artifact-type-mark" data-type="data"><i data-i="database" data-s="12"></i></span>Data</div>
+          <div class="mcp-legend-popover__row"><span class="mcp-artifact-type-mark" data-type="model"><i data-i="cpu" data-s="12"></i></span>Model</div>
+          <div class="mcp-legend-popover__row"><span class="mcp-artifact-type-mark" data-type="schema"><i data-i="braces" data-s="12"></i></span>Schema</div>
+          <div class="mcp-legend-popover__row"><span class="mcp-artifact-type-mark" data-type="analysis"><i data-i="file-search" data-s="12"></i></span>Analysis</div>
+          <div class="mcp-legend-popover__row"><span class="mcp-artifact-type-mark" data-type="statistics"><i data-i="chart-column" data-s="12"></i></span>Statistics</div>
+          <div class="mcp-legend-popover__row"><span class="mcp-artifact-type-mark" data-type="service"><i data-i="server" data-s="12"></i></span>Service</div>
+          <div class="mcp-legend-popover__row"><span class="mcp-artifact-type-mark" data-type="other"><i data-i="file" data-s="12"></i></span>Other</div>
+        </div>
+        <button class="mcp-button" type="button" data-variant="outline" data-size="xs" aria-expanded="true" style="position:absolute;left:0;bottom:0"><i data-i="shapes" data-s="12"></i><span class="mcp-button__label">Artifact types</span></button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script src="mcp-kit.js"></script>
+<script>
+(function () {
+  const K = window.MCPKit;
+
+  /* K3/K4 state rows: one source, six columns (rest, hover, focus, pressed, disabled, selected/open). */
+  const S = ["", "hover", "focus", "active", "disabled", "selected"];
+  const ic = (n, s = 14) => `<i data-i="${n}" data-s="${s}"></i>`;
+  const cell = (state, html) => {
+    const div = document.createElement("div");
+    div.innerHTML = html.trim();
+    const n = div.firstElementChild;
+    if (!n) return div;
+    const target = n.matches("[data-target]") ? n : n.querySelector("[data-target]") || n;
+    if (state === "disabled") { target.setAttribute("disabled", ""); target.setAttribute("aria-disabled", "true"); }
+    else if (state && state !== "selected") target.setAttribute("data-force", state);
+    return n;
+  };
+  const ROWS = {
+    "button-primary": (s) => s === "selected" ? "" : `<button class="mcp-button" data-variant="primary" type="button">Open</button>`,
+    "button-secondary": (s) => s === "selected" ? "" : `<button class="mcp-button" data-variant="secondary" type="button">Open</button>`,
+    "button-outline": (s) => s === "selected" ? "" : `<button class="mcp-button" data-variant="outline" type="button">Open</button>`,
+    "button-ghost": (s) => s === "selected" ? "" : `<button class="mcp-button" data-variant="ghost" type="button">Open</button>`,
+    "icon-ghost": (s) => `<button class="mcp-icon-button" type="button" aria-label="Refresh"${s === "selected" ? ' aria-pressed="true"' : ""}>${ic("refresh-cw")}</button>`,
+    "icon-outline": (s) => `<button class="mcp-icon-button" data-variant="outline" type="button" aria-label="Refresh"${s === "selected" ? ' aria-pressed="true"' : ""}>${ic("refresh-cw")}</button>`,
+    "close": (s) => s === "selected" ? "" : `<button class="mcp-icon-button mcp-drawer__close" data-size="sm" type="button" aria-label="Close">${ic("x")}</button>`,
+    "copy": (s) => s === "disabled" ? "" : `<button class="mcp-icon-button mcp-copy-button" data-variant="ghost" data-size="xs" type="button" aria-label="Copy"${s === "selected" ? " data-copied" : ""}>${ic(s === "selected" ? "check" : "copy", 12)}</button>`,
+    "segmented": (s) => s === "active" ? "" : `<div class="mcp-segmented" role="radiogroup" aria-label="View"${s === "disabled" ? ' aria-disabled="true"' : ""}><button class="mcp-segmented__item" role="radio" aria-checked="${s !== "selected"}" type="button">Runs</button><button class="mcp-segmented__item" role="radio" aria-checked="${s === "selected"}" type="button"${s === "hover" || s === "focus" ? ` data-force="${s}"` : ""}>Evaluators</button><button class="mcp-segmented__item" role="radio" aria-checked="false" type="button">Cost</button></div>`,
+    "trigger": (s) => s === "active" ? "" : `<button class="mcp-select-trigger" data-size="sm" type="button" data-target${s === "selected" ? ' aria-expanded="true" data-state="open"' : ""}><span class="mcp-select-trigger__label">Stack</span><span class="mcp-select-trigger__value">default</span>${ic("chevron-down", 16)}</button>`,
+    "option": (s) => s === "active" ? "" : `<div class="mcp-select-option" role="option" style="width:200px" aria-selected="${s === "selected"}"${s === "hover" || s === "focus" ? " data-highlighted" : ""}${s === "disabled" ? ' aria-disabled="true"' : ""}><span class="mcp-select-option__icon">${ic("laptop", 16)}</span><span class="mcp-select-option__text"><span class="mcp-select-option__label">default</span></span><span class="mcp-select-option__meta">2</span><span class="mcp-select-option__check">${ic("check", 16)}</span></div>`,
+    "search": (s) => s === "active" || s === "hover" ? (s === "hover" ? `<label class="mcp-search-field" style="width:200px" data-force="hover">${ic("search")}<input class="mcp-search-field__input" type="search" placeholder="Search stacks" aria-label="Search"></label>` : "")
+      : `<label class="mcp-search-field" style="width:200px"${s === "focus" ? ' data-force="focus-within"' : ""}${s === "disabled" ? ' aria-disabled="true"' : ""}>${ic("search")}<input class="mcp-search-field__input" type="search" ${s === "selected" ? 'value="kubernetes"' : 'placeholder="Search stacks"'} aria-label="Search">${s === "selected" ? `<button class="mcp-search-field__clear" type="button" aria-label="Clear">${ic("x", 12)}</button>` : ""}</label>`,
+    "footer": (s) => s === "disabled" || s === "active" ? "" : `<div style="width:200px"><div class="mcp-table-footer" style="border-top:1px solid var(--border);padding:0 12px"${s === "selected" ? ' data-variant="expand"' : ""}><button class="mcp-table-footer__link" type="button" data-target${s === "hover" || s === "focus" ? ` data-force="${s}"` : ""}>Show more${s === "selected" ? ic("chevron-down", 16) : ""}</button></div></div>`,
+    "logo": (s) => ["", "hover", "focus"].includes(s) ? `<a class="mcp-brand-mark" data-variant="lockup" data-brand="kitaru" href="https://cloud.zenml.io" aria-label="Kitaru"${s ? ` data-force="${s}"` : ""}><i data-brand="kitaru"></i></a>` : "",
+  };
+  function fillStates(board) {
+    board.querySelectorAll(".kit-states[data-row]").forEach((row) => {
+      const make = ROWS[row.dataset.row];
+      S.forEach((s) => { const html = make(s); row.append(html ? cell(s, html) : document.createElement("span")); });
+    });
+    const tabs = board.querySelector('[data-row="tabs"]');
+    const page = (f) => `<div class="mcp-tabs" data-variant="page"><div class="mcp-tabs__list" role="tablist"><button class="mcp-tabs__tab" role="tab" aria-selected="true" type="button">Stacks<span class="mcp-count-badge">3</span></button><button class="mcp-tabs__tab" role="tab" aria-selected="false" type="button"${f ? ` data-force="${f}"` : ""}>Components<span class="mcp-count-badge">14</span></button><button class="mcp-tabs__tab" role="tab" aria-selected="false" type="button">Connectors<span class="mcp-count-badge">4</span></button></div></div>`;
+    const panel = (f) => `<div class="mcp-tabs" data-variant="panel" style="border-bottom:1px solid var(--border)"><div class="mcp-tabs__list" role="tablist"><button class="mcp-tabs__tab" role="tab" aria-selected="true" type="button">Overview</button><button class="mcp-tabs__tab" role="tab" aria-selected="false" type="button">I/O<span class="mcp-count-badge">1</span></button><button class="mcp-tabs__tab" role="tab" aria-selected="false" type="button"${f ? ` data-force="${f}"` : ""}>Logs</button><button class="mcp-tabs__tab" role="tab" aria-selected="false" type="button">Code</button></div></div>`;
+    tabs.innerHTML = page("") + page("hover") + page("focus") + panel("") + panel("hover") + panel("focus");
+    const row = (attr) => `<div class="mcp-table-row" role="row" data-clickable ${attr}><div class="mcp-table-row__lane" role="cell"><button class="mcp-table-row__chevron" type="button" aria-label="Run #3 · v14">${ic("chevron-right", 16)}</button></div><div class="mcp-table-cell" role="cell" data-lead>Run #3 · v14</div><div class="mcp-table-cell" role="cell"><span class="mcp-status-pill" data-status="completed"><span class="mcp-status-dot" data-status="completed"></span>Completed</span></div><div class="mcp-table-cell" role="cell" data-edge="end">4m 12s</div></div>`;
+    board.querySelector('[data-row="rows"]').innerHTML = `<div class="mcp-table" role="table" data-expandable style="--mcp-cols:36px minmax(0,1fr) 120px 88px;border:0;border-radius:0">${row("")}${row('data-force="hover"')}${row('data-force="focus"')}${row('aria-selected="true" data-last')}</div>`;
+  }
+
+  /* Value-placed timeline (§9.1), built from MCPKit.timelineTicks */
+  function fillTimeline(board) {
+    board.querySelectorAll(".mcp-timeline[data-ticks]").forEach((tl) => {
+      const { domain, ticks } = K.timelineTicks(+tl.dataset.ticks);
+      const steps = [["load_data", "completed", 0, 14, "14s"], ["engineer_features", "completed", 15, 48, "48s"], ["train_xgboost", "failed", 64, 19, "19s"], ["evaluate_models", "running", 84, 119, "1m 59s"]];
+      tl.innerHTML = `<div class="mcp-timeline-header"><div class="mcp-timeline-header__name">Step</div><div class="mcp-timeline-header__lane"><div class="mcp-timeline-header__track">${ticks.map((t) => `<span class="mcp-timeline-header__tick" style="--at:${t.at}">${t.label}</span>`).join("")}</div><div class="mcp-timeline-header__spacer"></div></div></div>`
+        + `<div class="mcp-timeline__grid" aria-hidden="true">${ticks.slice(1).map((t) => `<i style="--at:${t.at}"></i>`).join("")}</div>`
+        + steps.map(([n, st, a, d, l], i) => `<div class="mcp-timeline-row" data-status="${st}" tabindex="0"${i === steps.length - 1 ? " data-last" : ""}><div class="mcp-timeline-row__name-lane"><span class="mcp-timeline-row__tile"><i data-mark="${st}" data-tone="tile" data-s="12"></i></span><span class="mcp-timeline-row__name">${n}</span></div><div class="mcp-timeline-row__track-lane"><div class="mcp-timeline-row__track"><span class="mcp-timeline-row__bar" style="--start:${(a / domain) * 100};--span:${(d / domain) * 100}"></span></div><span class="mcp-timeline-row__duration">${l}</span></div></div>`).join("");
+    });
+  }
+
+  /* Placeholders → kit SVGs */
+  function hydrate(root) {
+    root.querySelectorAll("i[data-i]").forEach((n) => {
+      const extra = {};
+      for (const a of ["class", "data-dir", "data-status", "data-tone", "style", "data-chevron"]) if (n.hasAttribute(a)) extra[a] = n.getAttribute(a) || true;
+      n.outerHTML = K.icon(n.dataset.i, +(n.dataset.s || 16), extra);
+    });
+    root.querySelectorAll("i[data-mark]").forEach((n) => {
+      const html = K.statusMark(n.dataset.mark, +(n.dataset.s || 14), n.dataset.tone || "status");
+      const still = n.hasAttribute("data-still");
+      n.outerHTML = still ? html.replace("<svg ", '<svg style="animation:none" ') : html;
+    });
+    root.querySelectorAll("i[data-brand]").forEach((n) => { n.outerHTML = K.brand(n.dataset.brand, n.dataset.variant || "lockup"); });
+  }
+
+  function board(tplId, theme, kind) {
+    const b = document.createElement("div");
+    b.className = "mcp-app kit-board";
+    b.dataset.mcpApp = "";
+    b.dataset.theme = theme;
+    b.dataset.themeLock = "";
+    b.dataset.board = kind;
+    b.append(document.getElementById(tplId).content.cloneNode(true));
+    b.querySelectorAll(".mcp-app").forEach((n) => { n.dataset.theme = theme; n.dataset.themeLock = ""; });
+    if (kind === "states") fillStates(b);
+    if (kind === "gaps") fillTimeline(b);
+    hydrate(b);
+    return b;
+  }
+  for (const [pair, tpl, kind] of [["pair-kit", "tpl-kit", "kit"], ["pair-states", "tpl-states", "states"], ["pair-gaps", "tpl-gaps", "gaps"]]) {
+    const host = document.getElementById(pair);
+    host.append(board(tpl, "light", kind), board(tpl, "dark", kind));
+  }
+
+  /* Forced states for the static state grid: copy every :hover/:focus-visible/:active/:focus-within
+     rule onto [data-force~=…]. Test page only; views never need this. */
+  const MAP = [[/:hover/g, '[data-force~="hover"]'], [/:focus-visible/g, '[data-force~="focus"]'], [/:active/g, '[data-force~="active"]'], [/:focus-within/g, '[data-force~="focus-within"]']];
+  const sheet = Array.from(document.styleSheets).find((s) => (s.href || "").endsWith("mcp-kit.css"));
+  const extra = [];
+  (function walk(rules) {
+    for (const r of rules) {
+      if (r.cssRules && !(r instanceof CSSStyleRule)) { walk(r.cssRules); continue; }
+      if (!(r instanceof CSSStyleRule) || !/:hover|:focus-visible|:active|:focus-within/.test(r.selectorText)) continue;
+      let sel = r.selectorText;
+      for (const [re, to] of MAP) sel = sel.replace(re, to);
+      extra.push(`${sel} { ${r.style.cssText} }`);
+    }
+  })(sheet.cssRules);
+  const st = document.createElement("style");
+  st.textContent = extra.join("\n");
+  document.head.append(st);
+
+  /* Live behavior on the real (non-forced) controls */
+  document.querySelectorAll(".kit-board").forEach((b) => {
+    K.bindDisclosure(b);
+    K.tooltips(b);
+    K.bindLinks(b, null);
+    b.querySelectorAll('[role="tablist"], [role="radiogroup"]').forEach((l) => K.rovingTabs(l));
+    b.querySelectorAll("[data-listbox]").forEach((t) => { const m = b.querySelector(`[data-menu="${t.dataset.listbox}"]`); if (m) K.listbox(t, m, { onSelect: (o) => { t.querySelector(".mcp-select-trigger__value").textContent = o.textContent.trim(); } }); });
+    b.querySelectorAll(".mcp-copy-button:not([data-copied])").forEach((btn) => K.copyButton(btn, () => btn.closest(".mcp-command-box, .mcp-fact-row__value, .mcp-code-block")?.textContent.trim() || ""));
+  });
+})();
+</script>
+</body>
+</html>

@@ -21,6 +21,12 @@ from another origin. The views call tools by upstream's names; the one this
 server names differently is renamed. A view sends the arguments of the call
 that opened it with each of its own tool calls, so a host whose view tools
 take an argument, such as the server to read, has every call read the same.
+
+The run DAG inspector and the stack explorer are this server's own views, not
+upstream's. Their HTML calls this server's tools by name and marks where the
+App library goes with `_EXT_APPS_PLACEHOLDER`, so serving them only inlines
+that library. They send only the `workspace` of the call that opened them with
+their tool calls, since every tool refuses an argument it does not take.
 """
 
 from __future__ import annotations
@@ -40,11 +46,15 @@ from zenml_mcp.resources import catalog, projected
 _UI_ROOT = Path(__file__).resolve().parent / "ui"
 DASHBOARD_UI_URI = "ui://zenml/apps/pipeline-runs/index.html"
 CHART_UI_URI = "ui://zenml/apps/run-activity-chart/index.html"
+DAG_INSPECTOR_UI_URI = "ui://zenml/apps/dag-inspector/index.html"
+STACK_EXPLORER_UI_URI = "ui://zenml/apps/stack-explorer/index.html"
 APP_MIME_TYPE = "text/html;profile=mcp-app"
 _EXT_APPS_IMPORT = (
     'import { App } from "https://unpkg.com/@modelcontextprotocol/ext-apps@1.0.1/'
     'app-with-deps";'
 )
+# Where this server's own views take the App library.
+_EXT_APPS_PLACEHOLDER = "/* {{EXT_APPS}} */"
 # Upstream's tool names that this server spells differently.
 _STEP_LOGS = re.compile(r"(?<!\w)get_step_logs(?!\w)")
 # The views recognize upstream's error envelope; this server's names its
@@ -164,6 +174,12 @@ RECENT_RUNS_URI = (
 RECENT_RUNS_MAX = 100
 # Upstream allows unpkg here; the inlined library needs no other origin.
 _VIEW_META: dict[str, Any] = {"ui": {"csp": {"resourceDomains": []}}}
+# The shared kit loads its brand fonts from Google Fonts; a host that refuses
+# the origin falls back to local faces with the same metrics.
+FONT_ORIGIN = "https://fonts.gstatic.com"
+_KIT_VIEW_META: dict[str, Any] = {
+    "ui": {"csp": {"resourceDomains": [FONT_ORIGIN]}}
+}
 
 
 @cache
@@ -207,6 +223,28 @@ def _view(name: str) -> str:
     )
 
 
+@cache
+def _native_view(name: str) -> str:
+    """One of this server's own views, with the App library inlined.
+
+    Args:
+        name: The view's folder under `ui/`.
+
+    Returns:
+        The view's HTML.
+
+    Raises:
+        LookupError: When the view does not mark exactly one place for the
+            library.
+    """
+    html = (_UI_ROOT / name / "index.html").read_text("utf-8")
+    if html.count(_EXT_APPS_PLACEHOLDER) != 1:
+        raise LookupError(
+            f"the {name} view must mark one place for the App library"
+        )
+    return html.replace(_EXT_APPS_PLACEHOLDER, _ext_apps())
+
+
 async def stack_components_analysis() -> str:
     """Analyze the stacks in the ZenML workspace."""  # noqa: DOC201
     return (
@@ -235,6 +273,16 @@ async def run_activity_chart_ui() -> str:
     return _view("run-activity-chart")
 
 
+async def dag_inspector_ui() -> str:
+    """ZenML MCP App: Run DAG Inspector (HTML entrypoint)."""  # noqa: DOC201
+    return _native_view("dag-inspector")
+
+
+async def stack_explorer_ui() -> str:
+    """ZenML MCP App: Stack Explorer (HTML entrypoint)."""  # noqa: DOC201
+    return _native_view("stack-explorer")
+
+
 async def list_apps() -> str:
     """List available MCP Apps provided by this server."""  # noqa: DOC201
     return json.dumps(
@@ -251,6 +299,18 @@ async def list_apps() -> str:
                     "title": "Run Activity Chart",
                     "description": "Interactive bar chart showing pipeline run activity over the last 30 days with status breakdown.",
                     "entry": CHART_UI_URI,
+                },
+                {
+                    "id": "zenml.dag_inspector",
+                    "title": "Run DAG Inspector",
+                    "description": "Interactive DAG and timeline of one pipeline run, with step details, logs, code and artifact previews.",
+                    "entry": DAG_INSPECTOR_UI_URI,
+                },
+                {
+                    "id": "zenml.stack_explorer",
+                    "title": "Stack Explorer",
+                    "description": "Interactive explorer of stacks, their components, flavor configuration schemas and service connectors.",
+                    "entry": STACK_EXPLORER_UI_URI,
                 },
             ]
         }
@@ -283,6 +343,50 @@ async def zenml_open_run_activity_chart(call: ZenMLCall) -> str:
         "host can render it and load current data. If no interactive view appears, "
         "use zenml_list_resources for pipeline_run resources with a descending "
         "created-time sort."
+    )
+
+
+async def zenml_open_dag_inspector(
+    call: ZenMLCall, run: str | None = None
+) -> str:
+    """Open an interactive inspector of one pipeline run's DAG.
+
+    `run` is a run ID or name; without it the inspector opens the newest run
+    and lists the others in a run picker. It draws the run's steps and the
+    artifacts between them as a graph or a timeline, and on a click shows a
+    step's details, inputs and outputs, logs and code, or an artifact's
+    metadata and preview. The inspector fetches its own data.
+    """  # noqa: DOC101, DOC103, DOC201
+    which = f"run {run!r}" if run else "the newest pipeline run"
+    return (
+        f"Requested the ZenML run DAG inspector for {which}. An MCP "
+        "Apps-capable host can render it and load current data. If no "
+        "interactive view appears, use zenml_get_pipeline_run for the run's "
+        "steps and failure, zenml_get_step_run, zenml_get_step_logs and "
+        "zenml_get_step_code for a step, and zenml_get_artifact_version for "
+        "an artifact."
+    )
+
+
+async def zenml_open_stack_explorer(
+    call: ZenMLCall, stack: str | None = None
+) -> str:
+    """Open an interactive explorer of stacks, stack components and service connectors.
+
+    `stack` is a stack name or ID to show first; without it the explorer
+    shows the first stack. It lists each stack's components, opens a
+    component's flavor configuration schema (configuration values stay
+    hidden), and lists the recent runs on a stack and the service connectors.
+    The explorer fetches its own data.
+    """  # noqa: DOC101, DOC103, DOC201
+    which = f"stack {stack!r}" if stack else "the stacks"
+    return (
+        f"Requested the ZenML stack explorer for {which}. An MCP Apps-capable "
+        "host can render it and load current data. If no interactive view "
+        "appears, use zenml_list_stacks and zenml_get_stack for stacks, "
+        "zenml_list_stack_components for components, zenml_list_flavors with "
+        "include_config for a flavor's configuration fields, and "
+        "zenml_list_service_connectors for service connectors."
     )
 
 
@@ -347,11 +451,13 @@ def register(tools: Tools) -> None:
         ("resource://zenml_server/apps", list_apps),
     ):
         tools.resource(uri, mime_type="application/json")(read)
-    for uri, read in (
-        (DASHBOARD_UI_URI, pipeline_runs_dashboard_ui),
-        (CHART_UI_URI, run_activity_chart_ui),
+    for uri, read, meta in (
+        (DASHBOARD_UI_URI, pipeline_runs_dashboard_ui, _VIEW_META),
+        (CHART_UI_URI, run_activity_chart_ui, _VIEW_META),
+        (DAG_INSPECTOR_UI_URI, dag_inspector_ui, _KIT_VIEW_META),
+        (STACK_EXPLORER_UI_URI, stack_explorer_ui, _KIT_VIEW_META),
     ):
-        tools.resource(uri, mime_type=APP_MIME_TYPE, meta=_VIEW_META)(read)
+        tools.resource(uri, mime_type=APP_MIME_TYPE, meta=meta)(read)
     tools.resource(RECENT_RUNS_URI)(most_recent_runs)
     for name, prompt in (
         ("zenml_stack_components_analysis", stack_components_analysis),
@@ -361,6 +467,8 @@ def register(tools: Tools) -> None:
     for uri, opens in (
         (DASHBOARD_UI_URI, zenml_open_pipeline_run_dashboard),
         (CHART_UI_URI, zenml_open_run_activity_chart),
+        (DAG_INSPECTOR_UI_URI, zenml_open_dag_inspector),
+        (STACK_EXPLORER_UI_URI, zenml_open_stack_explorer),
     ):
         tools.tool(
             annotations=ZENML_READ,

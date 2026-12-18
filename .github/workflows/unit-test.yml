@@ -189,6 +189,22 @@ jobs:
       - name: Setup tmate session before tests
         if: ${{ inputs.enable_tmate == 'before-tests' }}
         uses: mxschmitt/action-tmate@35b54afac29c97fb54faba5b513f8fbd1882f113  # v3.24
+      # The MCP view DOM tests run on one lane; elsewhere they skip without jsdom.
+      - name: Setup Node.js for MCP view tests
+        if: ${{ inputs.os == 'ubuntu-latest' && inputs.python-version == '3.11' }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: '22'
+      - name: Install jsdom and check MCP view kits
+        if: ${{ inputs.os == 'ubuntu-latest' && inputs.python-version == '3.11' }}
+        run: |
+          npm install --prefix "$RUNNER_TEMP/mcp-dom" --ignore-scripts --no-audit --no-fund jsdom@26.1.0
+          export NODE_PATH="$RUNNER_TEMP/mcp-dom/node_modules"
+          echo "NODE_PATH=$NODE_PATH" >> "$GITHUB_ENV"
+          node -e 'require("jsdom")'
+          node src/zenml_mcp/ui/mcp-kit/sync-kit.mjs --check \
+            src/zenml_mcp/ui/dag-inspector/index.html \
+            src/zenml_mcp/ui/stack-explorer/index.html
       - name: Run unit tests
         run: |
           bash scripts/test-coverage-xml.sh unit default "${SHARD_COUNT}" "${SHARD}"
