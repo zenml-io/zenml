@@ -17,15 +17,35 @@ import asyncio
 import hashlib
 import hmac
 import json
-from typing import Any, Dict, List, Optional, Tuple
+import logging
+import threading
+import time
+from contextlib import contextmanager
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
 
 import pytest
 import requests
+from opentelemetry.instrumentation.logging.handler import LoggingHandler
+from opentelemetry.sdk._logs import LoggerProvider
+from opentelemetry.sdk._logs.export import (
+    BatchLogRecordProcessor,
+    InMemoryLogRecordExporter,
+    SimpleLogRecordProcessor,
+)
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+    InMemorySpanExporter,
+)
+from sqlalchemy import event
 from sqlmodel import Session, select
 
 from zenml.client import Client
+from zenml.constants import ENV_ZENML_SERVER
 from zenml.exceptions import (
     AuthorizationException,
     CredentialsNotValid,
@@ -41,13 +61,14 @@ from zenml.webhooks.providers.custom import (
     CUSTOM_EVENT_HEADER,
     CUSTOM_SIGNATURE_HEADER,
 )
-from zenml.zen_server import auth, cloud_utils, zen_server_api
+from zenml.zen_server import auth, cloud_utils, otel, zen_server_api
 from zenml.zen_server import utils as zen_server_utils
 from zenml.zen_server.feature_gate.zenml_cloud_feature_gate import (
     ZenMLCloudFeatureGateInterface,
 )
 from zenml.zen_server.jwt import JWTToken
 from zenml.zen_server.routers import webhook_endpoints
+from zenml.zen_stores import sql_zen_store
 from zenml.zen_stores.schemas import ServerSettingsSchema
 from zenml.zen_stores.sql_zen_store import SqlZenStore
 
@@ -161,6 +182,25 @@ def workspace(
             stub = AsyncMock() if asyncio.iscoroutinefunction(step) else Mock()
             monkeypatch.setattr(zen_server_api, name, stub)
     return workspace
+
+
+@pytest.fixture
+def resource(
+    workspace: ProWorkspace, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Any]:
+    """The resource the real OpenTelemetry set-up gives each signal.
+
+    Only the three exporters and the instrumentation of `requests` are
+    replaced.
+    """
+    monkeypatch.setenv("ZENML_SERVER_OTEL_EXPORTER_OTLP_ENDPOINT", API)
+    signal = Mock(return_value=True)
+    for name in ("traces", "metrics", "logs"):
+        monkeypatch.setattr(otel, f"_configure_{name}", signal)
+    monkeypatch.setattr(otel, "_instrument_requests", Mock())
+    otel.configure_otel(zen_server_utils.server_config())
+    yield signal.call_args.kwargs["resource"]
+    otel.shutdown_otel()
 
 
 def sign_in() -> None:
@@ -402,6 +442,198 @@ def test_every_process_sees_a_learned_or_changed_identity_at_once(
         assert store.get_pro_organization_id() == organization_id
         assert info.pro_organization_name == "new-org"
         assert info.dashboard_url == f"{DASHBOARD}/workspaces/new-ws"
+
+
+def test_telemetry_has_the_organization_once_the_server_learns_it(
+    workspace: ProWorkspace, resource: Any
+) -> None:
+    """Each signal is sent with the identity learned last, with no restart."""
+    spans, logs = InMemorySpanExporter(), InMemoryLogRecordExporter()
+    metrics = InMemoryMetricReader()
+    tracers = TracerProvider(resource=resource)
+    tracers.add_span_processor(SimpleSpanProcessor(spans))
+    loggers = LoggerProvider(resource=resource)
+    loggers.add_log_record_processor(SimpleLogRecordProcessor(logs))
+    meters = MeterProvider(resource=resource, metric_readers=[metrics])
+
+    tracers.get_tracer("test").start_span("request").end()
+    loggers.get_logger("test").emit(body="request")
+    meters.get_meter("test").create_counter("requests").add(1)
+
+    def sent() -> List[Dict[str, Any]]:
+        metric_data = metrics.get_metrics_data()
+        assert metric_data is not None
+        return [
+            {
+                key: value
+                for key, value in signal.resource.attributes.items()
+                if key.startswith(("zenml.", "service.name"))
+            }
+            for signal in (
+                spans.get_finished_spans()[0],
+                logs.get_finished_logs()[0],
+                metric_data.resource_metrics[0],
+            )
+        ]
+
+    deployed = {
+        "service.name": "zenml-server",
+        "zenml.workspace.id": str(workspace.id),
+    }
+    assert sent() == [deployed] * 3
+
+    organization_id = uuid4()
+    for org, learn in (("org", sign_in), ("renamed-org", workspace.start)):
+        workspace.claim(organization_id, org)
+        learn()
+        learned = {
+            "zenml.workspace.name": "ws",
+            "zenml.organization.id": str(organization_id),
+            "zenml.organization.name": org,
+        }
+        assert sent() == [{**deployed, **learned}] * 3
+
+
+def eventually(condition: Callable[[], bool]) -> bool:
+    """Whether the condition comes true within ten seconds."""
+    deadline = time.monotonic() + 10
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return condition()
+
+
+@contextmanager
+def sql_statements(store: SqlZenStore) -> Iterator[List[str]]:
+    """The SQL statements the store's engine runs meanwhile."""
+    statements: List[str] = []
+
+    def record(*execution: Any) -> None:
+        statements.append(execution[2])
+
+    event.listen(store.engine, "before_cursor_execute", record)
+    try:
+        yield statements
+    finally:
+        event.remove(store.engine, "before_cursor_execute", record)
+
+
+@pytest.mark.parametrize(
+    "seconds_between_reads, renamed_to",
+    [(60, []), (0.01, ["renamed-org"])],
+    ids=["once its store is ready", "then on a timer"],
+)
+def test_telemetry_has_an_organization_another_process_learned(
+    seconds_between_reads: float,
+    renamed_to: List[str],
+    workspace: ProWorkspace,
+    resource: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A thread reads the stored identity, and ends with the set-up."""
+    other, organization_id = workspace.store, uuid4()
+    interval = "OTEL_LEARNED_IDENTITY_REFRESH_INTERVAL_SECONDS"
+    monkeypatch.setattr(otel, interval, seconds_between_reads)
+
+    def learn(org: str) -> None:
+        workspace.claim(organization_id, org)
+        other.learn_pro_identity(
+            cloud_utils.validate_pro_workspace_identity(
+                workspace.sign_in_answer
+            )
+        )
+
+    def sent_with(org: str) -> bool:
+        name = "zenml.organization.name"
+        return eventually(lambda: resource.attributes.get(name) == org)
+
+    learn("org")
+    # The start marks the process as a server, and a console log written
+    # while it is marked keeps the server layout for every later test. So
+    # nothing is logged until the thread has ended.
+    with (
+        monkeypatch.context() as server,
+        caplog.at_level("ERROR", logger="zenml"),
+    ):
+        server.setenv(ENV_ZENML_SERVER, "true")
+        zen_server_utils.initialize_zen_store()
+        (reader,) = [
+            thread
+            for thread in threading.enumerate()
+            if thread.name == "zenml-otel-learned-identity"
+        ]
+        try:
+            assert sent_with("org")
+            for org in renamed_to:
+                learn(org)
+                assert sent_with(org)
+        finally:
+            otel.shutdown_otel()
+            reader.join(timeout=10)
+    assert not reader.is_alive()
+
+
+def test_sign_in_reads_no_settings_for_telemetry(
+    workspace: ProWorkspace, resource: Any
+) -> None:
+    """Telemetry takes the identity the sign-in validated, with no read."""
+    workspace.claim(uuid4())
+    sign_in()
+    with sql_statements(workspace.store) as with_telemetry:
+        sign_in()
+    otel.shutdown_otel()
+    with sql_statements(workspace.store) as without_telemetry:
+        sign_in()
+
+    def on_settings(statements: List[str]) -> List[str]:
+        return [s for s in statements if "server_settings" in s]
+
+    assert on_settings(without_telemetry)
+    assert on_settings(with_telemetry) == on_settings(without_telemetry)
+
+
+def test_sending_a_log_reads_no_identity_so_sending_comes_to_an_end(
+    workspace: ProWorkspace, resource: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A read while sending logs twice, and those logs would be sent too."""
+
+    class ReadsTheResource(InMemoryLogRecordExporter):
+        """Reads the resource of each log, as the OTLP encoder does."""
+
+        def export(self, batch: Any) -> Any:
+            for log in batch:
+                dict(log.resource.attributes)
+            return super().export(batch)
+
+    workspace.claim(uuid4())
+    sign_in()
+    logs, loggers = ReadsTheResource(), LoggerProvider(resource=resource)
+    loggers.add_log_record_processor(
+        BatchLogRecordProcessor(logs, schedule_delay_millis=100)
+    )
+    handler = LoggingHandler(level=logging.DEBUG, logger_provider=loggers)
+    caplog.set_level(logging.DEBUG)
+    caplog.set_level(logging.DEBUG, logger=sql_zen_store.__name__)
+    flushed: List[bool] = []
+    logging.getLogger().addHandler(handler)
+    try:
+        with sql_statements(workspace.store) as statements:
+            logging.getLogger("application").debug("request")
+            flush = threading.Thread(
+                target=lambda: flushed.append(loggers.force_flush()),
+                daemon=True,
+            )
+            flush.start()
+            flush.join(timeout=10)
+            flushed_in_time = list(flushed)
+            sent = [log.log_record.body for log in logs.get_finished_logs()]
+    finally:
+        logging.getLogger().removeHandler(handler)
+        loggers.shutdown()
+
+    assert flushed_in_time == [True]
+    assert sent == ["request"]
+    assert statements == []
 
 
 def test_database_restored_into_another_workspace_lends_no_organization(
