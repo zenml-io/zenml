@@ -12,10 +12,15 @@
 #  or implied. See the License for the specific language governing
 #  permissions and limitations under the License.
 
+import gc
 import inspect
+import sys
+import types
+from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, Optional
 
-from pydantic import BaseModel
+import pytest
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from zenml.utils import pydantic_utils
 
@@ -202,3 +207,214 @@ def test_create_parameter_model_uses_aliases_for_private_parameter_names():
 
     assert validated.model_dump() == {"_a": 1}
     assert "_a" in schema["properties"]
+
+
+def test_validate_function_args_caches_signature_and_validator(monkeypatch):
+    """Tests that repeated calls reuse the cached signature and validator."""
+    from zenml.steps import utils as step_utils
+
+    resolve_calls = 0
+    original_resolve_signature = step_utils.resolve_function_signature
+
+    def counting_resolve_signature(func):
+        nonlocal resolve_calls
+        resolve_calls += 1
+        return original_resolve_signature(func)
+
+    monkeypatch.setattr(
+        step_utils, "resolve_function_signature", counting_resolve_signature
+    )
+
+    def f(a: int, b: str = "x") -> None:
+        pass
+
+    config = ConfigDict(arbitrary_types_allowed=True)
+    first = pydantic_utils.validate_function_args(f, config, "1", b="hello")
+    second = pydantic_utils.validate_function_args(f, config, 2)
+
+    assert first == {"a": 1, "b": "hello"}
+    assert second == {"a": 2, "b": "x"}
+    assert first is not second
+    assert resolve_calls == 1
+
+    with pytest.raises(ValidationError):
+        pydantic_utils.validate_function_args(f, config, "not-an-int")
+
+
+def test_validate_function_args_separates_configs_and_fallbacks():
+    """Tests distinct ConfigDicts, unhashable configs, and non-weakrefs."""
+
+    def f(a: int) -> None:
+        pass
+
+    assert pydantic_utils.validate_function_args(
+        f, ConfigDict(strict=False), "42"
+    ) == {"a": 42}
+    with pytest.raises(ValidationError):
+        pydantic_utils.validate_function_args(
+            f, ConfigDict(strict=True), "42"
+        )
+
+    unhashable_config = ConfigDict(plugin_settings={"nested": [1, 2]})
+    assert pydantic_utils.validate_function_args(f, unhashable_config, "7") == {
+        "a": 7
+    }
+
+    class NonWeakrefableCallable:
+        __slots__ = ()
+
+        def __call__(self, a: int) -> None:
+            pass
+
+    callable_obj = NonWeakrefableCallable()
+    assert pydantic_utils.validate_function_args(callable_obj, None, "9") == {
+        "a": 9
+    }
+
+
+def test_validate_function_args_thread_safe_and_gc_friendly():
+    """Tests concurrent validation and WeakKeyDictionary garbage collection."""
+
+    def f(a: int, b: int = 0) -> None:
+        pass
+
+    def worker(i: int) -> Dict[str, int]:
+        return pydantic_utils.validate_function_args(
+            f, None, str(i), b=str(i + 1)
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        results = list(executor.map(worker, range(64)))
+
+    assert results == [{"a": i, "b": i + 1} for i in range(64)]
+
+    def make_temp_fn():
+        def temp(x: int) -> None:
+            pass
+
+        return temp
+
+    temp_fn = make_temp_fn()
+    pydantic_utils.validate_function_args(temp_fn, None, "5")
+    assert temp_fn in pydantic_utils._VALIDATE_FUNCTION_ARGS_CACHE
+
+    del temp_fn
+    gc.collect()
+    assert all(
+        getattr(fn, "__name__", None) != "temp"
+        for fn in pydantic_utils._VALIDATE_FUNCTION_ARGS_CACHE.keys()
+    )
+
+
+@pytest.mark.parametrize(
+    ("definition", "valid_value", "invalid_value"),
+    [
+        (
+            "def fn(value: 'Expected') -> None:\n    pass\n",
+            42,
+            "not-an-int",
+        ),
+        (
+            (
+                "from __future__ import annotations\n"
+                "def fn(value: Expected) -> None:\n"
+                "    pass\n"
+            ),
+            42,
+            "not-an-int",
+        ),
+        (
+            (
+                "from __future__ import annotations\n"
+                "def fn(value: list[Expected]) -> None:\n"
+                "    pass\n"
+            ),
+            [1, 2],
+            ["not-an-int"],
+        ),
+        (
+            (
+                "from __future__ import annotations\n"
+                "from typing import Annotated\n"
+                "def fn(value: Annotated[Expected, 'm']) -> None:\n"
+                "    pass\n"
+            ),
+            42,
+            "not-an-int",
+        ),
+        (
+            (
+                "from typing import ForwardRef\n"
+                "def fn(value: ForwardRef('Expected')) -> None:\n"
+                "    pass\n"
+            ),
+            42,
+            "not-an-int",
+        ),
+    ],
+)
+def test_validate_function_args_skips_caching_unresolved_forward_ref(
+    monkeypatch: pytest.MonkeyPatch,
+    definition: str,
+    valid_value,
+    invalid_value,
+) -> None:
+    """Verify unresolved forward refs are not cached as `Any`."""
+    module_name = "_zenml_forward_ref_test_mod"
+    module = types.ModuleType(module_name)
+    monkeypatch.setitem(sys.modules, module_name, module)
+    module.__dict__["__name__"] = module_name
+    exec(definition, module.__dict__)
+    fn = module.__dict__["fn"]
+    config = ConfigDict(arbitrary_types_allowed=True)
+
+    # Before Expected is bound, fallback to Any accepts non-numeric input.
+    result = pydantic_utils.validate_function_args(fn, config, invalid_value)
+    assert result == {"value": invalid_value}
+    assert fn not in pydantic_utils._VALIDATE_FUNCTION_ARGS_CACHE
+
+    module.__dict__["Expected"] = int
+
+    with pytest.raises(ValidationError):
+        pydantic_utils.validate_function_args(fn, config, invalid_value)
+
+    validated = pydantic_utils.validate_function_args(fn, config, valid_value)
+    assert validated == {"value": valid_value}
+    assert fn in pydantic_utils._VALIDATE_FUNCTION_ARGS_CACHE
+
+
+def test_validate_function_args_caches_any_alias_and_bounds_configs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify `Any` aliases still cache and config cache keys stay bounded."""
+    module_name = "_zenml_any_alias_test_mod"
+    module = types.ModuleType(module_name)
+    monkeypatch.setitem(sys.modules, module_name, module)
+    module.__dict__["__name__"] = module_name
+    exec(
+        (
+            "from __future__ import annotations\n"
+            "from typing import Any as TAny\n"
+            "def fn(value: TAny) -> None:\n"
+            "    pass\n"
+        ),
+        module.__dict__,
+    )
+    fn = module.__dict__["fn"]
+    assert pydantic_utils.validate_function_args(fn, None, "ok") == {
+        "value": "ok"
+    }
+    assert fn in pydantic_utils._VALIDATE_FUNCTION_ARGS_CACHE
+
+    assert pydantic_utils._make_config_cache_key(
+        ConfigDict(strict=True)
+    ) != pydantic_utils._make_config_cache_key(
+        ConfigDict(strict=1)  # type: ignore[typeddict-item]
+    )
+
+    for i in range(pydantic_utils._MAX_CONFIGS_PER_FUNC + 5):
+        pydantic_utils.validate_function_args(
+            fn, ConfigDict(title=f"cfg_{i}"), "ok"
+        )
+    _, _, validators = pydantic_utils._VALIDATE_FUNCTION_ARGS_CACHE[fn]
+    assert len(validators) <= pydantic_utils._MAX_CONFIGS_PER_FUNC

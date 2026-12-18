@@ -19,6 +19,7 @@ import contextlib
 import inspect
 import textwrap
 from collections import Counter
+from dataclasses import dataclass
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -136,6 +137,86 @@ def _resolve_annotation(annotation: Any, globalns: Mapping[str, Any]) -> Any:
     return resolved
 
 
+@dataclass(frozen=True)
+class ResolvedSignature:
+    """Resolved callable signature with parameter fallback status.
+
+    Attributes:
+        signature: Signature with string/ForwardRef annotations resolved.
+        has_unresolved_param_annotations: Whether any parameter annotation
+            fell back to `Any` due to `PydanticUndefinedAnnotation`.
+    """
+
+    signature: inspect.Signature
+    has_unresolved_param_annotations: bool
+
+
+def resolve_function_signature(
+    func: Callable[..., Any],
+) -> ResolvedSignature:
+    """Resolve a callable signature and report undefined parameter refs.
+
+    Args:
+        func: The function whose signature should be resolved.
+
+    Raises:
+        StepInterfaceError: If the return annotation cannot be resolved.
+
+    Returns:
+        The resolved signature and whether any parameter annotation fell back
+        to `Any`.
+    """
+    sig = inspect.signature(func, follow_wrapped=True)
+    globalns = getattr(inspect.unwrap(func), "__globals__", {})
+
+    new_parameters = []
+    has_unresolved_params = False
+    for name, parameter in sig.parameters.items():
+        if parameter.annotation is inspect.Parameter.empty:
+            new_parameters.append(parameter)
+            continue
+        try:
+            resolved = _resolve_annotation(parameter.annotation, globalns)
+        except PydanticUndefinedAnnotation as e:
+            logger.warning(
+                "Could not resolve type annotation '%s' for input '%s' of "
+                "function '%s': %s. Falling back to `Any`. Make sure the "
+                "type is importable at runtime in the module where the "
+                "function is defined (e.g. fix typos, missing imports, or "
+                "move imports out of `if TYPE_CHECKING:` blocks).",
+                parameter.annotation,
+                name,
+                func.__name__,
+                e,
+            )
+            resolved = Any
+            has_unresolved_params = True
+        new_parameters.append(parameter.replace(annotation=resolved))
+
+    return_annotation = sig.return_annotation
+    if return_annotation is not inspect.Signature.empty:
+        try:
+            return_annotation = _resolve_annotation(
+                return_annotation, globalns
+            )
+        except PydanticUndefinedAnnotation as e:
+            raise StepInterfaceError(
+                f"Could not resolve return type annotation "
+                f"'{sig.return_annotation}' for function '{func.__name__}': "
+                f"{e}. Make sure the type is importable at runtime in the "
+                f"module where the function is defined (e.g. fix typos, "
+                f"missing imports, or move imports out of "
+                f"`if TYPE_CHECKING:` blocks)."
+            ) from e
+
+    return ResolvedSignature(
+        signature=sig.replace(
+            parameters=new_parameters, return_annotation=return_annotation
+        ),
+        has_unresolved_param_annotations=has_unresolved_params,
+    )
+
+
 def get_resolved_signature(func: Callable[..., Any]) -> inspect.Signature:
     """Return signature with string annotations resolved.
 
@@ -159,50 +240,7 @@ def get_resolved_signature(func: Callable[..., Any]) -> inspect.Signature:
         The signature with string / ForwardRef annotations replaced by live
         types where possible.
     """
-    sig = inspect.signature(func, follow_wrapped=True)
-    globalns = getattr(inspect.unwrap(func), "__globals__", {})
-
-    new_parameters = []
-    for name, parameter in sig.parameters.items():
-        if parameter.annotation is inspect.Parameter.empty:
-            new_parameters.append(parameter)
-            continue
-        try:
-            resolved = _resolve_annotation(parameter.annotation, globalns)
-        except PydanticUndefinedAnnotation as e:
-            logger.warning(
-                "Could not resolve type annotation '%s' for input '%s' of "
-                "function '%s': %s. Falling back to `Any`. Make sure the "
-                "type is importable at runtime in the module where the "
-                "function is defined (e.g. fix typos, missing imports, or "
-                "move imports out of `if TYPE_CHECKING:` blocks).",
-                parameter.annotation,
-                name,
-                func.__name__,
-                e,
-            )
-            resolved = Any
-        new_parameters.append(parameter.replace(annotation=resolved))
-
-    return_annotation = sig.return_annotation
-    if return_annotation is not inspect.Signature.empty:
-        try:
-            return_annotation = _resolve_annotation(
-                return_annotation, globalns
-            )
-        except PydanticUndefinedAnnotation as e:
-            raise StepInterfaceError(
-                f"Could not resolve return type annotation "
-                f"'{sig.return_annotation}' for function '{func.__name__}': "
-                f"{e}. Make sure the type is importable at runtime in the "
-                f"module where the function is defined (e.g. fix typos, "
-                f"missing imports, or move imports out of "
-                f"`if TYPE_CHECKING:` blocks)."
-            ) from e
-
-    return sig.replace(
-        parameters=new_parameters, return_annotation=return_annotation
-    )
+    return resolve_function_signature(func).signature
 
 
 def parse_return_type_annotations(
