@@ -145,6 +145,13 @@ def refresh_run_status(
                 if current_steps[step_name].status.is_finished:
                     continue
 
+                # The failed attempt of a retrying step keeps reporting its
+                # failure until the runner launches the next attempt, and the
+                # server would make that failure final. Only the runner decides
+                # whether the step is retried.
+                if current_steps[step_name].status == ExecutionStatus.RETRYING:
+                    continue
+
                 # Update only if the status has changed
                 if step_status != current_steps[step_name].status:
                     try:
