@@ -14,13 +14,19 @@
 
 
 from contextlib import ExitStack as does_not_raise
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+from typing import Dict, Optional
 from uuid import uuid4
 
 import pytest
+from kubernetes import client as k8s_client
 
-from zenml.enums import StackComponentType
+from zenml.enums import ExecutionStatus, StackComponentType
 from zenml.exceptions import StackValidationError
+from zenml.integrations.kubernetes.constants import (
+    ORCHESTRATOR_ANNOTATION_KEY,
+    STEP_NAME_ANNOTATION_KEY,
+)
 from zenml.integrations.kubernetes.flavors.kubernetes_orchestrator_flavor import (
     KubernetesOrchestratorConfig,
     KubernetesOrchestratorSettings,
@@ -216,3 +222,119 @@ def test_concurrency_policy_validation_rejects_invalid_values(input_value):
     """Test that concurrency_policy validator rejects invalid values."""
     with pytest.raises(Exception):
         KubernetesOrchestratorSettings(concurrency_policy=input_value)
+
+
+def _job(
+    annotations: Dict[str, str],
+    created_minutes: int,
+    condition: Optional[str] = None,
+    labels: Optional[Dict[str, str]] = None,
+) -> k8s_client.V1Job:
+    """Helper function to build a Kubernetes job of a pipeline run."""
+    conditions = (
+        [k8s_client.V1JobCondition(type=condition, status="True")]
+        if condition
+        else None
+    )
+    return k8s_client.V1Job(
+        metadata=k8s_client.V1ObjectMeta(
+            annotations=annotations,
+            labels=labels,
+            creation_timestamp=datetime(2026, 1, 1, tzinfo=timezone.utc)
+            + timedelta(minutes=created_minutes),
+        ),
+        status=k8s_client.V1JobStatus(conditions=conditions),
+    )
+
+
+def _fetch_status(mocker, jobs, steps):
+    """Helper function to fetch the status of a running run with given jobs."""
+    _patch_k8s_clients(mocker)
+    mocker.patch(
+        "zenml.integrations.kubernetes.orchestrators.kubernetes_orchestrator.kube_utils.list_jobs",
+        return_value=k8s_client.V1JobList(items=jobs),
+    )
+    run = mocker.Mock(status=ExecutionStatus.RUNNING, steps=steps)
+    return _get_kubernetes_orchestrator().fetch_status(
+        run=run, include_steps=True
+    )
+
+
+@pytest.mark.parametrize("reverse_job_order", [False, True])
+@pytest.mark.parametrize(
+    "old_condition,new_condition,expected_status",
+    [
+        ("Failed", None, None),
+        ("Complete", None, None),
+        ("Failed", "Complete", ExecutionStatus.COMPLETED),
+        ("Complete", "Failed", ExecutionStatus.FAILED),
+    ],
+)
+def test_fetch_status_uses_newest_orchestrator_job(
+    mocker, old_condition, new_condition, expected_status, reverse_job_order
+):
+    """Test that a resumed run only takes its status from its newest job."""
+    annotations = {ORCHESTRATOR_ANNOTATION_KEY: "orchestrator"}
+    jobs = [
+        _job(annotations, 0, old_condition),
+        _job(annotations, 10, new_condition),
+    ]
+    if reverse_job_order:
+        jobs.reverse()
+
+    pipeline_status, _ = _fetch_status(mocker, jobs, steps={})
+
+    assert pipeline_status == expected_status
+
+
+@pytest.mark.parametrize("reverse_job_order", [False, True])
+@pytest.mark.parametrize(
+    "has_current_job,current_job_condition,expected_step_statuses",
+    [
+        (True, None, {}),
+        (True, "Complete", {"trainer": ExecutionStatus.COMPLETED}),
+        (False, None, {}),
+    ],
+)
+def test_fetch_status_uses_job_of_current_step_run(
+    mocker,
+    has_current_job,
+    current_job_condition,
+    expected_step_statuses,
+    reverse_job_order,
+):
+    """Test that a retried step only takes its status from its own job.
+
+    The failed job of the previous attempt remains, and the retried step run
+    exists before its own job is created.
+    """
+    step_run = mocker.Mock(id=uuid4(), status=ExecutionStatus.RUNNING)
+    annotations = {STEP_NAME_ANNOTATION_KEY: "trainer"}
+    jobs = [
+        _job(annotations, 0, "Failed", labels={"step_run_id": str(uuid4())})
+    ]
+    if has_current_job:
+        jobs.append(
+            _job(
+                annotations,
+                10,
+                current_job_condition,
+                labels={"step_run_id": str(step_run.id)},
+            )
+        )
+    if reverse_job_order:
+        jobs.reverse()
+
+    _, step_statuses = _fetch_status(mocker, jobs, steps={"trainer": step_run})
+
+    assert step_statuses == expected_step_statuses
+
+
+def test_fetch_status_uses_step_job_without_step_run_id(mocker):
+    """Test that a static step job, which has no step run ID label, counts."""
+    step_run = mocker.Mock(id=uuid4(), status=ExecutionStatus.RUNNING)
+    jobs = [_job({STEP_NAME_ANNOTATION_KEY: "trainer"}, 0, "Complete")]
+
+    _, step_statuses = _fetch_status(mocker, jobs, steps={"trainer": step_run})
+
+    assert step_statuses == {"trainer": ExecutionStatus.COMPLETED}
