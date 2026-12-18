@@ -97,6 +97,9 @@ def seconds_to_human_readable(time_seconds: int) -> str:
     Returns:
         Human readable string.
     """
+    if time_seconds <= 0:
+        return "0s"
+
     seconds = time_seconds % 60
     minutes = (time_seconds // 60) % 60
     hours = (time_seconds // 3600) % 24
