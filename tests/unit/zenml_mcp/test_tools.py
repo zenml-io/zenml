@@ -2140,3 +2140,184 @@ def test_an_authorization_header_is_a_credential(
     masked = redact({"headers": {key: "Bearer sample"}})
     assert (masked["headers"][key] == "***") is credential
     assert bool(credential_like_keys({key: "Bearer sample"})) is credential
+
+
+@pytest.mark.parametrize(
+    ("case", "pass_stack", "expect_refused"),
+    [
+        ("two_remote_step_operators", True, False),
+        ("two_remote_step_operators", False, False),
+        ("custom_second_step_operator", True, True),
+        ("local_second_same_flavor_tracker", True, True),
+    ],
+)
+def test_trigger_pipeline_validates_all_components_on_multi_component_stack(
+    case: str,
+    pass_stack: bool,
+    expect_refused: bool,
+) -> None:
+    """Validate all components of repeatable types when triggering a pipeline.
+
+    Allows multiple runnable components both for a named stack and when
+    searching snapshots, and rejects stacks where a non-default component is
+    custom or has a local config under the same flavor.
+
+    Args:
+        case: Stack configuration variant under test.
+        pass_stack: Whether `stack_name_or_id` is passed to the trigger tool.
+        expect_refused: Whether triggering should be refused.
+    """
+    training = {"id": "pipeline-1", "body": {"project_id": PROJECT_IDS[0]}}
+    k8s_orch_source = (
+        "zenml.integrations.kubernetes.flavors."
+        "kubernetes_orchestrator_flavor.KubernetesOrchestratorFlavor"
+    )
+    k8s_op_source = (
+        "zenml.integrations.kubernetes.flavors."
+        "kubernetes_step_operator_flavor.KubernetesStepOperatorFlavor"
+    )
+    mlflow_source = (
+        "zenml.integrations.mlflow.flavors."
+        "mlflow_experiment_tracker_flavor.MLFlowExperimentTrackerFlavor"
+    )
+
+    components: dict[str, list[dict[str, Any]]] = {
+        "orchestrator": [
+            {
+                "id": "orch-1",
+                "body": {"flavor_name": "kubernetes", "type": "orchestrator"},
+                "metadata": {"configuration": {}},
+            }
+        ],
+    }
+    flavors_by_name: dict[str, dict[str, Any]] = {
+        "kubernetes": {
+            "id": "fl-orch",
+            "body": {
+                "type": "orchestrator",
+                "is_custom": False,
+                "source": k8s_orch_source,
+            },
+        },
+    }
+
+    if case == "local_second_same_flavor_tracker":
+        # Two experiment trackers sharing the MLflow flavor: the first is
+        # remote, the second has a local tracking URI.
+        components["experiment_tracker"] = [
+            {
+                "id": "et-1",
+                "body": {
+                    "flavor_name": "mlflow",
+                    "type": "experiment_tracker",
+                },
+                "metadata": {
+                    "configuration": {"tracking_uri": "https://mlflow.example"}
+                },
+            },
+            {
+                "id": "et-2",
+                "body": {
+                    "flavor_name": "mlflow",
+                    "type": "experiment_tracker",
+                },
+                "metadata": {
+                    "configuration": {"tracking_uri": "file:///mlruns"}
+                },
+            },
+        ]
+        flavors_by_name["mlflow"] = {
+            "id": "fl-mlflow",
+            "body": {
+                "type": "experiment_tracker",
+                "is_custom": False,
+                "source": mlflow_source,
+            },
+        }
+    else:
+        second_is_custom = case == "custom_second_step_operator"
+        second_flavor_name = "custom_op" if second_is_custom else "k8s_op_b"
+        components["step_operator"] = [
+            {
+                "id": "op-1",
+                "body": {
+                    "flavor_name": "k8s_op_a",
+                    "type": "step_operator",
+                },
+                "metadata": {"configuration": {}},
+            },
+            {
+                "id": "op-2",
+                "body": {
+                    "flavor_name": second_flavor_name,
+                    "type": "step_operator",
+                },
+                "metadata": {"configuration": {}},
+            },
+        ]
+        flavors_by_name["k8s_op_a"] = {
+            "id": "fl-op-1",
+            "body": {
+                "type": "step_operator",
+                "is_custom": False,
+                "source": k8s_op_source,
+            },
+        }
+        flavors_by_name[second_flavor_name] = {
+            "id": "fl-op-2",
+            "body": {
+                "type": "step_operator",
+                "is_custom": second_is_custom,
+                "source": k8s_op_source,
+            },
+        }
+
+    stack = {
+        "id": "stack-1",
+        "name": "multi-op-stack",
+        "metadata": {"components": components},
+    }
+    snapshot = {
+        "id": "snap-1",
+        "resources": {"build": {"id": "build-1"}},
+    }
+    build = {
+        "id": "build-1",
+        "metadata": {"stack": {"id": "stack-1"}},
+    }
+
+    def list_flavors(request: httpx.Request) -> httpx.Response:
+        name = request.url.params.get("name", "")
+        return _page(flavors_by_name[name])
+
+    zenml = _ZenML(
+        {
+            "/api/v1/projects/p1": lambda _: _json({"id": PROJECT_IDS[0]}),
+            "/api/v1/pipelines": lambda _: _page(training),
+            "/api/v1/stacks": lambda _: _page(stack),
+            "/api/v1/stacks/stack-1": lambda _: _json(stack),
+            "/api/v1/pipeline_snapshots": lambda _: _page(snapshot),
+            "/api/v1/pipeline_builds/build-1": lambda _: _json(build),
+            "/api/v1/flavors": list_flavors,
+            "/api/v1/pipeline_snapshots/snap-1/runs": lambda _: _json(
+                WRITE_GOLDEN["entities"]["pipeline_run"]
+            ),
+        }
+    )
+
+    arguments: dict[str, Any] = {"pipeline_name_or_id": "training"}
+    if pass_stack:
+        arguments["stack_name_or_id"] = "multi-op-stack"
+
+    async def run() -> Any:
+        async with connected(zenml) as mcp:
+            return await mcp.call_tool("zenml_trigger_pipeline", arguments)
+
+    result = asyncio.run(run())
+    run_posts = [r for r in zenml.seen if r["path"].endswith("/runs")]
+    if expect_refused:
+        assert _error(result)["kind"] == "invalid_request"
+        assert not run_posts
+    else:
+        assert "error" not in result.structured_content, result
+        assert len(run_posts) == 1

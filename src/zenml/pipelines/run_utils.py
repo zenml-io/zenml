@@ -173,28 +173,27 @@ def validate_stack_is_runnable_from_server(
             components.
     """
     for component_list in stack.components.values():
-        assert len(component_list) == 1
-        component = component_list[0]
-        flavors = zen_store.list_flavors(
-            FlavorFilter(name=component.flavor_name, type=component.type)
-        )
-        assert len(flavors) == 1
-        flavor_model = flavors[0]
-
-        if flavor_model.is_custom:
-            raise ValueError(
-                "Unable to run pipeline from the server on a stack that "
-                "includes stack components with a custom flavor."
+        for component in component_list:
+            flavors = zen_store.list_flavors(
+                FlavorFilter(name=component.flavor_name, type=component.type)
             )
+            assert len(flavors) == 1
+            flavor_model = flavors[0]
 
-        flavor = Flavor.from_model(flavor_model)
-        component_config = flavor.config_class(**component.configuration)
+            if flavor_model.is_custom:
+                raise ValueError(
+                    "Unable to run pipeline from the server on a stack that "
+                    "includes stack components with a custom flavor."
+                )
 
-        if component_config.is_local:
-            raise ValueError(
-                "Unable to run pipeline from the server on a stack that "
-                "includes local stack components."
-            )
+            flavor = Flavor.from_model(flavor_model)
+            component_config = flavor.config_class(**component.configuration)
+
+            if component_config.is_local:
+                raise ValueError(
+                    "Unable to run pipeline from the server on a stack that "
+                    "includes local stack components."
+                )
 
 
 def validate_run_config_is_runnable_from_server(
