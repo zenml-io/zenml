@@ -194,14 +194,71 @@ def validate_json_schema_value(
 
         return value
 
+    validator_cls = jsonschema.validators.validator_for(schema)
     try:
-        jsonschema.validate(instance=value, schema=schema)
-    except jsonschema.ValidationError as e:
+        validator_cls.check_schema(schema)
+    except jsonschema.SchemaError as e:
+        raise ValueError("The JSON Schema is invalid.") from e
+
+    validator = _create_offline_validator(validator_cls, schema)
+    try:
+        error = jsonschema.exceptions.best_match(validator.iter_errors(value))
+    except Exception as e:
+        # Unresolvable references. The original error can quote the
+        # referenced document, so it is not passed on to the caller.
         raise ValueError(
-            f"Value `{value}` does not match expected schema."
+            "The JSON Schema contains a reference that cannot be resolved. "
+            "Only references within the schema itself are supported."
         ) from e
 
+    if error is not None:
+        raise ValueError(
+            f"Value `{value}` does not match expected schema."
+        ) from error
+
     return value
+
+
+def _create_offline_validator(
+    validator_cls: Any, schema: Dict[str, Any]
+) -> Any:
+    """Create a JSON Schema validator that never retrieves external documents.
+
+    Schemas can be user supplied. With the default resolver, an external
+    `$ref` makes jsonschema fetch `http(s)://` or `file://` URLs, so only
+    references within the schema itself are allowed.
+
+    Args:
+        validator_cls: The jsonschema validator class for the schema.
+        schema: The JSON Schema.
+
+    Returns:
+        The validator instance.
+    """
+    try:
+        from referencing import Registry
+    except ImportError:
+        pass
+    else:
+        try:
+            # jsonschema>=4.18: an empty registry without a `retrieve`
+            # function resolves nothing outside the schema itself.
+            return validator_cls(schema, registry=Registry())
+        except TypeError:
+            # Older jsonschema without the `registry` argument.
+            pass
+
+    import jsonschema
+
+    class _OfflineRefResolver(jsonschema.RefResolver):
+        def resolve_remote(self, uri: str) -> Any:
+            raise jsonschema.RefResolutionError(
+                f"Retrieving external reference `{uri}` is not allowed."
+            )
+
+    return validator_cls(
+        schema, resolver=_OfflineRefResolver.from_schema(schema)
+    )
 
 
 class UUIDEncoder(json.JSONEncoder):
