@@ -14,13 +14,16 @@
 """Kubernetes sandbox implementation."""
 
 import base64
+import json
 import logging
 import os
 import posixpath
 import queue
 import re
+import selectors
 import shlex
 import socket
+import ssl
 import threading
 import time
 import uuid
@@ -28,7 +31,12 @@ from typing import Dict, Iterator, List, Optional, Tuple, Type, Union, cast
 
 from kubernetes import client as k8s_client
 from kubernetes.stream import stream as k8s_stream
-from websocket import WebSocketBadStatusException
+from kubernetes.stream.ws_client import (
+    ERROR_CHANNEL,
+    STDERR_CHANNEL,
+    STDOUT_CHANNEL,
+)
+from websocket import ABNF, WebSocket, WebSocketBadStatusException
 
 from zenml.config.base_settings import BaseSettings
 from zenml.integrations.kubernetes import kube_utils
@@ -66,6 +74,10 @@ _FILE_UPLOAD_MAX_BYTES = 256 * 1024 * 1024
 # left out: a proxy only sends it after giving up on a slow upstream, which
 # might have started the command anyway.
 _RETRYABLE_HANDSHAKE_STATUS_CODES = frozenset({429, 500, 502, 503})
+
+# Seconds an exec stream waits for data before checking again whether it was
+# closed by `kill()`: closing a socket does not wake up a thread waiting on it.
+_STREAM_POLL_INTERVAL = 1.0
 
 
 def _get_retryable_handshake_failure(error: BaseException) -> Optional[str]:
@@ -112,43 +124,125 @@ def _split_lines_with_buffer(chunk: str, buffer: str) -> Tuple[List[str], str]:
     return lines, ""
 
 
-def _iter_stream_chunks(
-    websocket_client: "k8s_stream.ws_client.WSClient",
-) -> Iterator[Tuple[str, str]]:
-    """Iterate output chunks of a websocket client until it closes.
+class _ExecStreamReader:
+    """Reads the output and exit status of a Kubernetes exec stream.
 
-    Args:
-        websocket_client: The websocket client to read from.
-
-    Yields:
-        Tuples of channel name (`stdout` or `stderr`) and chunk.
+    The frames are read from the websocket directly instead of through
+    `WSClient.update()`, which in `kubernetes<37` only reads a frame once the
+    raw socket polls readable. TLS decrypts a whole record at a time, so when
+    a proxy in front of the API server, like the one behind the GKE DNS-based
+    control plane endpoint, packs several frames into one record, the later
+    frames wait in the `SSLSocket` buffer where polling cannot see them. A
+    close frame stuck there keeps the stream open forever. The buffer check
+    mirrors the fix of kubernetes-client/python#2650, released in
+    `kubernetes` 37: once the integration requires that version, the stream
+    can be read through `WSClient` again.
     """
-    while websocket_client.is_open():
-        websocket_client.update(timeout=1)
-        if websocket_client.peek_stdout():
-            yield "stdout", websocket_client.read_stdout()
-        if websocket_client.peek_stderr():
-            yield "stderr", websocket_client.read_stderr()
 
+    def __init__(
+        self, websocket_client: "k8s_stream.ws_client.WSClient"
+    ) -> None:
+        """Initialize the reader.
 
-def _read_exit_code(
-    websocket_client: "k8s_stream.ws_client.WSClient",
-) -> Optional[int]:
-    """Read the exec exit code from a closed websocket client.
+        Args:
+            websocket_client: The websocket client of the exec stream.
+        """
+        self._websocket: WebSocket = websocket_client.sock
+        self._status = ""
 
-    Args:
-        websocket_client: The websocket client to read the exit code from.
+    @staticmethod
+    def _wait_for_frame(
+        raw_socket: socket.socket, selector: selectors.BaseSelector
+    ) -> bool:
+        """Wait until a frame can be read or the poll interval passes.
 
-    Returns:
-        The exit code or `None` if it cannot be determined.
-    """
-    try:
-        return cast(Optional[int], websocket_client.returncode)
-    except Exception:
-        logger.debug(
-            "Failed to read Kubernetes sandbox exec exit code.",
-            exc_info=True,
-        )
+        Args:
+            raw_socket: The socket of the websocket.
+            selector: Selector with `raw_socket` registered.
+
+        Returns:
+            Whether data for a frame is available.
+        """
+        if isinstance(raw_socket, ssl.SSLSocket) and raw_socket.pending():
+            return True
+        return bool(selector.select(timeout=_STREAM_POLL_INTERVAL))
+
+    def _iter_channel_data(self) -> Iterator[Tuple[int, str]]:
+        """Iterate the data frames until the server closes the stream.
+
+        Yields:
+            Tuples of channel number and data.
+        """
+        websocket = self._websocket
+        raw_socket = websocket.sock
+        # `kill()` may have closed the stream before it was read.
+        if raw_socket is None or not websocket.connected:
+            return
+
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(raw_socket, selectors.EVENT_READ)
+                while websocket.connected:
+                    if not self._wait_for_frame(raw_socket, selector):
+                        continue
+
+                    op_code, frame = websocket.recv_data_frame(True)
+                    if op_code == ABNF.OPCODE_CLOSE:
+                        break
+                    if (
+                        op_code in (ABNF.OPCODE_BINARY, ABNF.OPCODE_TEXT)
+                        and len(frame.data) > 1
+                    ):
+                        yield (
+                            frame.data[0],
+                            frame.data[1:].decode("utf-8", "replace"),
+                        )
+        finally:
+            # `recv_data_frame()` answers the server's close frame itself, so
+            # the socket is closed without another closing handshake. After
+            # `kill()`, the websocket is already disconnected.
+            if websocket.connected:
+                websocket.shutdown()  # type: ignore[no-untyped-call]
+
+    def iter_chunks(self) -> Iterator[Tuple[str, str]]:
+        """Iterate output chunks until the server closes the stream.
+
+        Yields:
+            Tuples of channel name (`stdout` or `stderr`) and chunk.
+        """
+        for channel, data in self._iter_channel_data():
+            if channel == STDOUT_CHANNEL:
+                yield "stdout", data
+            elif channel == STDERR_CHANNEL:
+                yield "stderr", data
+            elif channel == ERROR_CHANNEL:
+                self._status += data
+
+    @property
+    def exit_code(self) -> Optional[int]:
+        """Exit code from the status the server sent at the end of the stream.
+
+        Returns:
+            The exit code or `None` if it cannot be determined.
+        """
+        if not self._status:
+            return None
+
+        try:
+            status = json.loads(self._status)
+            if status["status"] == "Success":
+                return 0
+            for cause in status["details"]["causes"]:
+                if cause["reason"] == "ExitCode":
+                    return int(cause["message"])
+        except (ValueError, TypeError, KeyError):
+            logger.debug(
+                "Failed to read Kubernetes sandbox exec exit code from "
+                "status `%s`.",
+                self._status,
+                exc_info=True,
+            )
+
         return None
 
 
@@ -209,10 +303,11 @@ class KubernetesSandboxProcess(SandboxProcess):
 
     def _drain_streams(self) -> None:
         """Read stdout/stderr from websocket and feed line queues."""
+        stream = _ExecStreamReader(self._websocket_client)
         stdout_buffer = ""
         stderr_buffer = ""
         try:
-            for channel, chunk in _iter_stream_chunks(self._websocket_client):
+            for channel, chunk in stream.iter_chunks():
                 if channel == "stdout":
                     lines, stdout_buffer = _split_lines_with_buffer(
                         chunk=chunk, buffer=stdout_buffer
@@ -238,7 +333,7 @@ class KubernetesSandboxProcess(SandboxProcess):
             if stderr_buffer:
                 self._enqueue_line(self._stderr_queue, stderr_buffer)
             if self._exit_code is None:
-                self._exit_code = _read_exit_code(self._websocket_client)
+                self._exit_code = stream.exit_code
             if self._exit_code is None:
                 self._exit_code = 1
             self._stdout_queue.put(_STREAM_END)
@@ -519,15 +614,16 @@ class KubernetesSandboxSession(SandboxSession):
         Returns:
             The captured stdout.
         """
+        stream = _ExecStreamReader(websocket_client)
         stdout_chunks: List[str] = []
         stderr_chunks: List[str] = []
-        for channel, chunk in _iter_stream_chunks(websocket_client):
+        for channel, chunk in stream.iter_chunks():
             if channel == "stdout":
                 stdout_chunks.append(chunk)
             else:
                 stderr_chunks.append(chunk)
 
-        if _read_exit_code(websocket_client) != 0:
+        if stream.exit_code != 0:
             stderr = "".join(stderr_chunks)
             raise SandboxExecError(
                 f"Kubernetes sandbox file transfer failed: {stderr.strip()}"
