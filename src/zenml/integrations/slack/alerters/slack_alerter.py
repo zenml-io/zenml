@@ -348,9 +348,13 @@ class SlackAlerter(BaseAlerter):
                         raise
                     # Rate limited: back off for `Retry-After` and keep
                     # waiting instead of treating it as a disapproval.
-                    retry_after = int(
-                        error.response.headers.get("Retry-After", 1)
-                    )
+                    # HTTP header names are case-insensitive, but the SDK
+                    # exposes them in a plain dict.
+                    headers = {
+                        name.lower(): value
+                        for name, value in error.response.headers.items()
+                    }
+                    retry_after = int(headers.get("retry-after", 1))
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         break

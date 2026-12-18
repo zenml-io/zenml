@@ -3,6 +3,7 @@
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import pytest
 from slack_sdk.errors import SlackApiError
 
 from zenml.integrations.slack.alerters.slack_alerter import SlackAlerter
@@ -10,10 +11,10 @@ from zenml.integrations.slack.alerters.slack_alerter import SlackAlerter
 MODULE = "zenml.integrations.slack.alerters.slack_alerter"
 
 
-def _rate_limited_error() -> SlackApiError:
+def _rate_limited_error(header: str = "Retry-After") -> SlackApiError:
     response = MagicMock()
     response.status_code = 429
-    response.headers = {"Retry-After": "2"}
+    response.headers = {header: "2"}
     response.get.return_value = "ratelimited"
     return SlackApiError("ratelimited", response)
 
@@ -56,10 +57,11 @@ def _run_ask(
     return result, client, clock.sleep
 
 
-def test_ask_waits_out_rate_limit_and_returns_approval() -> None:
+@pytest.mark.parametrize("header", ["Retry-After", "RETRY-AFTER"])
+def test_ask_waits_out_rate_limit_and_returns_approval(header: str) -> None:
     """A 429 while polling is waited out instead of denying approval."""
     approval = {"messages": [{"ts": "2.0", "user": "U1", "text": "approve"}]}
-    result, client, sleep = _run_ask([_rate_limited_error(), approval])
+    result, client, sleep = _run_ask([_rate_limited_error(header), approval])
 
     assert result is True
     assert client.conversations_history.call_count == 2
