@@ -13,14 +13,16 @@
 #  permissions and limitations under the License.
 """Bounded LRU cache of artifact store instances."""
 
+import json
 import threading
 import time
 from collections import OrderedDict
 from datetime import datetime
-from typing import TYPE_CHECKING, NamedTuple, cast
+from typing import TYPE_CHECKING, FrozenSet, NamedTuple, Tuple, cast
 from uuid import UUID
 
 from zenml.logger import get_logger
+from zenml.utils import secret_utils
 
 if TYPE_CHECKING:
     from zenml.artifact_stores import BaseArtifactStore
@@ -37,6 +39,7 @@ class _CacheEntry(NamedTuple):
 
     store: "BaseArtifactStore"
     updated: datetime
+    secrets: FrozenSet[Tuple[UUID, datetime]]
     inserted_at: float
 
 
@@ -69,10 +72,13 @@ class ArtifactStoreCache:
             A cached or freshly built artifact store instance.
         """
         updated = self._effective_updated(model)
+        secrets = self._get_referenced_secrets(model)
 
         with self._lock:
             entry = self._entries.get(model.id)
-            if entry is not None and not self._is_expired(entry, updated):
+            if entry is not None and not self._is_expired(
+                entry, updated, secrets
+            ):
                 self._entries.move_to_end(model.id)
                 return entry.store
 
@@ -81,7 +87,9 @@ class ArtifactStoreCache:
 
         with self._lock:
             entry = self._entries.get(model.id)
-            if entry is not None and not self._is_expired(entry, updated):
+            if entry is not None and not self._is_expired(
+                entry, updated, secrets
+            ):
                 # Another thread instantiated the same store concurrently. We
                 # throw ours away and use the existing one.
                 self._safe_cleanup(store)
@@ -93,7 +101,7 @@ class ArtifactStoreCache:
             # closes its filesystem. The orphaned instance is reclaimed by GC.
             self._entries.pop(model.id, None)
             self._entries[model.id] = _CacheEntry(
-                store, updated, time.monotonic()
+                store, updated, secrets, time.monotonic()
             )
             self._maybe_evict()
             return store
@@ -118,18 +126,55 @@ class ArtifactStoreCache:
             return max(model.updated, connector.updated)
         return model.updated
 
-    def _is_expired(self, entry: _CacheEntry, updated: datetime) -> bool:
+    def _get_referenced_secrets(
+        self, model: "ComponentResponse"
+    ) -> FrozenSet[Tuple[UUID, datetime]]:
+        """Get the secrets that the component configuration refers to.
+
+        Args:
+            model: The artifact store component model.
+
+        Returns:
+            The IDs and update timestamps of the referenced secrets.
+        """
+        from zenml.client import Client
+
+        names = set()
+        for key, value in model.configuration.items():
+            if secret_utils.is_secret_reference(value):
+                names.add(secret_utils.parse_secret_reference(value).name)
+            elif key == "authentication_secret" and value:
+                names.add(value)
+
+        if not names:
+            return frozenset()
+
+        secrets = Client().list_secrets(
+            name=f"oneof:{json.dumps(sorted(names))}", size=2 * len(names)
+        )
+        return frozenset(
+            (secret.id, secret.updated) for secret in secrets.items
+        )
+
+    def _is_expired(
+        self,
+        entry: _CacheEntry,
+        updated: datetime,
+        secrets: FrozenSet[Tuple[UUID, datetime]],
+    ) -> bool:
         """Whether a cache entry is expired.
 
         Args:
             entry: The cached entry.
             updated: The effective update timestamp of the current model.
+            secrets: The secrets that the current model refers to.
 
         Returns:
             Whether the entry is expired.
         """
         return (
             entry.updated != updated
+            or entry.secrets != secrets
             or (time.monotonic() - entry.inserted_at) > self._ttl
         )
 

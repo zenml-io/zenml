@@ -267,20 +267,24 @@ def test_token_no_issuer():
 def test_download_token_verification():
     """Test that download tokens verify with matching expected claims."""
     resource_id = uuid.uuid4()
+    user_id = uuid.uuid4()
     extra_claims = {"artifact_path": "models/model.pkl"}
     token = generate_download_token(
         download_type=DownloadType.ARTIFACT_VERSION,
         resource_id=resource_id,
+        user_id=user_id,
         extra_claims=extra_claims,
     )
 
     with does_not_raise():
-        verify_download_token(
+        verified_user_id = verify_download_token(
             token=token,
             download_type=DownloadType.ARTIFACT_VERSION,
             resource_id=resource_id,
             extra_claims=extra_claims,
         )
+
+    assert verified_user_id == user_id
 
 
 def test_download_token_rejects_mismatched_claims():
@@ -289,6 +293,7 @@ def test_download_token_rejects_mismatched_claims():
     token = generate_download_token(
         download_type=DownloadType.SNAPSHOT_CODE,
         resource_id=resource_id,
+        user_id=uuid.uuid4(),
         extra_claims={"snapshot_path": "snapshots/current.tar.gz"},
     )
 

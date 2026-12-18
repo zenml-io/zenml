@@ -73,6 +73,7 @@ from zenml.zen_server.rbac.utils import (
 from zenml.zen_server.utils import (
     async_fastapi_endpoint_wrapper,
     make_dependable,
+    set_auth_context,
     set_filter_project_scope,
     zen_store,
 )
@@ -393,12 +394,13 @@ def get_artifact_visualization(
 @async_fastapi_endpoint_wrapper
 def get_artifact_download_token(
     artifact_version_id: UUID,
-    _: AuthContext = Security(authorize),
+    auth_context: AuthContext = Security(authorize),
 ) -> str:
     """Get a download token for the artifact data.
 
     Args:
         artifact_version_id: ID of the artifact version for which to get the data.
+        auth_context: Authentication context.
 
     Returns:
         The download token for the artifact data.
@@ -432,6 +434,7 @@ def get_artifact_download_token(
     return generate_download_token(
         download_type=DownloadType.ARTIFACT_VERSION,
         resource_id=artifact_version_id,
+        user_id=auth_context.user.id,
     )
 
 
@@ -452,11 +455,12 @@ def download_artifact_data(
     Returns:
         The artifact data.
     """
-    verify_download_token(
+    user_id = verify_download_token(
         token=token,
         download_type=DownloadType.ARTIFACT_VERSION,
         resource_id=artifact_version_id,
     )
+    set_auth_context(AuthContext(user=zen_store().get_user(user_id)))
 
     artifact_version = zen_store().get_artifact_version(artifact_version_id)
 
