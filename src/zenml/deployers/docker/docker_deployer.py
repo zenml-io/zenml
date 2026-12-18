@@ -253,10 +253,6 @@ class DockerDeployer(ContainerizedDeployer):
             state.status = DeploymentStatus.ERROR
         elif metadata.container_status == "removing":
             state.status = DeploymentStatus.PENDING
-        elif metadata.container_status == "exited":
-            state.status = DeploymentStatus.ABSENT
-        elif metadata.container_status == "dead":
-            state.status = DeploymentStatus.ERROR
 
         if state.status == DeploymentStatus.RUNNING:
             state.url = "http://localhost"
