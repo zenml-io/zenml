@@ -160,7 +160,6 @@ ci-fast and ci-slow ignore:
 - `docs/**` - Documentation changes
 - `*.md` - Markdown files
 - `.claude/**` - Claude configuration
-- `.github/workflows/claude.yml` - Claude workflow
 
 But explicitly include `pyproject.toml` changes.
 
@@ -245,10 +244,6 @@ Syncs external template repos to `examples/` folder:
 Tests template compatibility by running test actions from template repos. Failure indicates breaking changes that need template updates.
 
 ## Special Workflows
-
-### claude.yml
-
-AI code review integration. Triggered by `@claude` mentions in issues and same-repo PRs (`allow_fork_prs: 'false'` skips fork PRs silently with no reply, even for team members). Gated to internal team members via `teams.yml`.
 
 ### snack-it.yml
 
