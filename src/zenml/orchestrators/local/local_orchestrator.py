@@ -104,11 +104,18 @@ class LocalOrchestrator(BaseOrchestrator):
                         or pipeline_run.status == ExecutionStatus.STOPPING
                         else ExecutionStatus.FAILED
                     )
-                    publish_utils.publish_step_run_status_update(
-                        step_run_id=step_run.id,
-                        status=step_status,
-                        end_time=utc_now(),
-                    )
+                    try:
+                        publish_utils.publish_step_run_status_update(
+                            step_run_id=step_run.id,
+                            status=step_status,
+                            end_time=utc_now(),
+                        )
+                    except Exception:
+                        logger.exception(
+                            "Failed to update step run `%s` status after "
+                            "interruption.",
+                            step_run.id,
+                        )
             if not pipeline_run.status.is_finished:
                 if pipeline_run.status == ExecutionStatus.STOPPING:
                     publish_utils.publish_pipeline_run_status_update(
