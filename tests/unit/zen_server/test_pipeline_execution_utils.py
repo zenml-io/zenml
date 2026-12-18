@@ -390,3 +390,39 @@ def test_generate_dockerfile_pins_zenml_in_image():
     assert dockerfile.endswith(
         f"'sagemaker' {requirements_utils.INSTALLED_ZENML_SHELL_REQUIREMENT}"
     )
+
+
+def test_build_runner_dockerfile_includes_multiple_step_operators(
+    monkeypatch,
+) -> None:
+    """Runner Dockerfiles include requirements from all attached step operators."""
+    from zenml.enums import StackComponentType
+    from zenml.utils import requirements_utils
+
+    stack = SimpleNamespace(
+        components={
+            StackComponentType.ORCHESTRATOR: [SimpleNamespace(name="orch")],
+            StackComponentType.STEP_OPERATOR: [
+                SimpleNamespace(name="op_a"),
+                SimpleNamespace(name="op_b"),
+            ],
+        }
+    )
+    reqs_by_name = {
+        "orch": (["kubernetes"], []),
+        "op_a": (["boto3"], ["curl"]),
+        "op_b": (["modal"], ["jq"]),
+    }
+    monkeypatch.setattr(
+        requirements_utils,
+        "get_requirements_for_component",
+        lambda component, python_version=None: reqs_by_name[component.name],
+    )
+    build = SimpleNamespace(python_version="3.12.4")
+
+    dockerfile = utils.build_runner_dockerfile(
+        stack=stack, build=build, zenml_version="0.98.1"
+    )
+
+    assert "'boto3' 'kubernetes' 'modal'" in dockerfile
+    assert "'curl' 'jq'" in dockerfile
