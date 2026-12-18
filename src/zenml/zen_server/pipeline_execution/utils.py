@@ -15,6 +15,7 @@
 
 import hashlib
 import os
+import re
 import sys
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -431,6 +432,13 @@ def generate_image_hash(dockerfile: str) -> str:
     return hash_.hexdigest()
 
 
+# A single image-tag-safe token: no whitespace or other characters that could
+# break out of the `FROM` line. Both version strings are user-supplied (through
+# the build metadata) and are interpolated into the runner Dockerfile, so they
+# must be constrained to prevent Dockerfile injection into the build.
+_IMAGE_TAG_COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}")
+
+
 def generate_dockerfile(
     pypi_requirements: List[str],
     apt_packages: List[str],
@@ -447,7 +455,20 @@ def generate_dockerfile(
 
     Returns:
         The Dockerfile.
+
+    Raises:
+        ValueError: If a version string is not a valid image-tag token.
     """
+    for label, value in (
+        ("ZenML", zenml_version),
+        ("Python", python_version),
+    ):
+        if not _IMAGE_TAG_COMPONENT.fullmatch(value):
+            raise ValueError(
+                f"Invalid {label} version {value!r} for the runner image. "
+                "Version strings must be a single image-tag-safe token."
+            )
+
     parent_image = os.environ.get(
         ENV_ZENML_RUNNER_PARENT_IMAGE,
         f"zenmldocker/zenml:{zenml_version}-py{python_version}",
