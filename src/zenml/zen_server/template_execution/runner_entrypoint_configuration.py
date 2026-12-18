@@ -28,11 +28,25 @@ class RunnerEntrypointConfiguration(BaseEntrypointConfiguration):
 
         This method runs the pipeline defined by the deployment given as input
         to the entrypoint configuration.
+
+        Raises:
+            RuntimeError: If the active stack is not the stack of the
+                deployment or if the orchestrator is local.
         """
         deployment = self.load_deployment()
 
         stack = Client().active_stack
-        assert deployment.stack and stack.id == deployment.stack.id
+        if not deployment.stack or stack.id != deployment.stack.id:
+            raise RuntimeError(
+                f"The active stack `{stack.id}` does not match the stack of "
+                f"deployment `{deployment.id}`"
+            )
+
+        if stack.orchestrator.config.is_local:
+            raise RuntimeError(
+                "Unable to run pipeline from the server with local "
+                f"orchestrator `{stack.orchestrator.name}`"
+            )
 
         placeholder_run = get_placeholder_run(deployment_id=deployment.id)
         deploy_pipeline(
