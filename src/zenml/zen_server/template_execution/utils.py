@@ -21,6 +21,7 @@ from zenml.config.step_configurations import Step, StepConfigurationUpdate
 from zenml.constants import (
     ENV_ZENML_ACTIVE_PROJECT_ID,
     ENV_ZENML_ACTIVE_STACK_ID,
+    ENV_ZENML_PREVENT_CLIENT_SIDE_CACHING,
     ENV_ZENML_RUNNER_IMAGE_DISABLE_UV,
     ENV_ZENML_RUNNER_PARENT_IMAGE,
     ENV_ZENML_RUNNER_POD_TIMEOUT,
@@ -213,6 +214,12 @@ def run_template(
     environment = {
         ENV_ZENML_ACTIVE_PROJECT_ID: str(new_deployment.project_id),
         ENV_ZENML_ACTIVE_STACK_ID: str(stack.id),
+        # The runner only submits the deployment to the orchestrator; it must
+        # not run any pre-submission step processing, which would evaluate
+        # deployment-controlled sources, cache functions and lazy loaders in
+        # the runner environment. The orchestrator does that work in its own
+        # execution environment instead.
+        ENV_ZENML_PREVENT_CLIENT_SIDE_CACHING: "true",
         "ZENML_VERSION": zenml_version,
         "ZENML_STORE_URL": server_url,
         "ZENML_STORE_TYPE": StoreType.REST.value,
