@@ -1333,9 +1333,12 @@ class ServiceConnector(BaseModel, metaclass=ServiceConnectorMeta):
             resource_type=resource_type,
             resource_id=resource_id,
         )
-        # Transfer the expiration skew tolerance to the connector client
-        # if an expiration time is set for the connector client credentials.
-        if connector_client.expires_at is not None:
+        # A tolerance configured on this connector wins; otherwise keep the
+        # one `_get_connector_client` chose for the client.
+        if (
+            connector_client.expires_at is not None
+            and self.expires_skew_tolerance is not None
+        ):
             connector_client.expires_skew_tolerance = (
                 self.expires_skew_tolerance
             )

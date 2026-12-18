@@ -35,6 +35,7 @@ import google.auth
 import google.auth.exceptions
 import requests
 from google.auth import aws as gcp_aws
+from google.auth import compute_engine as gcp_compute_engine
 from google.auth import credentials as gcp_credentials
 from google.auth import external_account as gcp_external_account
 from google.auth import (
@@ -87,6 +88,12 @@ logger = get_logger(__name__)
 GKE_KUBE_API_TOKEN_EXPIRATION = 60
 DEFAULT_IMPERSONATE_TOKEN_EXPIRATION = 3600  # 1 hour
 GCP_SESSION_EXPIRATION_BUFFER = 15  # 15 minutes
+# The GCE/GKE metadata server keeps serving a cached token until only 4-5
+# minutes are left on it. With the default skew tolerance of 5 minutes, ZenML
+# would reject tokens the metadata server just handed out, and clients would
+# ask for a new token while the metadata server still returns the old one. This
+# value stays below that window and still leaves room for clock skew.
+GCP_METADATA_SERVER_EXPIRES_SKEW_TOLERANCE = 120  # 2 minutes
 
 
 class GCPUserAccountCredentials(AuthenticationConfig):
@@ -1313,7 +1320,15 @@ class GCPServiceConnector(ServiceConnector):
                     f"'{target_principal}': {e}"
                 )
 
-        if not credentials.valid:
+        # A plain OAuth2 token cannot be refreshed here; the refresh handler
+        # is only attached in `_connect_to_resource`. google-auth already
+        # considers a token invalid 3m45s before it expires, which can be
+        # earlier than the skew tolerance, so a token that `has_expired()`
+        # still accepts has to be used as is.
+        if (
+            not credentials.valid
+            and auth_method != GCPAuthenticationMethods.OAUTH2_TOKEN
+        ):
             try:
                 with requests.Session() as session:
                     req = Request(session)
@@ -2337,6 +2352,11 @@ class GCPServiceConnector(ServiceConnector):
             resource_type=resource_type,
             resource_id=resource_id,
         )
+        expires_skew_tolerance = (
+            GCP_METADATA_SERVER_EXPIRES_SKEW_TOLERANCE
+            if isinstance(credentials, gcp_compute_engine.Credentials)
+            else None
+        )
 
         if resource_type in [GCP_RESOURCE_TYPE, GCS_RESOURCE_TYPE]:
             # By default, use the token extracted from the google credentials
@@ -2383,6 +2403,7 @@ class GCPServiceConnector(ServiceConnector):
                 resource_id=resource_id,
                 config=config,
                 expires_at=expires_at,
+                expires_skew_tolerance=expires_skew_tolerance,
             )
 
         if resource_type == DOCKER_REGISTRY_RESOURCE_TYPE:
@@ -2403,6 +2424,7 @@ class GCPServiceConnector(ServiceConnector):
                     registry=registry_id,
                 ),
                 expires_at=expires_at,
+                expires_skew_tolerance=expires_skew_tolerance,
             )
 
         if resource_type == KUBERNETES_CLUSTER_RESOURCE_TYPE:
@@ -2467,6 +2489,7 @@ class GCPServiceConnector(ServiceConnector):
                     token=bearer_token,
                 ),
                 expires_at=expires_at,
+                expires_skew_tolerance=expires_skew_tolerance,
             )
 
         raise ValueError(f"Unsupported resource type: {resource_type}")
