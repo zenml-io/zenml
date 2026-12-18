@@ -223,7 +223,6 @@ of space, so it costs nothing on the current large images.
 | `zizmor.yml` | Security linter configuration used by `scripts/lint.sh` and `.github/workflows/zizmor.yml` |
 | `codecov.yml` | Coverage reporting (lenient thresholds) |
 | `dependabot.yml` | Weekly GitHub Actions updates on Tuesdays 07:00 Europe/Amsterdam, grouped by minor/patch updates with cooldowns |
-| `teams.yml` | Internal team members for privileged workflows |
 | `branch-labels.yml` | Auto-labeling rules based on branch patterns |
 | `markdown_check_config.json` | Markdown link checker configuration |
 
