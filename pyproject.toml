@@ -450,6 +450,8 @@ module = [
     "typesafe_sdk",
     "typesafe_sdk.*",
     "jsonref",
+    "boxd",
+    "boxd.*",
 ]
 ignore_missing_imports = true
 
