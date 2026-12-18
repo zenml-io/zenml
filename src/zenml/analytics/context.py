@@ -45,6 +45,87 @@ Json = Union[Dict[str, Any], List[Any], str, int, float, bool, None]
 logger = get_logger(__name__)
 
 
+def build_analytics_properties(
+    *,
+    user_id: UUID,
+    client_id: Optional[UUID],
+    server_id: Optional[UUID],
+    deployment_type: Any,
+    database_type: Any,
+    executed_by_service_account: Optional[bool],
+    external_user_id: Optional[UUID] = None,
+    external_server_id: Optional[UUID] = None,
+    server_metadata: Optional[Dict[str, str]] = None,
+    project_id: Optional[Union[UUID, str]] = None,
+    properties: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Build standard analytics properties shared by core and MCP events.
+
+    Args:
+        user_id: The active ZenML user ID.
+        client_id: The local client ID, or None when running on a server.
+        server_id: The connected ZenML server ID.
+        deployment_type: The server deployment type.
+        database_type: The server database type.
+        executed_by_service_account: Whether the active user is a service
+            account.
+        external_user_id: External user ID, if any.
+        external_server_id: External server ID, if any.
+        server_metadata: Server metadata key-value pairs to merge, if any.
+        project_id: Active project ID, if any.
+        properties: Existing event-specific properties to merge with.
+
+    Returns:
+        Merged analytics properties with UUID values converted to strings.
+    """
+    result: Dict[str, Any] = dict(properties) if properties is not None else {}
+    result.update(Environment.get_system_info())
+    result.update(
+        {
+            "environment": get_environment(),
+            "python_version": Environment.python_version(),
+            "version": __version__,
+            "client_id": str(client_id),
+            "user_id": str(user_id),
+            "server_id": str(server_id),
+            "deployment_type": str(deployment_type),
+            "database_type": str(database_type),
+            "executed_by_service_account": executed_by_service_account,
+        }
+    )
+
+    try:
+        # Timezone as tzdata
+        tz = utc_now_tz_aware().astimezone().tzname()
+        if tz is not None:
+            result.update({"timezone": tz})
+
+        # Language code such as "en_DE"
+        language_code, _ = locale.getlocale()
+        if language_code is not None:
+            result.update({"locale": language_code})
+    except Exception:
+        pass
+
+    if external_user_id:
+        result["external_user_id"] = external_user_id
+
+    if external_server_id:
+        result["external_server_id"] = external_server_id
+
+    if server_metadata:
+        result.update(server_metadata)
+
+    if project_id:
+        result.setdefault("project_id", str(project_id))
+
+    for k, v in result.items():
+        if isinstance(v, UUID):
+            result[k] = str(v)
+
+    return result
+
+
 class AnalyticsContext:
     """Client class for ZenML Analytics v2."""
 
@@ -277,50 +358,19 @@ class AnalyticsContext:
         ):
             return False
 
-        # add basics
-        properties.update(Environment.get_system_info())
-        properties.update(
-            {
-                "environment": get_environment(),
-                "python_version": Environment.python_version(),
-                "version": __version__,
-                "client_id": str(self.client_id),
-                "user_id": str(self.user_id),
-                "server_id": str(self.server_id),
-                "deployment_type": str(self.deployment_type),
-                "database_type": str(self.database_type),
-                "executed_by_service_account": self.executed_by_service_account,
-            }
+        properties = build_analytics_properties(
+            user_id=self.user_id,
+            client_id=self.client_id,
+            server_id=self.server_id,
+            deployment_type=self.deployment_type,
+            database_type=self.database_type,
+            executed_by_service_account=self.executed_by_service_account,
+            external_user_id=self.external_user_id,
+            external_server_id=self.external_server_id,
+            server_metadata=self.server_metadata,
+            project_id=self.project_id,
+            properties=properties,
         )
-
-        try:
-            # Timezone as tzdata
-            tz = utc_now_tz_aware().astimezone().tzname()
-            if tz is not None:
-                properties.update({"timezone": tz})
-
-            # Language code such as "en_DE"
-            language_code, encoding = locale.getlocale()
-            if language_code is not None:
-                properties.update({"locale": language_code})
-        except Exception:
-            pass
-
-        if self.external_user_id:
-            properties["external_user_id"] = self.external_user_id
-
-        if self.external_server_id:
-            properties["external_server_id"] = self.external_server_id
-
-        if self.server_metadata:
-            properties.update(self.server_metadata)
-
-        if self.project_id:
-            properties.setdefault("project_id", str(self.project_id))
-
-        for k, v in properties.items():
-            if isinstance(v, UUID):
-                properties[k] = str(v)
 
         success, _ = default_client.track(
             user_id=self.user_id,

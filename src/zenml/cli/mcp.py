@@ -27,12 +27,15 @@ import urllib3
 
 from zenml.cli import utils as cli_utils
 from zenml.cli.cli import cli
+from zenml.cli.mcp_analytics import MCPAnalyticsSession
 from zenml.client import Client
 from zenml.config.global_config import GlobalConfiguration
 from zenml.constants import (
     DEFAULT_PROJECT_NAME,
     ENV_ZENML_ACTIVE_PROJECT_ID,
+    ENV_ZENML_DISABLE_CREDENTIALS_DISK_CACHING,
     ENV_ZENML_SERVER,
+    ENV_ZENML_STORE_PREFIX,
 )
 from zenml.enums import AuthScheme
 from zenml.exceptions import AuthorizationException, CredentialsNotValid
@@ -43,6 +46,18 @@ if TYPE_CHECKING:
     from zenml_mcp.client import ZenMLAuth
 
 logger = logging.getLogger(__name__)
+
+
+def _isolate_api_key_credentials() -> None:
+    """Keep explicit MCP API keys in memory, separate from terminal logins.
+
+    zenml-io/mcp-zenml#105: when `ZENML_STORE_API_KEY` is supplied in the MCP
+    client's environment, disable disk credential caching before initializing
+    the ZenML client so the MCP server neither reuses nor overwrites the
+    terminal's saved `zenml login`.
+    """
+    if os.environ.get(f"{ENV_ZENML_STORE_PREFIX}API_KEY"):
+        os.environ[ENV_ZENML_DISABLE_CREDENTIALS_DISK_CACHING] = "true"
 
 
 @cli.command(
@@ -78,6 +93,7 @@ def mcp(read_only: bool) -> None:
     for handler in logging.getLogger().handlers:
         if isinstance(handler, ZenMLConsoleHandler):
             handler.setStream(sys.stderr)
+    _isolate_api_key_credentials()
     store = _connected_store(START_RETRY_DELAY_S)
     try:
         asyncio.run(_serve(store, read_only, _active_project()))
@@ -301,15 +317,32 @@ async def _serve(
             cache_key=store.url,
             project=project,
         )
-        await check_server(client)
+        _, current_user = await check_server(client)
+        analytics = await asyncio.to_thread(
+            MCPAnalyticsSession.from_store,
+            store,
+            read_only=read_only,
+            project=project,
+            current_user=current_user,
+        )
         # The CLI points `sys.stdout` at stderr to keep logs out of piped
         # output. The MCP SDK serves the protocol from the real stdout and,
         # while it serves, points file descriptor 1 at stderr, so stray
         # output still misses the protocol.
         sys.stdout = sys.__stdout__
-        await build_server(
-            ZenMLCall(client, read_only=read_only)
-        ).run_stdio_async()
+        analytics.record_server_started()
+        try:
+            server = (
+                build_server(
+                    ZenMLCall(client, read_only=read_only),
+                    on_tool_call=analytics.record_tool_call,
+                )
+                if analytics.enabled
+                else build_server(ZenMLCall(client, read_only=read_only))
+            )
+            await server.run_stdio_async()
+        finally:
+            analytics.close()
 
 
 def _sign_in(
