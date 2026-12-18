@@ -22,7 +22,11 @@ from zenml.config.pipeline_run_configuration import (
     PipelineRunConfiguration,
     ReplayRunConfiguration,
 )
-from zenml.enums import RunWaitConditionStatus, StackDeploymentProvider
+from zenml.enums import (
+    ExecutionStatus,
+    RunWaitConditionStatus,
+    StackDeploymentProvider,
+)
 from zenml.models import (
     TRIGGER_RETURN_TYPE_UNION,
     APIKeyFilter,
@@ -79,6 +83,8 @@ from zenml.models import (
     ModelVersionPipelineRunResponse,
     ModelVersionRequest,
     ModelVersionResponse,
+    ModelVersionStageTransitionFilter,
+    ModelVersionStageTransitionResponse,
     ModelVersionUpdate,
     OAuthDeviceFilter,
     OAuthDeviceResponse,
@@ -1650,6 +1656,20 @@ class ZenStoreInterface(ResourcePoolsStoreInterface, ABC):
 
         Raises:
             KeyError: if the pipeline run doesn't exist.
+        """
+
+    @abstractmethod
+    def get_run_status(self, run_id: UUID) -> ExecutionStatus:
+        """Gets the status of a pipeline run.
+
+        Args:
+            run_id: The ID of the pipeline run.
+
+        Returns:
+            The status of the pipeline run.
+
+        Raises:
+            KeyError: If the pipeline run doesn't exist.
         """
 
     @abstractmethod
@@ -3381,6 +3401,27 @@ class ZenStoreInterface(ResourcePoolsStoreInterface, ABC):
 
         Raises:
             KeyError: specified ID not found.
+        """
+
+    # -------------------- Model Version Stage Transitions --------------------
+
+    @abstractmethod
+    def list_model_version_stage_transitions(
+        self,
+        model_version_stage_transition_filter_model: ModelVersionStageTransitionFilter,
+        hydrate: bool = False,
+    ) -> Page[ModelVersionStageTransitionResponse]:
+        """List all model version stage transitions matching the given filter criteria.
+
+        Args:
+            model_version_stage_transition_filter_model: All filter parameters
+                including pagination params.
+            hydrate: Flag deciding whether to hydrate the output model(s)
+                by including metadata fields in the response.
+
+        Returns:
+            A page of all model version stage transitions matching the filter
+            criteria.
         """
 
     # -------------------- Tags --------------------

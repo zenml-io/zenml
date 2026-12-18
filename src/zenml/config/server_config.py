@@ -861,7 +861,8 @@ class ServerConfiguration(BaseModel):
                 f"{server_pro_config.dashboard_url}/api/auth/login"
             )
             server_config.external_user_info_url = (
-                f"{server_pro_config.api_url}/users/authorize_server"
+                f"{server_pro_config.api_url}/workspaces/"
+                f"{server_pro_config.workspace_id}/authorize"
             )
             server_config.external_server_id = server_pro_config.workspace_id
             server_config.rbac_implementation_source = (
@@ -869,22 +870,11 @@ class ServerConfiguration(BaseModel):
             )
             server_config.feature_gate_implementation_source = "zenml.zen_server.feature_gate.zenml_cloud_feature_gate.ZenMLCloudFeatureGateInterface"
             server_config.reportable_resources = DEFAULT_REPORTABLE_RESOURCES
-            server_config.dashboard_url = f"{server_pro_config.dashboard_url}/workspaces/{server_pro_config.workspace_name}"
-            server_config.metadata.update(
-                dict(
-                    account_id=str(server_pro_config.organization_id),
-                    organization_id=str(server_pro_config.organization_id),
-                    workspace_id=str(server_pro_config.workspace_id),
-                )
+            server_config.dashboard_url = (
+                server_pro_config.workspace_dashboard_url
             )
-            if server_pro_config.organization_name:
-                server_config.metadata["organization_name"] = (
-                    server_pro_config.organization_name
-                )
+            server_pro_config.publish_identity(server_config.metadata)
             if server_pro_config.workspace_name:
-                server_config.metadata["workspace_name"] = (
-                    server_pro_config.workspace_name
-                )
                 # Set default OTEL_SERVICE_NAME to the workspace name, if not set.
                 if "otel_service_name" not in env_server_config:
                     server_config.otel_service_name = (
@@ -946,7 +936,10 @@ class ServerProConfiguration(BaseModel):
         oauth2_client_secret: The ZenML Pro OAuth2 client secret used to
             authenticate the ZenML server with the ZenML Pro API.
         oauth2_audience: The OAuth2 audience.
-        organization_id: The ZenML Pro organization ID.
+        organization_id: The ZenML Pro organization ID. If not set, the server
+            learns its organization and names from the ZenML Pro API at
+            start, or at its first sign-in if its workspace has no
+            organization yet, and keeps them current at every sign-in.
         organization_name: The ZenML Pro organization name.
         workspace_id: The ZenML Pro workspace ID.
         workspace_name: The ZenML Pro workspace name.
@@ -956,7 +949,7 @@ class ServerProConfiguration(BaseModel):
     dashboard_url: str
     oauth2_client_secret: str
     oauth2_audience: str
-    organization_id: UUID
+    organization_id: Optional[UUID] = None
     organization_name: Optional[str] = None
     workspace_id: UUID
     workspace_name: Optional[str] = None
@@ -992,6 +985,42 @@ class ServerProConfiguration(BaseModel):
                 ] = v
 
         return ServerProConfiguration(**env_server_config)
+
+    @property
+    def workspace_dashboard_url(self) -> Optional[str]:
+        """Get the URL of the workspace in the ZenML Pro dashboard.
+
+        Returns:
+            The URL of the workspace, or None while the server does not know
+            its organization.
+        """
+        if self.organization_id is None:
+            return None
+        return f"{self.dashboard_url}/workspaces/{self.workspace_name}"
+
+    def publish_identity(self, metadata: Dict[str, str]) -> None:
+        """Publish the organization and workspace in the server metadata.
+
+        Until the server knows its organization, it publishes none and drops
+        any left in the generic metadata settings.
+
+        Args:
+            metadata: The server metadata to update.
+        """
+        known = self.organization_id is not None
+        organization_id = str(self.organization_id) if known else None
+        identity = {
+            "account_id": organization_id,
+            "organization_id": organization_id,
+            "workspace_id": str(self.workspace_id),
+            "organization_name": self.organization_name if known else None,
+            "workspace_name": self.workspace_name if known else None,
+        }
+        for key, value in identity.items():
+            if value:
+                metadata[key] = value
+            elif not known:
+                metadata.pop(key, None)
 
     model_config = ConfigDict(
         # Allow extra attributes from configs of previous ZenML versions to

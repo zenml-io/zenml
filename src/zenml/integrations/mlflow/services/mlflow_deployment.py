@@ -42,7 +42,10 @@ from zenml.services import (
     LocalDaemonServiceEndpointConfig,
     ServiceEndpointProtocol,
 )
-from zenml.services.service import BaseDeploymentService
+from zenml.services.service import (
+    BaseDeploymentService,
+    DeploymentServiceConfig,
+)
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -90,7 +93,9 @@ class MLFlowDeploymentEndpoint(LocalDaemonServiceEndpoint):
         return os.path.join(uri, self.config.prediction_url_path)
 
 
-class MLFlowDeploymentConfig(LocalDaemonServiceConfig):
+class MLFlowDeploymentConfig(
+    LocalDaemonServiceConfig, DeploymentServiceConfig
+):
     """MLflow model deployment configuration.
 
     Attributes:

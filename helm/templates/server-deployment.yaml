@@ -188,6 +188,15 @@ spec:
             - name: http
               containerPort: 8080
               protocol: TCP
+          {{- if $server.startupProbe.enabled }}
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: {{ $server.startupProbe.periodSeconds }}
+            timeoutSeconds: {{ $server.startupProbe.timeoutSeconds }}
+            failureThreshold: {{ $server.startupProbe.failureThreshold }}
+          {{- end }}
           livenessProbe:
             httpGet:
               path: /health

@@ -69,15 +69,6 @@ that need a programmable, evolvable surface. Deployed pipelines give you that
 without sacrificing the convenience of a managed deployer and a clean HTTP
 contract.
 
-{% hint style="info" %}
-Deprecation notice: ZenML is phasing out the Model Deployer stack components
-in favor of pipeline deployments. Pipeline deployments are the strategic
-direction for real-time serving: they are more dynamic, more extensible, and
-offer deeper integration points with your security, observability, and product
-requirements. Existing model deployers will continue to function during the
-transition period, but new investments will focus on pipeline deployments.
-{% endhint %}
-
 ## How Deployments Work
 
 To deploy a pipeline or snapshot, a **Deployer** stack component needs to be in your active stack. You can use the default stack, which has a default local deployer that will deploy the pipeline directly on your local machine as a background process:

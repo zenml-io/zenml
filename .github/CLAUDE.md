@@ -64,7 +64,7 @@ Triggered by tag push. Sequence:
 2. Database migration tests (MySQL, SQLite, MariaDB) - parallel
 3. Publish to PyPI (trusted publishing with OIDC)
 4. Wait 4 minutes (PyPI CDN propagation)
-5. Publish Docker image (Google Cloud Build)
+5. Publish Docker images (built on GitHub runners, pushed to Docker Hub)
 6. Publish Helm chart (AWS ECR Public)
 7. Wait 4 minutes
 8. Publish stack templates
@@ -160,7 +160,6 @@ ci-fast and ci-slow ignore:
 - `docs/**` - Documentation changes
 - `*.md` - Markdown files
 - `.claude/**` - Claude configuration
-- `.github/workflows/claude.yml` - Claude workflow
 
 But explicitly include `pyproject.toml` changes.
 
@@ -224,7 +223,6 @@ of space, so it costs nothing on the current large images.
 | `zizmor.yml` | Security linter configuration used by `scripts/lint.sh` and `.github/workflows/zizmor.yml` |
 | `codecov.yml` | Coverage reporting (lenient thresholds) |
 | `dependabot.yml` | Weekly GitHub Actions updates on Tuesdays 07:00 Europe/Amsterdam, grouped by minor/patch updates with cooldowns |
-| `teams.yml` | Internal team members for privileged workflows |
 | `branch-labels.yml` | Auto-labeling rules based on branch patterns |
 | `markdown_check_config.json` | Markdown link checker configuration |
 
@@ -245,10 +243,6 @@ Syncs external template repos to `examples/` folder:
 Tests template compatibility by running test actions from template repos. Failure indicates breaking changes that need template updates.
 
 ## Special Workflows
-
-### claude.yml
-
-AI code review integration. Triggered by `@claude` mentions in issues and same-repo PRs (`allow_fork_prs: 'false'` skips fork PRs silently with no reply, even for team members). Gated to internal team members via `teams.yml`.
 
 ### snack-it.yml
 

@@ -8,6 +8,8 @@ subsystem recipes, use `.agents/skills/zenml-repo-workflows/SKILL.md`.
 ## Project Structure
 
 - `src/zenml/` - Core source code.
+- `src/zenml_mcp/` - Standalone ZenML MCP server package (no `zenml` core
+  imports).
 - `tests/` - Unit and integration tests.
 - `docs/book/` - Source documentation.
 - `examples/` - Example projects.
@@ -82,6 +84,10 @@ subsystem recipes, use `.agents/skills/zenml-repo-workflows/SKILL.md`.
   working as before.
 - When pushing new commits to an open PR, check whether the PR description needs
   updating.
+- For non-trivial PRs, optionally attach a reviewer-focused Markdown or HTML
+  artifact to the PR's Artifacts tab before requesting review; follow the skill
+  in `.agents/skills/zenml-pr-artifacts/SKILL.md`. Keep the PR description
+  self-contained.
 
 ## Security
 
@@ -185,6 +191,8 @@ subtrees when a change crosses their boundaries. Paths below are repo-relative:
 - `src/zenml/zen_server/AGENTS.md` - server import boundary and endpoint shape.
 - `src/zenml/zen_stores/migrations/AGENTS.md` - Alembic migration guidance.
 - `src/zenml/zen_stores/schemas/AGENTS.md` - ORM schema and SQL import rules.
+- `src/zenml_mcp/AGENTS.md` - MCP zero-core-import boundary, tool specs, host
+  policies, and contract tests.
 
 ## Reviewer Checklist
 

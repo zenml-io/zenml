@@ -173,6 +173,7 @@ def seldon_model_deployer_step(
             replace=True,
             timeout=timeout,
             service_type=SeldonDeploymentService.SERVICE_TYPE,
+            artifact_version_id=model.id,
         ),
     )
 
@@ -324,6 +325,7 @@ def seldon_custom_model_deployer_step(
             replace=True,
             timeout=timeout,
             service_type=SeldonDeploymentService.SERVICE_TYPE,
+            artifact_version_id=model.id,
         ),
     )
 

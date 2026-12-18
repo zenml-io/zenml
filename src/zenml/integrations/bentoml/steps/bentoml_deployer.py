@@ -105,6 +105,8 @@ def bentoml_model_deployer_step(
     step_context = get_step_context()
     pipeline_name = step_context.pipeline.name
     step_name = step_context.step_run.name
+    bento_inputs = step_context.inputs.get("bento")
+    artifact_version_id = bento_inputs[0].id if bento_inputs else None
 
     # Return the apis endpoint of the defined service to use in the predict.
     # This is a workaround to get the endpoints of the service defined as functions
@@ -198,6 +200,7 @@ def bentoml_model_deployer_step(
                 config=cast(BentoMLContainerDeploymentConfig, predictor_cfg),
                 timeout=timeout,
                 service_type=service_type,
+                artifact_version_id=artifact_version_id,
             ),
         )
     else:
@@ -208,6 +211,7 @@ def bentoml_model_deployer_step(
                 config=cast(BentoMLLocalDeploymentConfig, predictor_cfg),
                 timeout=timeout,
                 service_type=service_type,
+                artifact_version_id=artifact_version_id,
             ),
         )
 

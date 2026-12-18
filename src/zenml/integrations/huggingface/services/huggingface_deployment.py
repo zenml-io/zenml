@@ -35,7 +35,10 @@ from zenml.integrations.huggingface.flavors.huggingface_model_deployer_flavor im
 from zenml.logger import get_logger
 from zenml.models.v2.misc.service import ServiceType
 from zenml.services import ServiceStatus
-from zenml.services.service import BaseDeploymentService, ServiceConfig
+from zenml.services.service import (
+    BaseDeploymentService,
+    DeploymentServiceConfig,
+)
 
 logger = get_logger(__name__)
 
@@ -43,7 +46,7 @@ POLLING_TIMEOUT = 1200
 UUID_SLICE_LENGTH: int = 8
 
 
-class HuggingFaceServiceConfig(HuggingFaceBaseConfig, ServiceConfig):
+class HuggingFaceServiceConfig(HuggingFaceBaseConfig, DeploymentServiceConfig):
     """Hugging Face service configurations."""
 
 

@@ -32,13 +32,16 @@ from zenml.integrations.seldon.seldon_client import (
 )
 from zenml.logger import get_logger
 from zenml.models.v2.misc.service import ServiceType
-from zenml.services.service import BaseDeploymentService, ServiceConfig
+from zenml.services.service import (
+    BaseDeploymentService,
+    DeploymentServiceConfig,
+)
 from zenml.services.service_status import ServiceStatus
 
 logger = get_logger(__name__)
 
 
-class SeldonDeploymentConfig(ServiceConfig):
+class SeldonDeploymentConfig(DeploymentServiceConfig):
     """Seldon Core deployment service configuration.
 
     Attributes:

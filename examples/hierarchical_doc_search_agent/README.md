@@ -35,7 +35,7 @@ detect_intent
 ## Prerequisites
 
 - **OPENAI_API_KEY**: Required for LLM-powered search. Without it, falls back to keyword matching.
-- **LLM_MODEL** (optional): The model to use for agent reasoning. Defaults to `openai:gpt-5-nano`. Example: `LLM_MODEL=openai:gpt-4o`
+- **LLM_MODEL** (optional): The model to use for agent reasoning. Defaults to `openai:gpt-6-luna`. Example: `LLM_MODEL=openai:gpt-4o`
 - **MAX_ANSWER_CHARS** (optional): Maximum characters for answer text. Defaults to `10000`. Set to `0` for unlimited.
 
 ## Sample Document Topics
@@ -62,7 +62,7 @@ For custom use cases, replace `doc_graph.json` with your own document hierarchy.
 cd examples/hierarchical_doc_search_agent
 pip install -r requirements.txt
 export OPENAI_API_KEY="your-api-key"
-# Optionally override the default model (gpt-5-nano):
+# Optionally override the default model (gpt-6-luna):
 # export LLM_MODEL="openai:gpt-4o"
 zenml init && zenml login
 

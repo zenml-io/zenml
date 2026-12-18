@@ -171,11 +171,11 @@ install_integrations() {
         echo "maison<2" >> integration-requirements.txt
     fi
     
-    # TensorFlow <2.15 keeps these shared integration environments on NumPy 1.
-    # PyArrow 26 needs NumPy 2 but omits that requirement from its wheel metadata.
-    if [ "$python_version" = "3.10" ] || [ "$python_version" = "3.11" ]; then
-        echo "pyarrow<26" >> integration-requirements.txt
-    fi
+    # PyArrow 26 needs NumPy 2 but omits that requirement from its wheel
+    # metadata, so the resolver happily pairs it with NumPy 1. TensorFlow <2.15
+    # keeps Python 3.10/3.11 on NumPy 1, and other integration pins can pull
+    # NumPy 1 on newer Pythons too (seen on 3.13), so cap it everywhere.
+    echo "pyarrow<26" >> integration-requirements.txt
 
     echo "-e .[server,templates,terraform,secrets-aws,secrets-gcp,secrets-azure,secrets-hashicorp,s3fs,gcsfs,adlfs,dev,connectors-aws,connectors-gcp,connectors-azure,azureml,sagemaker,vertex]" >> integration-requirements.txt
 

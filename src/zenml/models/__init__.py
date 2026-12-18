@@ -209,6 +209,13 @@ from zenml.models.v2.core.model_version_pipeline_run import (
     ModelVersionPipelineRunResponse,
     ModelVersionPipelineRunResponseBody,
 )
+from zenml.models.v2.core.model_version_stage_transition import (
+    ModelVersionStageTransitionFilter,
+    ModelVersionStageTransitionResponse,
+    ModelVersionStageTransitionResponseBody,
+    ModelVersionStageTransitionResponseMetadata,
+    ModelVersionStageTransitionResponseResources,
+)
 from zenml.models.v2.core.pipeline import (
     PipelineFilter,
     PipelineRequest,
@@ -492,6 +499,8 @@ from zenml.models.v2.misc.run_statistics import (
     TimeGrouping,
 )
 from zenml.models.v2.misc.server_models import (
+    ProWorkspaceAuthorization,
+    ProWorkspaceIdentity,
     ServerDatabaseType,
     ServerDeploymentType,
     ServerLoadInfo,
@@ -575,6 +584,9 @@ ModelVersionResponseMetadata.model_rebuild()
 ModelVersionResponseResources.model_rebuild()
 ModelVersionArtifactResponseBody.model_rebuild()
 ModelVersionPipelineRunResponseBody.model_rebuild()
+ModelVersionStageTransitionResponseBody.model_rebuild()
+ModelVersionStageTransitionResponseMetadata.model_rebuild()
+ModelVersionStageTransitionResponseResources.model_rebuild()
 OAuthDeviceResponseResources.model_rebuild()
 PipelineResponseBody.model_rebuild()
 PipelineResponseMetadata.model_rebuild()
@@ -802,6 +814,11 @@ __all__ = [
     "ModelVersionPipelineRunRequest",
     "ModelVersionPipelineRunResponse",
     "ModelVersionPipelineRunResponseBody",
+    "ModelVersionStageTransitionFilter",
+    "ModelVersionStageTransitionResponse",
+    "ModelVersionStageTransitionResponseBody",
+    "ModelVersionStageTransitionResponseMetadata",
+    "ModelVersionStageTransitionResponseResources",
     "OAuthDeviceUpdate",
     "OAuthDeviceFilter",
     "OAuthDeviceResponse",
@@ -979,6 +996,8 @@ __all__ = [
     "LogsEntriesResponse",
     "ServerLoadInfo",
     "ServerModel",
+    "ProWorkspaceAuthorization",
+    "ProWorkspaceIdentity",
     "ServerDatabaseType",
     "ServerDeploymentType",
     "ServerStatistics",
