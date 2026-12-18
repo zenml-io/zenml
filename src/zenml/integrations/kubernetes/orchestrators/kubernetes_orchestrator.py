@@ -34,6 +34,7 @@ import json
 import os
 import socket
 from contextlib import contextmanager
+from functools import cached_property
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -443,6 +444,17 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
         """
         return f"zenml-token-{snapshot_id}"
 
+    def _get_isolated_step_token_secret_name(self, step_run_id: UUID) -> str:
+        """Returns the name of the secret that contains an isolated step's token.
+
+        Args:
+            step_run_id: The ID of the isolated step run.
+
+        Returns:
+            The name of the secret that contains the ZenML token.
+        """
+        return f"zenml-step-token-{step_run_id}"
+
     @property
     def supported_execution_modes(self) -> List[ExecutionMode]:
         """Returns the supported execution modes for this flavor.
@@ -564,6 +576,7 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
         pod_settings: Optional[KubernetesPodSettings] = None,
         backoff_limit: Optional[int] = None,
         pod_failure_policy: Optional[Dict[str, Any]] = None,
+        owner_references: Optional[List[k8s_client.V1OwnerReference]] = None,
     ) -> k8s_client.V1Job:
         """Prepares the job manifest for a Kubernetes job.
 
@@ -583,6 +596,7 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
             backoff_limit: The backoff limit for the job.
             pod_failure_policy: Default pod failure policy for the job. The
                 `pod_failure_policy` setting takes precedence over this value.
+            owner_references: The owner references of the job.
 
         Returns:
             The job manifest.
@@ -663,6 +677,7 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
             ttl_seconds_after_finished=settings.ttl_seconds_after_finished,
             active_deadline_seconds=settings.active_deadline_seconds,
             pod_failure_policy=pod_failure_policy,
+            owner_references=owner_references,
             labels=labels,
             annotations=annotations,
         )
@@ -696,7 +711,7 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
     @contextmanager
     def _create_auth_secret_if_necessary(
         self,
-        snapshot: "PipelineSnapshotResponse",
+        secret_name: str,
         environment: Dict[str, str],
         pod_settings: KubernetesPodSettings,
     ) -> Generator[None, None, None]:
@@ -706,8 +721,9 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
         the secret will be deleted.
 
         Args:
-            snapshot: The pipeline snapshot.
-            environment: The environment variables to set.
+            secret_name: The name of the secret to store the ZenML token in.
+            environment: The environment variables to set. The ZenML token is
+                moved from these to the secret.
             pod_settings: The pod settings to update.
 
         Raises:
@@ -719,7 +735,6 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
         """
         try:
             if self.config.pass_zenml_token_as_secret:
-                secret_name = self.get_token_secret_name(snapshot.id)
                 token = environment.pop("ZENML_STORE_API_TOKEN")
                 kube_utils.create_or_update_secret(
                     core_api=self._k8s_core_api,
@@ -741,7 +756,6 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
             yield
         except Exception as e:
             if self.config.pass_zenml_token_as_secret:
-                secret_name = self.get_token_secret_name(snapshot.id)
                 try:
                     kube_utils.delete_secret(
                         core_api=self._k8s_core_api,
@@ -861,7 +875,9 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
 
         try:
             with self._create_auth_secret_if_necessary(
-                snapshot, environment, orchestrator_pod_settings
+                secret_name=self.get_token_secret_name(snapshot.id),
+                environment=environment,
+                pod_settings=orchestrator_pod_settings,
             ):
                 job_manifest = self._prepare_job_manifest(
                     name=job_name,
@@ -960,6 +976,64 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
                 f"{body.get('message', '')}"
             )
 
+    @cached_property
+    def _step_job_owner_references(
+        self,
+    ) -> Optional[List[k8s_client.V1OwnerReference]]:
+        """Owner references that let the orchestrator job own step jobs.
+
+        Deleting the orchestrator job then also deletes the jobs of isolated
+        steps, like it does for the step jobs of static pipelines. The
+        orchestrator pod doesn't change, so it is only looked up once.
+
+        Returns:
+            The owner references, or `None` if they are skipped or this code
+            doesn't run in an orchestrator pod of this orchestrator.
+        """
+        if self.config.skip_owner_references:
+            return None
+
+        try:
+            pod_owners = kube_utils.get_pod_owner_references(
+                core_api=self._k8s_core_api,
+                pod_name=socket.gethostname(),
+                namespace=self.config.kubernetes_namespace,
+                api_request_timeout=self.config.api_request_timeout,
+                max_retries=self.config.max_api_retries,
+            )
+            job_owner = next(
+                (owner for owner in pod_owners if owner.kind == "Job"), None
+            )
+            if not job_owner:
+                return None
+
+            job = kube_utils.get_job(
+                batch_api=self._k8s_batch_api,
+                namespace=self.config.kubernetes_namespace,
+                job_name=job_owner.name,
+                api_request_timeout=self.config.api_request_timeout,
+                max_retries=self.config.max_api_retries,
+            )
+        except Exception as e:
+            logger.warning("Failed to get pod owner references: %s", e)
+            return None
+
+        # Isolated steps can also be launched outside an orchestrator pod, for
+        # example by a pipeline deployment. Kubernetes deletes a step job
+        # together with its owner, so no other job may own it.
+        annotations = job.metadata.annotations or {}
+        if annotations.get(ORCHESTRATOR_ANNOTATION_KEY) != str(self.id):
+            return None
+
+        # Like for static step jobs, a controller owner reference would mess
+        # with the garbage collection logic. Blocking the deletion of the
+        # orchestrator job would need `update` permissions on its finalizers
+        # on clusters that enforce owner reference permissions, which would
+        # keep isolated step jobs from being created.
+        job_owner.controller = False
+        job_owner.block_owner_deletion = False
+        return [job_owner]
+
     def submit_isolated_step_with_allocation(
         self,
         step_run_info: "StepRunInfo",
@@ -1034,31 +1108,42 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
             )
         )
 
-        job_manifest = self._prepare_job_manifest(
-            name=job_name,
-            command=command,
-            args=args,
-            image=image,
+        # The snapshot secret of the orchestrator pod can't be reused: the
+        # token of an isolated step is scoped to the step's own run, which can
+        # be a child run with a different snapshot.
+        with self._create_auth_secret_if_necessary(
+            secret_name=self._get_isolated_step_token_secret_name(
+                step_run_info.step_run_id
+            ),
             environment=environment,
-            labels=labels,
-            annotations=annotations,
-            settings=settings,
-            service_account_name=settings.resolved_step_pod_service_account_name,
-            privileged=settings.privileged,
             pod_settings=pod_settings,
-            # In the dynamic pipeline case, we can't handle retries at the
-            # orchestrator level because the entrypoint args contain a step
-            # run ID.
-            backoff_limit=settings.backoff_limit_margin,
-        )
+        ):
+            job_manifest = self._prepare_job_manifest(
+                name=job_name,
+                command=command,
+                args=args,
+                image=image,
+                environment=environment,
+                labels=labels,
+                annotations=annotations,
+                settings=settings,
+                service_account_name=settings.resolved_step_pod_service_account_name,
+                privileged=settings.privileged,
+                pod_settings=pod_settings,
+                # In the dynamic pipeline case, we can't handle retries at the
+                # orchestrator level because the entrypoint args contain a
+                # step run ID.
+                backoff_limit=settings.backoff_limit_margin,
+                owner_references=self._step_job_owner_references,
+            )
 
-        kube_utils.create_job(
-            batch_api=self._k8s_batch_api,
-            namespace=self.config.kubernetes_namespace,
-            job_manifest=job_manifest,
-            api_request_timeout=settings.api_request_timeout,
-            max_retries=settings.max_api_retries,
-        )
+            kube_utils.create_job(
+                batch_api=self._k8s_batch_api,
+                namespace=self.config.kubernetes_namespace,
+                job_manifest=job_manifest,
+                api_request_timeout=settings.api_request_timeout,
+                max_retries=settings.max_api_retries,
+            )
 
         try:
             Client().create_run_metadata(
@@ -1184,6 +1269,32 @@ class KubernetesOrchestrator(ContainerizedOrchestrator):
             propagation_policy="Foreground",
         )
         logger.info(f"Successfully stopped step job: {job_name}")
+
+    def cleanup_isolated_step(self, step_run: "StepRunResponse") -> None:
+        """Deletes the ZenML token secret of a finished isolated step.
+
+        Args:
+            step_run: The finished step run.
+
+        Raises:
+            ApiException: If the secret could not be deleted.
+        """
+        if not self.config.pass_zenml_token_as_secret:
+            return
+
+        try:
+            kube_utils.delete_secret(
+                core_api=self._k8s_core_api,
+                namespace=self.config.kubernetes_namespace,
+                secret_name=self._get_isolated_step_token_secret_name(
+                    step_run.id
+                ),
+            )
+        except ApiException as e:
+            # Cleaning up a step twice, for example after the orchestrator pod
+            # restarted, finds the secret already deleted.
+            if e.status != 404:
+                raise
 
     def _get_service_account_name(
         self, settings: KubernetesOrchestratorSettings

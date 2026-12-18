@@ -147,7 +147,7 @@ Some configuration options for the Kubernetes orchestrator can only be set throu
 - **`local`** (default: False): If `True`, the orchestrator assumes it is connected to a local Kubernetes cluster and enables additional validations and operations for local development.
 - **`skip_local_validations`** (default: False): If `True`, skips the local validations that would otherwise be performed when `local` is set.
 - **`parallel_step_startup_waiting_period`**: How long (in seconds) to wait between starting parallel steps, useful for distributing server load in highly parallel pipelines.
-- **`pass_zenml_token_as_secret`** (default: False): By default, the Kubernetes orchestrator will pass a short-lived API token to authenticate to the ZenML server as an environment variable as part of the Pod manifest. If you want this token to be stored in a Kubernetes secret instead, set `pass_zenml_token_as_secret=True` when registering your orchestrator. If you do so, make sure the service connector that you configure for your has permissions to create Kubernetes secrets. Additionally, the service account used for the Pods running your pipeline must have permissions to delete secrets, otherwise the cleanup will fail and you'll be left with orphaned secrets.
+- **`pass_zenml_token_as_secret`** (default: False): By default, the Kubernetes orchestrator will pass a short-lived API token to authenticate to the ZenML server as an environment variable as part of the Pod manifest. If you want this token to be stored in a Kubernetes secret instead, set `pass_zenml_token_as_secret=True` when registering your orchestrator. If you do so, make sure the service connector that you configure for your has permissions to create Kubernetes secrets. Additionally, the service account used for the Pods running your pipeline must have permissions to delete secrets, otherwise the cleanup will fail and you'll be left with orphaned secrets. In [dynamic pipelines](../../how-to/steps-pipelines/dynamic_pipelines.md), the orchestrator pod stores the token of each step with `runtime="isolated"` in a separate `zenml-step-token-<STEP_RUN_ID>` secret and deletes it when the step finishes, which needs [additional permissions](#kubernetes-permissions-and-service-accounts).
 
 The following configuration options can be set either through the orchestrator config or overridden using `KubernetesOrchestratorSettings` (at the pipeline or step level):
 
@@ -259,7 +259,10 @@ The orchestrator pod launches and monitors step jobs. It needs:
 
 If `pass_zenml_token_as_secret=True`, also grant:
 
-- `core/secrets`: `delete`
+- `core/secrets`: `delete`, plus `create` and `patch` if your
+  [dynamic pipelines](../../how-to/steps-pipelines/dynamic_pipelines.md) run
+  steps with `runtime="isolated"`. The orchestrator pod stores the ZenML token
+  of each isolated step in its own secret.
 
 **Step pod service account (`step_pod_service_account_name`)**
 
