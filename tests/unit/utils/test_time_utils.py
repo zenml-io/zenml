@@ -7,6 +7,7 @@ import pytest
 from zenml.utils.time_utils import (
     exponential_backoff_delays,
     iso8601_to_utc_naive,
+    seconds_to_human_readable,
 )
 
 
@@ -62,3 +63,15 @@ def test_iso8601_to_utc_naive_unexpected_inputs_raise_value_error() -> None:
 
     with pytest.raises(ValueError):
         iso8601_to_utc_naive("2026-02-18T08:15:30+99:99")  # invalid offset
+
+
+def test_seconds_to_human_readable_zero_and_negative() -> None:
+    """Zero or negative durations render as 0s instead of an empty string.
+
+    expires_in passes the whole seconds until expiry, so a token expiring
+    in under a second used to produce an empty string.
+    """
+    assert seconds_to_human_readable(0) == "0s"
+    assert seconds_to_human_readable(-5) == "0s"
+    assert seconds_to_human_readable(61) == "1m1s"
+    assert seconds_to_human_readable(90061) == "1d1h1m1s"
