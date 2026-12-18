@@ -332,6 +332,7 @@ Templates, the quality bar, and worked examples for Pydantic `Field(description=
   - Note any areas that need special reviewer attention
 - Detailed PR descriptions help both reviewers and release note creation
 - Fill in the `## Upgrade impact` section from the PR template (`.github/pull_request_template.md`) when a change affects people who upgrade; the release automation uses it for the Compatibility page. Add the `breaking-change` label when older clients or existing user code stop working as before.
+- For non-trivial PRs, optionally attach a reviewer-focused Markdown or HTML artifact to the PR's Artifacts tab before requesting review; follow the skill in `.claude/skills/zenml-pr-artifacts/SKILL.md`. Keep the PR description self-contained.
 - Use appropriate PR tags where applicable:
   - `internal`: For changes relevant only to ZenML team members
   - `documentation`: For changes related to documentation

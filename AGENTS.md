@@ -84,6 +84,10 @@ subsystem recipes, use `.agents/skills/zenml-repo-workflows/SKILL.md`.
   working as before.
 - When pushing new commits to an open PR, check whether the PR description needs
   updating.
+- For non-trivial PRs, optionally attach a reviewer-focused Markdown or HTML
+  artifact to the PR's Artifacts tab before requesting review; follow the skill
+  in `.agents/skills/zenml-pr-artifacts/SKILL.md`. Keep the PR description
+  self-contained.
 
 ## Security
 
