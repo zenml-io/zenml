@@ -230,3 +230,46 @@ def test_local_orchestrator_dynamic_pipeline_sigterm():
     assert orchestrator._orchestrator_run_id is None
     assert signal.getsignal(signal.SIGTERM) == previous_handler
     mock_run_fail.assert_called_once_with(run_id)
+
+
+def test_local_orchestrator_sigterm_continues_after_step_update_failure():
+    """Tests that a failing step update does not skip remaining steps/run."""
+    orchestrator = _make_local_orchestrator()
+    run_id = uuid4()
+    step_1_id = uuid4()
+    step_2_id = uuid4()
+    placeholder_run = SimpleNamespace(id=run_id)
+
+    mock_step_1 = SimpleNamespace(id=step_1_id, status=ExecutionStatus.RUNNING)
+    mock_step_2 = SimpleNamespace(id=step_2_id, status=ExecutionStatus.RUNNING)
+    mock_pipeline_run = SimpleNamespace(
+        id=run_id,
+        status=ExecutionStatus.RUNNING,
+        steps={"step_1": mock_step_1, "step_2": mock_step_2},
+    )
+    mock_client = MagicMock()
+    mock_client.get_pipeline_run.return_value = mock_pipeline_run
+
+    def _update_step(step_run_id, **kwargs):
+        if step_run_id == step_1_id:
+            raise RuntimeError("transient step update failure")
+
+    with (
+        patch(
+            "zenml.orchestrators.local.local_orchestrator.Client",
+            return_value=mock_client,
+        ),
+        patch(
+            "zenml.orchestrators.local.local_orchestrator.publish_utils.publish_step_run_status_update",
+            side_effect=_update_step,
+        ) as mock_step_update,
+        patch(
+            "zenml.orchestrators.local.local_orchestrator.publish_utils.publish_failed_pipeline_run"
+        ) as mock_run_fail,
+    ):
+        orchestrator._mark_run_terminated(placeholder_run)
+
+    assert [
+        call.kwargs["step_run_id"] for call in mock_step_update.call_args_list
+    ] == [step_1_id, step_2_id]
+    mock_run_fail.assert_called_once_with(run_id)
