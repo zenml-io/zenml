@@ -536,173 +536,185 @@ class DynamicPipelineRunner:
                     # do anything here.
                     continue
 
-                step_run = Client().get_run_step(step_run.id)
+                try:
+                    step_run = Client().get_run_step(step_run.id)
 
-                db_status = step_run.status
+                    db_status = step_run.status
 
-                if infra_status is None and db_status in [
-                    ExecutionStatus.INITIALIZING,
-                    ExecutionStatus.PROVISIONING,
-                    ExecutionStatus.RUNNING,
-                ]:
-                    # Step is running in the DB and we have no information on
-                    # the infra side, so we wait for the next
-                    # monitoring interval to check again. We store the
-                    # refreshed step run to have the most up to date status.
-                    self._steps_to_monitor[invocation_id] = step_run
-                    continue
+                    if infra_status is None and db_status in [
+                        ExecutionStatus.INITIALIZING,
+                        ExecutionStatus.PROVISIONING,
+                        ExecutionStatus.RUNNING,
+                    ]:
+                        # Step is running in the DB and we have no information on
+                        # the infra side, so we wait for the next
+                        # monitoring interval to check again. We store the
+                        # refreshed step run to have the most up to date status.
+                        self._steps_to_monitor[invocation_id] = step_run
+                        continue
 
-                self._steps_to_monitor.pop(invocation_id, None)
+                    self._steps_to_monitor.pop(invocation_id, None)
 
-                if db_status == ExecutionStatus.STOPPING:
-                    # The step runner sets the status to STOPPING when receiving
-                    # a heartbeat response that the pipeline should be stopped.
-                    # We now update this status to STOPPED.
-                    step_run = publish_stopped_step_run(step_run.id)
-                elif db_status == ExecutionStatus.CANCELLING:
-                    # Resource preemption sets the status to CANCELLING. We now
-                    # update the status to CANCELLED.
-                    step_run = publish_cancelled_step_run(step_run.id)
-                elif infra_status in [
-                    ExecutionStatus.FAILED,
-                    ExecutionStatus.STOPPED,
-                ] and db_status in [
-                    ExecutionStatus.PROVISIONING,
-                    ExecutionStatus.RUNNING,
-                ]:
-                    # Step failed/stopped on the infra side, but the
-                    # code failed before it could report the status back to us.
-                    step_run = publish_failed_step_run(step_run.id)
-                elif (
-                    infra_status == ExecutionStatus.COMPLETED
-                    and db_status == ExecutionStatus.RUNNING
-                ):
-                    if step_run.config.command is not None:
-                        # For isolated command steps, no zenml code is running
-                        # and therefore nothing publishes the status. We assume
-                        # the command finished successfully because of the
-                        # infra status.
-                        step_run = publish_successful_step_run(
-                            step_run_id=step_run.id,
-                            output_artifact_ids={},
-                        )
-                    else:
-                        # This should never happen, handle it just in case. If
-                        # this happens, the node would stay in `RUNNING` status
-                        # forever and keep the pipeline from finishing. We
-                        # record a failure but don't raise to keep the
-                        # monitoring loop alive during the shutdown phase.
-                        exc = RuntimeError(
-                            f"Step `{invocation_id}` completed on the "
-                            "infrastructure side but its status was not "
-                            "updated."
-                        )
-                        self.record_failure(
-                            wrap_step_failure(exc, invocation_id=invocation_id)
-                        )
-
-                # Either infra or DB status indicates that the step has
-                # finished -> we run the step cleanup
-                self._cleanup_isolated_step(step_run)
-
-                # Get the updated status that we might have just published
-                db_status = step_run.status
-
-                duration_string = (
-                    string_utils.get_human_readable_time(
-                        step_run.duration.total_seconds()
-                    )
-                    if step_run.duration
-                    else None
-                )
-                if db_status.is_successful:
-                    if duration_string:
-                        logger.info(
-                            "Step `%s` finished successfully in %s.",
-                            invocation_id,
-                            duration_string,
-                        )
-                    else:
-                        logger.info(
-                            "Step `%s` finished successfully.",
-                            invocation_id,
-                        )
-                    self._on_step_finished(step_run=step_run)
-                elif db_status.is_failed:
-                    if duration_string:
-                        logger.error(
-                            "Step `%s` failed after %s.",
-                            invocation_id,
-                            duration_string,
-                        )
-                    else:
-                        logger.error(
-                            "Step `%s` failed.",
-                            invocation_id,
-                        )
-                    self._on_step_finished(step_run=step_run)
-                elif db_status == ExecutionStatus.STOPPED:
-                    if duration_string:
-                        logger.info(
-                            "Step `%s` stopped after %s.",
-                            invocation_id,
-                            duration_string,
-                        )
-                    else:
-                        logger.info("Step `%s` stopped.", invocation_id)
-                    self._on_step_finished(step_run=step_run)
-                elif db_status == ExecutionStatus.RETRYING:
-                    # The server set the status of the step run to retrying ->
-                    # The server expects the step to be retried.
-                    remaining_retries = get_remaining_retries(
-                        step_run=step_run
-                    )
-
-                    if duration_string:
-                        logger.error(
-                            "Step `%s` failed after %s. Remaining retries: %d.",
-                            invocation_id,
-                            duration_string,
-                            remaining_retries,
-                        )
-                    else:
-                        logger.error(
-                            "Step `%s` failed. Remaining retries: %d.",
-                            invocation_id,
-                            remaining_retries,
-                        )
-
-                    with self._lifecycle_lock:
-                        # If there was a failure already, we do not want to
-                        # start any new work no matter the execution mode.
-                        should_retry = (
-                            remaining_retries > 0
-                            and not self._failure_detected
-                        )
-                        if should_retry:
-                            step = Step(
-                                spec=step_run.spec,
-                                config=step_run.config,
-                                step_config_overrides=step_run.config,
-                            )
-                            execution_future = (
-                                self._queue_concurrent_isolated_step(step=step)
-                            )
-                            # Replace the execution future of the registered
-                            # step future. This is done so a failed submission
-                            # resolves the future instead of leaving it polling
-                            # the step run that is stuck in `RETRYING` status.
-                            self._future_registry.rebind_step_execution_future(
-                                invocation_id=invocation_id,
-                                future=execution_future,
-                            )
-
-                    if not should_retry:
-                        # Nothing will retry the step, so its failure is
-                        # final. Otherwise, its future keeps waiting on a step
-                        # run that stays in `RETRYING` status.
+                    if db_status == ExecutionStatus.STOPPING:
+                        # The step runner sets the status to STOPPING when receiving
+                        # a heartbeat response that the pipeline should be stopped.
+                        # We now update this status to STOPPED.
+                        step_run = publish_stopped_step_run(step_run.id)
+                    elif db_status == ExecutionStatus.CANCELLING:
+                        # Resource preemption sets the status to CANCELLING. We now
+                        # update the status to CANCELLED.
+                        step_run = publish_cancelled_step_run(step_run.id)
+                    elif infra_status in [
+                        ExecutionStatus.FAILED,
+                        ExecutionStatus.STOPPED,
+                    ] and db_status in [
+                        ExecutionStatus.PROVISIONING,
+                        ExecutionStatus.RUNNING,
+                    ]:
+                        # Step failed/stopped on the infra side, but the
+                        # code failed before it could report the status back to us.
                         step_run = publish_failed_step_run(step_run.id)
+                    elif (
+                        infra_status == ExecutionStatus.COMPLETED
+                        and db_status == ExecutionStatus.RUNNING
+                    ):
+                        if step_run.config.command is not None:
+                            # For isolated command steps, no zenml code is running
+                            # and therefore nothing publishes the status. We assume
+                            # the command finished successfully because of the
+                            # infra status.
+                            step_run = publish_successful_step_run(
+                                step_run_id=step_run.id,
+                                output_artifact_ids={},
+                            )
+                        else:
+                            # This should never happen, handle it just in case. If
+                            # this happens, the node would stay in `RUNNING` status
+                            # forever and keep the pipeline from finishing. We
+                            # record a failure but don't raise to keep the
+                            # monitoring loop alive during the shutdown phase.
+                            exc = RuntimeError(
+                                f"Step `{invocation_id}` completed on the "
+                                "infrastructure side but its status was not "
+                                "updated."
+                            )
+                            self.record_failure(
+                                wrap_step_failure(
+                                    exc, invocation_id=invocation_id
+                                )
+                            )
+
+                    # Either infra or DB status indicates that the step has
+                    # finished -> we run the step cleanup
+                    self._cleanup_isolated_step(step_run)
+
+                    # Get the updated status that we might have just published
+                    db_status = step_run.status
+
+                    duration_string = (
+                        string_utils.get_human_readable_time(
+                            step_run.duration.total_seconds()
+                        )
+                        if step_run.duration
+                        else None
+                    )
+                    if db_status.is_successful:
+                        if duration_string:
+                            logger.info(
+                                "Step `%s` finished successfully in %s.",
+                                invocation_id,
+                                duration_string,
+                            )
+                        else:
+                            logger.info(
+                                "Step `%s` finished successfully.",
+                                invocation_id,
+                            )
                         self._on_step_finished(step_run=step_run)
+                    elif db_status.is_failed:
+                        if duration_string:
+                            logger.error(
+                                "Step `%s` failed after %s.",
+                                invocation_id,
+                                duration_string,
+                            )
+                        else:
+                            logger.error(
+                                "Step `%s` failed.",
+                                invocation_id,
+                            )
+                        self._on_step_finished(step_run=step_run)
+                    elif db_status == ExecutionStatus.STOPPED:
+                        if duration_string:
+                            logger.info(
+                                "Step `%s` stopped after %s.",
+                                invocation_id,
+                                duration_string,
+                            )
+                        else:
+                            logger.info("Step `%s` stopped.", invocation_id)
+                        self._on_step_finished(step_run=step_run)
+                    elif db_status == ExecutionStatus.RETRYING:
+                        # The server set the status of the step run to retrying ->
+                        # The server expects the step to be retried.
+                        remaining_retries = get_remaining_retries(
+                            step_run=step_run
+                        )
+
+                        if duration_string:
+                            logger.error(
+                                "Step `%s` failed after %s. Remaining retries: %d.",
+                                invocation_id,
+                                duration_string,
+                                remaining_retries,
+                            )
+                        else:
+                            logger.error(
+                                "Step `%s` failed. Remaining retries: %d.",
+                                invocation_id,
+                                remaining_retries,
+                            )
+
+                        with self._lifecycle_lock:
+                            # If there was a failure already, we do not want to
+                            # start any new work no matter the execution mode.
+                            should_retry = (
+                                remaining_retries > 0
+                                and not self._failure_detected
+                            )
+                            if should_retry:
+                                step = Step(
+                                    spec=step_run.spec,
+                                    config=step_run.config,
+                                    step_config_overrides=step_run.config,
+                                )
+                                execution_future = (
+                                    self._queue_concurrent_isolated_step(
+                                        step=step
+                                    )
+                                )
+                                # Replace the execution future of the registered
+                                # step future. This is done so a failed submission
+                                # resolves the future instead of leaving it polling
+                                # the step run that is stuck in `RETRYING` status.
+                                self._future_registry.rebind_step_execution_future(
+                                    invocation_id=invocation_id,
+                                    future=execution_future,
+                                )
+
+                        if not should_retry:
+                            # Nothing will retry the step, so its failure is
+                            # final. Otherwise, its future keeps waiting on a step
+                            # run that stays in `RETRYING` status.
+                            step_run = publish_failed_step_run(step_run.id)
+                            self._on_step_finished(step_run=step_run)
+                except Exception:
+                    logger.exception(
+                        "Failed to process step `%s`.", invocation_id
+                    )
+                    # Put the step back. `setdefault` keeps a step run that a
+                    # relaunch has already registered for this invocation.
+                    self._steps_to_monitor.setdefault(invocation_id, step_run)
 
                 time.sleep(monitoring_delay)
 
