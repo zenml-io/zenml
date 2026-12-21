@@ -37,7 +37,7 @@ The `-x` flag adds a reference to the original commit in the cherry-pick message
 If conflicts occur, resolve them, then:
 
 ```bash
-git add .
+git add <files you resolved>
 git cherry-pick --continue
 ```
 

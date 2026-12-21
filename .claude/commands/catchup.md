@@ -6,10 +6,10 @@ allowed-tools:
 
 # Catchup on current branch changes
 
-! git diff --name-only $(git merge-base HEAD origin/develop)
+!`git diff --name-only --merge-base origin/develop`
 
 Please read all the files listed above that were changed in this branch compared to the base branch (develop). For each file:
-1. Use the `view` tool to read its contents
+1. Use the `Read` tool to read its contents
 2. Provide a brief summary of what changed
 
 After reviewing all files, give me a concise summary of:

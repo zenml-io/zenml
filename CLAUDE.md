@@ -113,7 +113,7 @@ When deciding whether to place a helper function in a utils file or on a class, 
 - Subclasses can simply call `self.something()` instead of finding and importing from a util file
 - Keeps related functionality co-located
 
-**Example:** `requires_resources_in_orchestration_environment` in `base_orchestrator.py:495-514`
+**Example:** `requires_resources_in_orchestration_environment` on `BaseOrchestrator`
 
 ```python
 # This is a @staticmethod on BaseOrchestrator, not a standalone util
@@ -219,7 +219,7 @@ Router, service, error-handling, and validation conventions for the server live 
 ## Dependencies & Runtime Constraints
 - Align contributions with the FastAPI + Pydantic v2 + SQLAlchemy 2.0 + SQLModel stack defined for ZenML OSS; confirm any new dependency in `pyproject.toml` before adoption.
 - When changing server framework (e.g., `fastapi`) or database library versions, check whether related OpenTelemetry SDK, exporter, and instrumentation dependencies also need updates. Breaking changes in instrumented libraries can require coordinated OTel updates. Keep OTel SDK/exporter versions aligned with the matching OpenTelemetry instrumentation beta line.
-- The OSS runtime forbids async I/O in Claude-authored code even though FastAPI supports it—implement synchronous `def` handlers and delegate background/long-running work to workers or dependency-injected services; this supersedes generic async advice found elsewhere.
+- Write ordinary store-backed handlers as synchronous `def` with `async_fastapi_endpoint_wrapper`. Use `async def` only when the handler awaits request-body access or other I/O, and never run blocking store work on the event loop.
 - Prefer dependency injection over module-level singletons for clients, caches, and repositories so state management stays testable.
 - Cache static or frequently accessed data (e.g., dependency-scoped in-memory caches) and lazy-load heavyweight resources to control cold-start latency.
 - Document minimum supported versions when modifying dependency-heavy paths and explain performance trade-offs in PRs when serialization or caching strategies change.
@@ -228,7 +228,7 @@ Router, service, error-handling, and validation conventions for the server live 
 
 ### Prerequisites
 - Set up a Python environment with ZenML dev dependencies
-- Install ZenML in development mode: `pip install -e ".[dev]"`
+- Install ZenML in development mode: `pip install -e ".[server,dev]"`
 - Most scripts require these dependencies to be available
 - ZenML recommends using `uv` for Python package installation in local environments
   - `uv` is also used in CI workflows
@@ -238,7 +238,6 @@ Router, service, error-handling, and validation conventions for the server live 
 ### Environment Variables
 - Several environment variables are useful during ZenML development:
   - `ZENML_LOGGING_VERBOSITY=DEBUG`: Controls logging verbosity
-  - `ZENML_ANALYTICS_OPT_IN=false`: Disables analytics during development
   - `MLSTACKS_ANALYTICS_OPT_OUT=true`: Disables MLStacks analytics
   - `AUTO_OPEN_DASHBOARD=false`: Prevents automatic dashboard opening
   - `ZENML_ENABLE_RICH_TRACEBACK=false`: Disables rich traceback formatting
@@ -307,15 +306,8 @@ For every PR, especially external contributions, explicitly check for malicious 
   Fixes #1234
   ```
 
-### When Implementing Features
-- Study existing similar implementations first
-- Follow the established patterns in the codebase
-- Keep backward compatibility in mind
-- Add appropriate error handling
-- Document public APIs thoroughly
-
 ### Field Description Standards
-Templates, the quality bar, and worked examples for Pydantic `Field(description=...)` text in stack component configs live in the `field-descriptions` skill. All descriptions must pass `python scripts/validate_descriptions.py` before merging.
+Templates, the quality bar, and worked examples for Pydantic `Field(description=...)` text in stack component configs live in the `field-descriptions` skill.
 
 ### When Fixing Bugs
 - Add regression tests that would have caught the bug
@@ -358,7 +350,7 @@ Templates, the quality bar, and worked examples for Pydantic `Field(description=
 
 ### Important Terminology
 - The term "model" has multiple distinct meanings in the codebase:
-  1. **Pydantic models**: Data structures used throughout the codebase (like `PipelineModel`)
+  1. **Pydantic models**: Data structures used throughout the codebase (like `PipelineResponse`)
   2. **ML models**: Actual machine learning models (PyTorch, sklearn, etc.)
   3. **ZenML models**: Namespaces that group artifacts, metadata, and other resources related to an ML model
 - Be careful with these terms when reading/writing code to avoid confusion
@@ -383,23 +375,8 @@ Templates, the quality bar, and worked examples for Pydantic `Field(description=
 ### Adding New Integrations
 1. Create integration package in `/src/zenml/integrations/`
 2. Implement required abstractions and register flavors
-3. Add tests in `/tests/integrations/`
+3. Add tests in `/tests/integration/integrations/`
 4. Add documentation in `/docs/book/component-guide/`
-
-### Modifying Core Functionality
-1. Understand the impact on existing components
-2. Maintain backward compatibility where possible
-3. Add comprehensive test coverage
-4. Update type hints and documentation
-
-## Task Planning Approach
-
-When tackling complex tasks:
-1. Break down the task into smaller sub-tasks
-2. Research existing implementations in the codebase
-3. Plan approach before implementation
-4. Test incrementally as you implement
-5. Document design decisions in code comments
 
 ## Expert Tips
 
