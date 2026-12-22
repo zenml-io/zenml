@@ -27,7 +27,7 @@ class StrEnum(str, Enum):
         Returns:
             The enum string value.
         """
-        return self.value  # type: ignore
+        return self.value
 
     @classmethod
     def names(cls) -> List[str]:

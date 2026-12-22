@@ -206,9 +206,9 @@ def cast_to_metadata_type(
     Returns:
         The value cast to the given metadata type.
     """
-    metadata_type = metadata_enum_to_type_mapping[type_]
-    typed_value = metadata_type(value)
-    return typed_value  # type: ignore[no-any-return]
+    metadata_type: Any = metadata_enum_to_type_mapping[type_]
+    typed_value: MetadataType = metadata_type(value)
+    return typed_value
 
 
 def validate_metadata(

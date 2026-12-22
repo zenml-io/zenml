@@ -354,7 +354,7 @@ class Model(BaseModel):
         try:
             get_pipeline_context()
             # avoid exposing too much of internal details by keeping the return type
-            return RunMetadataLazyGetter(  # type: ignore[return-value]
+            return RunMetadataLazyGetter(  # ty: ignore[invalid-explicit-return]
                 self.name,
                 self._lazy_version,
             )

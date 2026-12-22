@@ -405,6 +405,7 @@ class DockerSandboxSession(SandboxSession):
         self._log_command(command)
 
         pid_file = f"/tmp/zenml-sandbox-exec-{uuid4().hex[:8]}.pid"  # nosec B108
+        assert self._container.client is not None
         api = self._container.client.api
         started_at = time.time()
         try:
@@ -439,6 +440,7 @@ class DockerSandboxSession(SandboxSession):
         directory = posixpath.dirname(destination) or "/"
 
         # `put_archive` requires the destination directory to exist.
+        assert self._container.client is not None
         api = self._container.client.api
         mkdir = api.exec_create(self._container.id, ["mkdir", "-p", directory])
         api.exec_start(mkdir["Id"])

@@ -451,6 +451,7 @@ def bulk_log_metadata(
                 pipeline_run_id=run_model.id, name=step.name
             )[0].id
 
+        assert step.id is not None
         resources.add(
             RunMetadataResource(
                 id=step.id, type=MetadataResourceTypes.STEP_RUN
@@ -467,6 +468,7 @@ def bulk_log_metadata(
                 name_id_or_prefix=artifact_version.name,
                 version=artifact_version.version,
             ).id
+        assert artifact_version.id is not None
         resources.add(
             RunMetadataResource(
                 id=artifact_version.id,

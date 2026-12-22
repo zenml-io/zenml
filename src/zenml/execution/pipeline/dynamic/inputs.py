@@ -191,7 +191,11 @@ def await_step_inputs(inputs: Dict[str, Any]) -> Dict[str, Any]:
             and value
             and all(isinstance(item, ArtifactFuture) for item in value)
         ):
-            value = [_await_input_future(item) for item in value]
+            value = [
+                _await_input_future(item)
+                for item in value
+                if isinstance(item, ArtifactFuture)
+            ]
 
         if isinstance(value, ArtifactFuture):
             value = _await_input_future(value)

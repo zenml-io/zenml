@@ -82,7 +82,7 @@ class BaseTypedModel(BaseModel):
 
         type_name = f"{cls.__module__}.{cls.__qualname__}"
         cls.model_fields["type"] = FieldInfo(
-            annotation=Literal[type_name],  # type: ignore[arg-type]
+            annotation=Literal[type_name],  # ty: ignore[invalid-type-form]
             default=type_name,
         )
         cls.model_rebuild(force=True)

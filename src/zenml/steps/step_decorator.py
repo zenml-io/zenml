@@ -174,7 +174,7 @@ def step(
         from zenml.steps.decorated_step import _DecoratedStep
 
         class_: Type["BaseStep"] = type(
-            func.__name__,
+            func.__name__,  # ty: ignore[missing-attribute]
             (_DecoratedStep,),
             {
                 "entrypoint": staticmethod(func),
@@ -184,7 +184,7 @@ def step(
         )
 
         step_instance = class_(
-            name=name or func.__name__,
+            name=name or func.__name__,  # ty: ignore[missing-attribute]
             step_type=step_type,
             enable_cache=enable_cache,
             enable_artifact_metadata=enable_artifact_metadata,

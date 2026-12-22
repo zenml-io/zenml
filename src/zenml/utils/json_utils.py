@@ -73,8 +73,14 @@ def decimal_encoder(dec_value: Decimal) -> Union[int, float]:
 
     Returns:
         the encoded result
+
+    Raises:
+        TypeError: If the Decimal value is non-finite (NaN or Infinity).
     """
-    if dec_value.as_tuple().exponent >= 0:  # type: ignore[operator]
+    exponent = dec_value.as_tuple().exponent
+    if not isinstance(exponent, int):
+        raise TypeError(f"Cannot JSON-encode non-finite Decimal: {dec_value}")
+    if exponent >= 0:
         return int(dec_value)
     else:
         return float(dec_value)

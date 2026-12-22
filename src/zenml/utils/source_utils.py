@@ -21,7 +21,7 @@ import site
 import sys
 from distutils.sysconfig import get_python_lib
 from pathlib import Path, PurePath
-from types import BuiltinFunctionType, FunctionType, ModuleType
+from types import BuiltinFunctionType, FunctionType, ModuleType, NoneType
 from typing import (
     Any,
     Callable,
@@ -50,7 +50,6 @@ logger = get_logger(__name__)
 
 ZENML_SOURCE_ATTRIBUTE_NAME = "__zenml_source__"
 
-NoneType = type(None)
 NoneTypeSource = Source(
     module=NoneType.__module__, attribute="NoneType", type=SourceType.BUILTIN
 )
@@ -61,7 +60,7 @@ FunctionTypeSource = Source(
 )
 BuiltinFunctionTypeSource = Source(
     module=BuiltinFunctionType.__module__,
-    attribute=BuiltinFunctionType.__name__,
+    attribute=BuiltinFunctionType.__name__,  # ty: ignore[invalid-argument-type]
     type=SourceType.BUILTIN,
 )
 
@@ -190,7 +189,7 @@ def resolve(
         attribute_name = None
     else:
         module = sys.modules[obj.__module__]
-        attribute_name = obj.__name__  # type: ignore[union-attr]
+        attribute_name = obj.__name__  # ty: ignore[missing-union-attribute]
 
     if (
         not (skip_validation or getattr(obj, "_DOCS_BUILDING_MODE", False))

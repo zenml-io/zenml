@@ -226,7 +226,7 @@ def create_cli_wrapped_script(
         module = inspect.getmodule(func)
         if module is None:
             raise ValueError(
-                f"Function `{func.__name__}` must be defined in a "
+                f"Function `{func.__name__}` must be defined in a "  # ty: ignore[missing-attribute]
                 "module to be used with Accelerate."
             )
 
@@ -239,7 +239,7 @@ def create_cli_wrapped_script(
                 script = _CLI_WRAPPED_SCRIPT_TEMPLATE_HEADER.format(
                     func_path=func_path,
                     func_module=clean_module_name,
-                    func_name=func.__name__,
+                    func_name=func.__name__,  # ty: ignore[missing-attribute]
                 )
                 script += _CLI_WRAPPED_MAINS[flavor].format(
                     output_file=str(output_path.absolute())
@@ -247,7 +247,7 @@ def create_cli_wrapped_script(
                 f.write(script)
             else:
                 raise ValueError(
-                    f"Cannot find module file path for function `{func.__name__}`."
+                    f"Cannot find module file path for function `{func.__name__}`."  # ty: ignore[missing-attribute]
                 )
 
         logger.debug(f"Created script:\n\n{script}")

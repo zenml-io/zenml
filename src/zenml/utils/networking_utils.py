@@ -178,7 +178,8 @@ def replace_localhost_with_internal_hostname(url: str) -> str:
         return url
 
     parsed_url = urlparse(url)
-    if parsed_url.hostname in ("localhost", "127.0.0.1"):
+    hostname = parsed_url.hostname
+    if hostname in ("localhost", "127.0.0.1"):
         for internal_hostname in (
             "host.docker.internal",
             "host.k3d.internal",
@@ -187,7 +188,7 @@ def replace_localhost_with_internal_hostname(url: str) -> str:
                 socket.gethostbyname(internal_hostname)
                 parsed_url = parsed_url._replace(
                     netloc=parsed_url.netloc.replace(
-                        parsed_url.hostname,
+                        hostname,
                         internal_hostname,
                     )
                 )

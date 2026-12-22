@@ -252,7 +252,9 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
-AnyResponse = TypeVar("AnyResponse", bound=BaseIdentifiedResponse)  # type: ignore[type-arg]
+AnyResponse = TypeVar(
+    "AnyResponse", bound=BaseIdentifiedResponse[Any, Any, Any]
+)
 F = TypeVar("F", bound=Callable[..., Any])
 
 
@@ -1269,12 +1271,12 @@ class Client(metaclass=ClientMetaClass):
         stack_components: Dict[StackComponentType, List[UUID]] = {}
 
         for c_type, c_identifier in components.items():
-            if isinstance(c_identifier, Sequence) and not isinstance(
-                c_identifier, (str, bytes)
-            ):
-                component_identifiers = list(c_identifier)
+            if not c_identifier:
+                continue
+            if isinstance(c_identifier, (str, UUID)):
+                component_identifiers: List[Union[str, UUID]] = [c_identifier]
             else:
-                component_identifiers = [c_identifier]
+                component_identifiers = list(c_identifier)
 
             # Skip non-existent components.
             if not component_identifiers:
@@ -1454,12 +1456,12 @@ class Client(metaclass=ClientMetaClass):
                 component_identifiers,
             ) in component_updates.items():
                 if component_identifiers is not None:
-                    if isinstance(
-                        component_identifiers, Sequence
-                    ) and not isinstance(component_identifiers, (str, bytes)):
-                        component_id_list = list(component_identifiers)
+                    if isinstance(component_identifiers, (str, UUID)):
+                        component_id_list: List[Union[str, UUID]] = [
+                            component_identifiers
+                        ]
                     else:
-                        component_id_list = [component_identifiers]
+                        component_id_list = list(component_identifiers)
 
                     components_dict[component_type] = [
                         self.get_stack_component(
@@ -2351,16 +2353,16 @@ class Client(metaclass=ClientMetaClass):
         id: UUIDFilterOption = None,
         created: DatetimeFilterOption = None,
         updated: DatetimeFilterOption = None,
-        user: UUIDFilterOption = None,
+        user: Optional[Union[str, UUID]] = None,
         reclaim_tolerance: Optional[
             Union[ResourceRequestReclaimTolerance, str]
         ] = None,
-        component_id: UUIDFilterOption = None,
-        step_run_id: UUIDFilterOption = None,
-        preemption_initiated_by_id: UUIDFilterOption = None,
+        component_id: Optional[Union[str, UUID]] = None,
+        step_run_id: Optional[Union[str, UUID]] = None,
+        preemption_initiated_by_id: Optional[Union[str, UUID]] = None,
         status: Optional[Union[ResourceRequestStatus, str]] = None,
-        pipeline_run_id: UUIDFilterOption = None,
-        pool_id: UUIDFilterOption = None,
+        pipeline_run_id: Optional[Union[str, UUID]] = None,
+        pool_id: Optional[Union[str, UUID]] = None,
         project: Optional[Union[str, UUID]] = None,
         hydrate: bool = False,
     ) -> Page[ResourceRequestResponse]:
@@ -4372,28 +4374,31 @@ class Client(metaclass=ClientMetaClass):
             else:
                 snapshot_ids = [str(snapshot_id)]
 
-        return self.zen_store.list_triggers(  # type: ignore[return-value]
-            triggers_filter_model=TriggerFilter(
-                project=project or self.active_project.id,
-                user=user,
-                id=id,
-                created=created,
-                updated=updated,
-                name=name,
-                active=active,
-                concurrency=concurrency,
-                is_archived=is_archived,
-                flavor=flavor,
-                type=TriggerType.SCHEDULE,
-                sort_by=sort_by,
-                page=page,
-                size=size,
-                logical_operator=logical_operator,
-                next_occurrence=next_occurrence,
-                pipeline_id=pipeline_ids,
-                snapshot_id=snapshot_ids,
+        return cast(
+            Page[ScheduleTriggerResponse],
+            self.zen_store.list_triggers(
+                triggers_filter_model=TriggerFilter(
+                    project=project or self.active_project.id,
+                    user=user,
+                    id=id,
+                    created=created,
+                    updated=updated,
+                    name=name,
+                    active=active,
+                    concurrency=concurrency,
+                    is_archived=is_archived,
+                    flavor=flavor,
+                    type=TriggerType.SCHEDULE,
+                    sort_by=sort_by,
+                    page=page,
+                    size=size,
+                    logical_operator=logical_operator,
+                    next_occurrence=next_occurrence,
+                    pipeline_id=pipeline_ids,
+                    snapshot_id=snapshot_ids,
+                ),
+                hydrate=hydrate,
             ),
-            hydrate=hydrate,
         )
 
     def create_platform_event_trigger(
@@ -4615,28 +4620,31 @@ class Client(metaclass=ClientMetaClass):
             else:
                 snapshot_ids = [str(snapshot_id)]
 
-        return self.zen_store.list_triggers(  # type: ignore[return-value]
-            triggers_filter_model=TriggerFilter(
-                project=project or self.active_project.id,
-                user=user,
-                id=id,
-                created=created,
-                updated=updated,
-                name=name,
-                active=active,
-                concurrency=concurrency,
-                is_archived=is_archived,
-                flavor=flavor,
-                type=TriggerType.PLATFORM_EVENT,
-                sort_by=sort_by,
-                page=page,
-                size=size,
-                logical_operator=logical_operator,
-                next_occurrence=None,
-                pipeline_id=pipeline_ids,
-                snapshot_id=snapshot_ids,
+        return cast(
+            Page[PlatformEventTriggerResponse],
+            self.zen_store.list_triggers(
+                triggers_filter_model=TriggerFilter(
+                    project=project or self.active_project.id,
+                    user=user,
+                    id=id,
+                    created=created,
+                    updated=updated,
+                    name=name,
+                    active=active,
+                    concurrency=concurrency,
+                    is_archived=is_archived,
+                    flavor=flavor,
+                    type=TriggerType.PLATFORM_EVENT,
+                    sort_by=sort_by,
+                    page=page,
+                    size=size,
+                    logical_operator=logical_operator,
+                    next_occurrence=None,
+                    pipeline_id=pipeline_ids,
+                    snapshot_id=snapshot_ids,
+                ),
+                hydrate=hydrate,
             ),
-            hydrate=hydrate,
         )
 
     def create_webhook_trigger(
@@ -4853,28 +4861,31 @@ class Client(metaclass=ClientMetaClass):
                 else [str(snapshot_id)]
             )
 
-        return self.zen_store.list_triggers(  # type: ignore[return-value]
-            triggers_filter_model=TriggerFilter(
-                project=project or self.active_project.id,
-                user=user,
-                id=id,
-                created=created,
-                updated=updated,
-                name=name,
-                active=active,
-                concurrency=concurrency,
-                is_archived=is_archived,
-                flavor=TriggerFlavor.WEBHOOK,
-                type=TriggerType.WEBHOOK,
-                sort_by=sort_by,
-                page=page,
-                size=size,
-                logical_operator=logical_operator,
-                webhook_id=webhook_id,
-                pipeline_id=pipeline_ids,
-                snapshot_id=snapshot_ids,
+        return cast(
+            Page[WebhookTriggerResponse],
+            self.zen_store.list_triggers(
+                triggers_filter_model=TriggerFilter(
+                    project=project or self.active_project.id,
+                    user=user,
+                    id=id,
+                    created=created,
+                    updated=updated,
+                    name=name,
+                    active=active,
+                    concurrency=concurrency,
+                    is_archived=is_archived,
+                    flavor=TriggerFlavor.WEBHOOK,
+                    type=TriggerType.WEBHOOK,
+                    sort_by=sort_by,
+                    page=page,
+                    size=size,
+                    logical_operator=logical_operator,
+                    webhook_id=webhook_id,
+                    pipeline_id=pipeline_ids,
+                    snapshot_id=snapshot_ids,
+                ),
+                hydrate=hydrate,
             ),
-            hydrate=hydrate,
         )
 
     def delete_trigger(self, trigger_id: UUID, soft: bool = True) -> None:
@@ -5725,7 +5736,7 @@ class Client(metaclass=ClientMetaClass):
         status: StringFilterOption = None,
         start_time: DatetimeFilterOption = None,
         end_time: DatetimeFilterOption = None,
-        project: UUIDFilterOption = None,
+        project: Optional[Union[str, UUID]] = None,
         user: UUIDFilterOption = None,
         hydrate: bool = False,
     ) -> Page[HookInvocationResponse]:
@@ -6010,7 +6021,7 @@ class Client(metaclass=ClientMetaClass):
             project=project,
             hydrate=hydrate,
         ):
-            return cll  # type: ignore[return-value]
+            return cll  # ty: ignore[invalid-explicit-return]
 
         artifact = self._get_entity_version_by_id_or_name_or_prefix(
             get_method=self.zen_store.get_artifact_version,
@@ -6100,11 +6111,12 @@ class Client(metaclass=ClientMetaClass):
         if name:
             artifact = name
 
-        if version:
+        version_filter: Optional[List[str]] = None
+        if version is not None:
             if isinstance(version, list):
-                version = [str(v) for v in version]
+                version_filter = [str(v) for v in version]
             else:
-                version = [str(version)]
+                version_filter = [str(version)]
 
         artifact_version_filter_model = ArtifactVersionFilter(
             sort_by=sort_by,
@@ -6115,7 +6127,7 @@ class Client(metaclass=ClientMetaClass):
             created=created,
             updated=updated,
             artifact=artifact,
-            version=version,
+            version=version_filter,
             version_number=version_number,
             artifact_store_id=artifact_store_id,
             type=type,
@@ -8205,7 +8217,7 @@ class Client(metaclass=ClientMetaClass):
                 hydrate=hydrate,
                 project=project,
             ):
-                return cll  # type: ignore[return-value]
+                return cll  # ty: ignore[invalid-explicit-return]
 
         return self._get_entity_by_id_or_name_or_prefix(
             get_method=self.zen_store.get_model,
@@ -8364,7 +8376,7 @@ class Client(metaclass=ClientMetaClass):
             project=project,
             hydrate=hydrate,
         ):
-            return cll  # type: ignore[return-value]
+            return cll  # ty: ignore[invalid-explicit-return]
 
         if model_version_name_or_number_or_id is None:
             model_version_name_or_number_or_id = ModelStages.LATEST
@@ -8564,12 +8576,18 @@ class Client(metaclass=ClientMetaClass):
             model_name_or_id = model.id
             project = project or model.project_id
         if not is_valid_uuid(version_name_or_id):
-            version_name_or_id = self.get_model_version(
+            model_version_id = self.get_model_version(
                 model_name_or_id, version_name_or_id, project=project
             ).id
+        else:
+            model_version_id = (
+                UUID(version_name_or_id)
+                if isinstance(version_name_or_id, str)
+                else version_name_or_id
+            )
 
         return self.zen_store.update_model_version(
-            model_version_id=version_name_or_id,  # type:ignore[arg-type]
+            model_version_id=model_version_id,
             model_version_update_model=ModelVersionUpdate(
                 stage=stage,
                 force=force,
@@ -8993,7 +9011,9 @@ class Client(metaclass=ClientMetaClass):
         """
         from zenml.utils.uuid_utils import is_valid_uuid, to_uuid
 
-        entity_label = get_method.__name__.replace("get_", "") + "s"
+        entity_label = (
+            get_method.__name__.replace("get_", "") + "s"  # ty: ignore[missing-attribute]
+        )
 
         # First interpret as full UUID
         if is_valid_uuid(name_id_or_prefix):
@@ -9058,7 +9078,9 @@ class Client(metaclass=ClientMetaClass):
     ) -> "AnyResponse":
         from zenml.utils.uuid_utils import is_valid_uuid, to_uuid
 
-        entity_label = get_method.__name__.replace("get_", "") + "s"
+        entity_label = (
+            get_method.__name__.replace("get_", "") + "s"  # ty: ignore[missing-attribute]
+        )
 
         if is_valid_uuid(name_id_or_prefix):
             if version:
@@ -9183,9 +9205,12 @@ class Client(metaclass=ClientMetaClass):
             return next(iter(matching_entities.values()))
 
         irregular_plurals = {"code_repository": "code_repositories"}
+        entity_name = get_method.__name__.replace(  # ty: ignore[missing-attribute]
+            "get_", ""
+        )
         entity_label = irregular_plurals.get(
-            get_method.__name__.replace("get_", ""),
-            get_method.__name__.replace("get_", "") + "s",
+            entity_name,
+            entity_name + "s",
         )
 
         prefix_description = (

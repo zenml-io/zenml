@@ -436,7 +436,7 @@ class ResourceSettings(BaseSettings):
             )
 
         if self.cpu_count is not None:
-            if self.cpu_count.is_integer():
+            if float(self.cpu_count).is_integer():
                 cpu_quantity = int(self.cpu_count)
                 cpu_unit = "CPU"
             else:

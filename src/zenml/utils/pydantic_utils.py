@@ -384,7 +384,7 @@ def validate_function_args(
     # rebuild the annotations dict from the resolved signature so that we use
     # the resolved type annotations, not any
     # PEP 563 / `from __future__ import annotations` strings.
-    f.__signature__ = signature  # type: ignore[attr-defined]
+    f.__signature__ = signature  # ty: ignore[missing-attribute]
     f.__annotations__ = {
         name: parameter.annotation
         for name, parameter in signature.parameters.items()

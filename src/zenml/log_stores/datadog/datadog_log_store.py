@@ -294,17 +294,18 @@ class DatadogLogStore(OtelLogStore):
             )
         descending = direction == "newest"
 
+        page: Dict[str, Any] = {"limit": limit}
+        if cursor is not None:
+            page["cursor"] = cursor.token
         body: Dict[str, Any] = {
             "filter": {
                 "query": self._build_query(logs_model, filters),
                 "from": filters.since.isoformat(),
                 "to": filters.until.isoformat(),
             },
-            "page": {"limit": limit},
+            "page": page,
             "sort": "-timestamp" if descending else "timestamp",
         }
-        if cursor is not None:
-            body["page"]["cursor"] = cursor.token
 
         events, native_cursor = self._search(body)
         entries = [

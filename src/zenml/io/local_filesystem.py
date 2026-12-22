@@ -112,7 +112,7 @@ class LocalFilesystem(BaseFilesystem):
         Returns:
             List[PathType]: The paths that match the glob pattern.
         """
-        return glob.glob(pattern)  # type: ignore[type-var]
+        return glob.glob(pattern)  # ty: ignore[invalid-argument-type]
 
     @staticmethod
     def isdir(path: PathType) -> bool:
@@ -136,7 +136,7 @@ class LocalFilesystem(BaseFilesystem):
         Returns:
             List[PathType]: The list of files under the given directory.
         """
-        return os.listdir(path)  # type:ignore[return-value]
+        return os.listdir(path)  # ty: ignore[invalid-explicit-return]
 
     @staticmethod
     def makedirs(path: PathType) -> None:
@@ -238,8 +238,10 @@ class LocalFilesystem(BaseFilesystem):
             current directory and a list of files inside the current
             directory.
         """
-        yield from os.walk(  # type: ignore[type-var, misc]
-            top, topdown=topdown, onerror=onerror
+        yield from os.walk(
+            top,  # ty: ignore[invalid-argument-type]
+            topdown=topdown,
+            onerror=onerror,
         )
 
 

@@ -348,8 +348,8 @@ class BaseDeploymentAppRunner(ABC):
         )
 
         def _invoke_endpoint(
-            request: PipelineInvokeRequest,  # type: ignore[valid-type]
-        ) -> PipelineInvokeResponse:  # type: ignore[valid-type]
+            request: PipelineInvokeRequest,  # ty: ignore[invalid-type-form]
+        ) -> PipelineInvokeResponse:  # ty: ignore[invalid-type-form]
             return self.service.execute_pipeline(request)
 
         return _invoke_endpoint
@@ -366,7 +366,7 @@ class BaseDeploymentAppRunner(ABC):
         PipelineInvokeRequest, _ = self.service.get_pipeline_invoke_models()
 
         def _submit_endpoint(
-            request: PipelineInvokeRequest,  # type: ignore[valid-type]
+            request: PipelineInvokeRequest,  # ty: ignore[invalid-type-form]
         ) -> BaseDeploymentSubmitResponse:
             placeholder_run, deployment_snapshot = (
                 self.service.prepare_pipeline_run(request)

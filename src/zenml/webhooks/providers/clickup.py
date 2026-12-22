@@ -675,7 +675,7 @@ class ClickUpWebhookProvider(BaseWebhookProvider):
             return None
         if semantic_cls is ClickUpTaskStatusUpdatedEvent:
             return ClickUpTaskStatusUpdatedEvent(
-                type=event_type,
+                type=ClickUpWebhookEvent.TASK_STATUS_UPDATED,
                 task_id=_id_string(payload, "task_id"),
                 list_id=list_id,
                 space_id=space_id,

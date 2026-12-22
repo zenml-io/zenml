@@ -72,7 +72,7 @@ def get_active_notebook_cell_code() -> Optional[str]:
     """
     cell_code = None
     try:
-        ipython = get_ipython()  # type: ignore[name-defined]
+        ipython = get_ipython()  # ty: ignore[unresolved-reference]
         cell_code = ipython.get_parent()["content"]["code"]
     except (NameError, KeyError) as e:
         logger.warning("Unable to extract cell code: %s.", str(e))

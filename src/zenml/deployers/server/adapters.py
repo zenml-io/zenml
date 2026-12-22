@@ -114,14 +114,14 @@ class EndpointAdapter(ABC):
                     )
                     if not callable(inner_handler):
                         raise ValueError(
-                            f"Builder function {handler.__name__} must "
+                            f"Builder function {handler.__name__} must "  # ty: ignore[missing-union-attribute]
                             f"return a callable, got {type(inner_handler)}"
                         )
                     return inner_handler
                 except TypeError as e:
                     raise RuntimeError(
                         f"Failed to call builder function "
-                        f"{handler.__name__}: {e}"
+                        f"{handler.__name__}: {e}"  # ty: ignore[missing-union-attribute]
                     ) from e
 
             # Type 1: Direct endpoint function

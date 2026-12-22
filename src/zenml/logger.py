@@ -900,7 +900,7 @@ class ZenMLLoggingHandler(logging.Handler):
         LoggingContext.dispatch(record)
 
 
-class ZenMLConsoleHandler(logging.StreamHandler):  # type: ignore[type-arg]
+class ZenMLConsoleHandler(logging.StreamHandler):  # ty: ignore[missing-type-argument]
     """Console handler owned by the ZenML logging setup.
 
     Default stream is ``_ZenMLStdoutStream()`` which writes

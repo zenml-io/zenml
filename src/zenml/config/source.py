@@ -34,7 +34,7 @@ from typing_extensions import Annotated
 from zenml.logger import get_logger
 
 if TYPE_CHECKING:
-    AnyClassMethod = classmethod[Any]  # type: ignore[type-arg]
+    AnyClassMethod = classmethod[Any, ..., Any]
 
 logger = get_logger(__name__)
 
