@@ -82,7 +82,9 @@ class LocalArtifactStoreConfig(BaseArtifactStoreConfig):
         return True
 
 
-class LocalArtifactStore(LocalFilesystem, BaseArtifactStore):
+# LocalFilesystem defines `@staticmethod` filesystem methods that satisfy
+# BaseArtifactStore's instance-method ABC at runtime without binding `self`.
+class LocalArtifactStore(LocalFilesystem, BaseArtifactStore):  # ty: ignore[incompatible-method-override]
     """Artifact Store for local artifacts.
 
     All methods are inherited from the default `LocalFilesystem`.

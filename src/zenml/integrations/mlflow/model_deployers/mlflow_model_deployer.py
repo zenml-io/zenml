@@ -98,7 +98,7 @@ class MLFlowModelDeployer(BaseModelDeployer):
         return self._service_path
 
     @staticmethod
-    def get_model_server_info(  # type: ignore[override]
+    def get_model_server_info(  # ty: ignore[incompatible-method-override]
         service_instance: "MLFlowDeploymentService",
     ) -> Dict[str, Optional[str]]:
         """Return implementation specific information relevant to the user.

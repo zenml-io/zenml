@@ -229,7 +229,7 @@ class HuggingFaceModelDeployer(BaseModelDeployer):
         )
 
     @staticmethod
-    def get_model_server_info(  # type: ignore[override]
+    def get_model_server_info(  # ty: ignore[incompatible-method-override]
         service_instance: "HuggingFaceDeploymentService",
     ) -> Dict[str, Optional[str]]:
         """Return implementation specific information that might be relevant to the user.

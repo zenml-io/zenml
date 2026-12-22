@@ -332,7 +332,7 @@ def get_pod(
             api_request_timeout=api_request_timeout,
             max_retries=max_retries,
         )(name=pod_name, namespace=namespace)
-    except k8s_client.rest.ApiException as e:
+    except ApiException as e:
         if e.status == 404:
             return None
         raise RuntimeError from e
@@ -381,7 +381,7 @@ def delete_pod(
         max_retries: The maximum number of API request retries.
 
     Raises:
-        k8s_client.rest.ApiException: If the pod deletion failed for any
+        ApiException: If the pod deletion failed for any
             reason other than the pod not being found.
     """
     try:
@@ -394,7 +394,7 @@ def delete_pod(
             namespace=namespace,
             propagation_policy="Foreground",
         )
-    except k8s_client.rest.ApiException as e:
+    except ApiException as e:
         if e.status != 404:
             raise
 

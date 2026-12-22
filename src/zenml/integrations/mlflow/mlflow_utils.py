@@ -13,12 +13,18 @@
 #  permissions and limitations under the License.
 """Implementation of utils specific to the MLflow integration."""
 
+from typing import TYPE_CHECKING
+
 import mlflow
+import mlflow.version
 from mlflow.entities import Run
 from packaging import version
 
 from zenml.client import Client
 from zenml.logger import get_logger
+
+if TYPE_CHECKING:
+    from mlflow.entities.model_registry import ModelVersion
 
 logger = get_logger(__name__)
 
@@ -35,7 +41,7 @@ def is_mlflow_3x() -> bool:
 
 
 def get_model_uri_from_version(
-    mlflow_model_version: "mlflow.entities.model_registry.ModelVersion",
+    mlflow_model_version: "ModelVersion",
 ) -> str:
     """Get the model URI from an MLflow model version.
 

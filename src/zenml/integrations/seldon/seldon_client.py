@@ -21,6 +21,7 @@ from typing import Any, Dict, Generator, List, Literal, Optional
 
 from kubernetes import client as k8s_client
 from kubernetes import config as k8s_config
+from kubernetes.client.rest import ApiException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from zenml.logger import get_logger
@@ -648,7 +649,7 @@ class SeldonClient:
                 )
             )
             logger.debug("Seldon Core API response: %s", response)
-        except k8s_client.rest.ApiException as e:
+        except ApiException as e:
             logger.error(
                 "Exception when creating SeldonDeployment resource: %s", str(e)
             )
@@ -712,7 +713,7 @@ class SeldonClient:
                 )
             )
             logger.debug("Seldon Core API response: %s", response)
-        except k8s_client.rest.ApiException as e:
+        except ApiException as e:
             logger.error(
                 "Exception when deleting SeldonDeployment resource %s: %s",
                 name,
@@ -777,7 +778,7 @@ class SeldonClient:
                 _request_timeout=poll_timeout or None,
             )
             logger.debug("Seldon Core API response: %s", response)
-        except k8s_client.rest.ApiException as e:
+        except ApiException as e:
             logger.error(
                 "Exception when updating SeldonDeployment resource: %s", str(e)
             )
@@ -839,7 +840,7 @@ class SeldonClient:
                 )
             return deployment
 
-        except k8s_client.rest.ApiException as e:
+        except ApiException as e:
             if e.status == 404:
                 raise SeldonDeploymentNotFoundError(
                     f"SeldonDeployment resource not found: {name}"
@@ -916,7 +917,7 @@ class SeldonClient:
                         str(item),
                     )
             return deployments
-        except k8s_client.rest.ApiException as e:
+        except ApiException as e:
             logger.error(
                 "Exception when searching SeldonDeployment resources with "
                 "label selector '%s' and field selector '%s': %s",
@@ -992,7 +993,7 @@ class SeldonClient:
                 tail_lines=tail,
                 _preload_content=False,
             )
-        except k8s_client.rest.ApiException as e:
+        except ApiException as e:
             logger.error(
                 "Exception when fetching logs for SeldonDeployment resource "
                 "%s: %s",
@@ -1030,7 +1031,7 @@ class SeldonClient:
         Raises:
             SeldonClientError: if an unknown error occurs during the creation of
                 the secret.
-            k8s_client.rest.ApiException: unexpected error.
+            ApiException: unexpected error.
         """
         try:
             logger.debug(f"Creating Secret resource: {name}")
@@ -1065,7 +1066,7 @@ class SeldonClient:
                     namespace=self._namespace,
                     body=secret,
                 )
-            except k8s_client.rest.ApiException as e:
+            except ApiException as e:
                 if e.status != 404:
                     # if an error other than 404 is raised here, treat it
                     # as an unexpected error
@@ -1075,7 +1076,7 @@ class SeldonClient:
                     body=secret,
                 )
             logger.debug("Kubernetes API response: %s", response)
-        except k8s_client.rest.ApiException as e:
+        except ApiException as e:
             logger.error("Exception when creating Secret resource: %s", str(e))
             raise SeldonClientError(
                 "Exception when creating Secret resource"
@@ -1102,7 +1103,7 @@ class SeldonClient:
                 namespace=self._namespace,
             )
             logger.debug("Kubernetes API response: %s", response)
-        except k8s_client.rest.ApiException as e:
+        except ApiException as e:
             if e.status == 404:
                 # the secret is no longer present, nothing to do
                 return

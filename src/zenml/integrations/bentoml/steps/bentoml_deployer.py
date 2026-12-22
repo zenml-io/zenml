@@ -13,7 +13,7 @@
 #  permissions and limitations under the License.
 """Implementation of the BentoML model deployer pipeline step."""
 
-from typing import List, Optional, Tuple, cast
+from typing import Any, Dict, List, Optional, Tuple, cast
 
 import bentoml
 from bentoml._internal.bento import bento
@@ -124,7 +124,7 @@ def bentoml_model_deployer_step(
     def create_deployment_config(
         deployment_type: BentoMLDeploymentType,
     ) -> Tuple[ServiceConfig, ServiceType]:
-        common_config = {
+        common_config: Dict[str, Any] = {
             "model_name": model_name,
             "bento_tag": str(bento.tag),
             "model_uri": bento.info.labels.get("model_uri"),
@@ -141,7 +141,7 @@ def bentoml_model_deployer_step(
         if deployment_type == BentoMLDeploymentType.CONTAINER:
             return BentoMLContainerDeploymentConfig(
                 **common_config,
-                image=image,
+                image=image or "",
                 image_tag=image_tag,
                 platform=platform,
             ), BentoMLContainerDeploymentService.SERVICE_TYPE
