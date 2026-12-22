@@ -266,6 +266,20 @@ def _custom_json_converter(obj: Any) -> Any:
     return obj
 
 
+def _restore_set_element(value: Any) -> Any:
+    """Restore tuples encoded as JSON arrays within a set element.
+
+    Args:
+        value: A deserialized set element or one of its nested values.
+
+    Returns:
+        The value with nested lists restored to tuples.
+    """
+    if isinstance(value, (list, tuple)):
+        return tuple(_restore_set_element(item) for item in value)
+    return value
+
+
 def find_type_by_str(type_str: str) -> Type[Any]:
     """Get a Python type, given its string representation.
 
@@ -428,7 +442,7 @@ class BuiltInContainerMaterializer(BaseMaterializer):
         if issubclass(data_type, tuple) and not isinstance(outputs, tuple):
             return data_type(outputs)
         if issubclass(data_type, set) and not isinstance(outputs, set):
-            return data_type(outputs)
+            return data_type(_restore_set_element(item) for item in outputs)
         return outputs
 
     def save(self, data: Any) -> None:
