@@ -50,8 +50,12 @@ from zenml.zen_server.utils import (
 )
 
 AnyRequest = TypeVar("AnyRequest", bound=BaseRequest)
-AnyResponse = TypeVar("AnyResponse", bound=BaseIdentifiedResponse)  # type: ignore[type-arg]
-AnyOtherResponse = TypeVar("AnyOtherResponse", bound=BaseIdentifiedResponse)  # type: ignore[type-arg]
+AnyResponse = TypeVar(
+    "AnyResponse", bound=BaseIdentifiedResponse[Any, Any, Any]
+)
+AnyOtherResponse = TypeVar(
+    "AnyOtherResponse", bound=BaseIdentifiedResponse[Any, Any, Any]
+)
 AnyFilter = TypeVar("AnyFilter", bound=BaseFilter)
 AnyUpdate = TypeVar("AnyUpdate", bound=BaseUpdate)
 UUIDOrStr = TypeVar("UUIDOrStr", UUID, Union[UUID, str])

@@ -511,5 +511,5 @@ def get_resources_based_on_service_connector_info(
         )
 
     return get_resources_options_from_resource_model_for_full_stack(
-        connector_details=connector_info or connector_uuid  # type: ignore[arg-type]
+        connector_details=connector_info or connector_uuid  # ty: ignore[invalid-argument-type]
     )

@@ -681,7 +681,7 @@ def handle_endpoint_errors(
         try:
             return func(*args, **kwargs)
         except OAuthError as error:
-            return JSONResponse(  # type: ignore[return-value]
+            return JSONResponse(  # ty: ignore[invalid-explicit-return]
                 status_code=error.status_code,
                 content=error.to_dict(),
             )
@@ -714,7 +714,7 @@ def async_handle_endpoint_errors(
         try:
             return await func(*args, **kwargs)
         except OAuthError as error:
-            return JSONResponse(  # type: ignore[return-value]
+            return JSONResponse(  # ty: ignore[invalid-explicit-return]
                 status_code=error.status_code,
                 content=error.to_dict(),
             )
@@ -835,7 +835,7 @@ def make_dependable(cls: Type[BaseModel]) -> Callable[..., Any]:
                 annotation=params[qp].annotation,
             )
 
-    init_cls_and_handle_errors.__signature__ = inspect.Signature(  # type: ignore[attr-defined]
+    init_cls_and_handle_errors.__signature__ = inspect.Signature(  # ty: ignore[missing-attribute]
         parameters=[v for v in params.values()]
     )
 

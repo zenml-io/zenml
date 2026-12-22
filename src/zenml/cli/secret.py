@@ -95,7 +95,7 @@ def create_secret(
         values: Secret key-value pairs to be passed as JSON or YAML.
         args: The arguments to pass to the secret.
     """
-    name, parsed_args = parse_name_and_extra_arguments(  # type: ignore[assignment]
+    name, parsed_args = parse_name_and_extra_arguments(  # ty: ignore[invalid-assignment]
         list(args) + [name], expand_args=True
     )
     if values:

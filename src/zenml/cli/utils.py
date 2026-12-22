@@ -146,7 +146,7 @@ OutputFormat = Literal["table", "json", "yaml", "csv", "tsv"]
 MAX_ARGUMENT_VALUE_SIZE = 10240
 
 
-T = TypeVar("T", bound=BaseIdentifiedResponse)  # type: ignore[type-arg]
+T = TypeVar("T", bound=BaseIdentifiedResponse[Any, Any, Any])
 
 
 def title(text: str) -> None:
@@ -549,7 +549,7 @@ def print_stack_configuration(
             )
 
     rich_table.columns[0]._cells = [
-        component.upper()  # type: ignore[union-attr]
+        component.upper()  # ty: ignore[missing-union-attribute]
         for component in rich_table.columns[0]._cells
     ]
     console.print(rich_table)
@@ -1314,7 +1314,7 @@ def pretty_print_model_version_details(
         rich_table.add_row(*[str(elem) for elem in item])
 
     rich_table.columns[0]._cells = [
-        component.upper()  # type: ignore[union-attr]
+        component.upper()  # ty: ignore[missing-union-attribute]
         for component in rich_table.columns[0]._cells
     ]
     console.print(rich_table)
@@ -1360,7 +1360,7 @@ def print_served_model_configuration(
         rich_table.add_row(*[str(elem) for elem in item])
 
     rich_table.columns[0]._cells = [
-        component.upper()  # type: ignore[union-attr]
+        component.upper()  # ty: ignore[missing-union-attribute]
         for component in rich_table.columns[0]._cells
     ]
     console.print(rich_table)

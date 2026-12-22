@@ -591,7 +591,7 @@ def _prompt_email(event_source: AnalyticsEventSource) -> bool:
     type=bool,
 )
 def info(
-    packages: Tuple[str],
+    packages: Tuple[str, ...],
     all: bool = False,
     file: str = "",
     stack: bool = False,

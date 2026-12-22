@@ -141,7 +141,7 @@ class ZenMLCLI(click.Group):
                     "[dim cyan]Available ZenML Commands (grouped)[/dim cyan]"
                 )
                 with formatter.section(colored_section_title):
-                    formatter.write_dl(rows)  # type: ignore[arg-type]
+                    formatter.write_dl(rows)  # ty: ignore[invalid-argument-type]
 
 
 @click.group(cls=ZenMLCLI)

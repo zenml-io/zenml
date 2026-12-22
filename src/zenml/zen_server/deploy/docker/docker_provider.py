@@ -27,9 +27,6 @@ from zenml.services import (
     ContainerServiceEndpointConfig,
     HTTPEndpointHealthMonitor,
     HTTPEndpointHealthMonitorConfig,
-    ServiceConfig,
-    ServiceEndpointConfig,
-    ServiceEndpointHealthMonitorConfig,
     ServiceEndpointProtocol,
 )
 from zenml.zen_server.deploy.base_provider import BaseServerProvider
@@ -58,9 +55,9 @@ class DockerServerProvider(BaseServerProvider):
         cls,
         server_config: LocalServerDeploymentConfig,
     ) -> Tuple[
-        ServiceConfig,
-        ServiceEndpointConfig,
-        ServiceEndpointHealthMonitorConfig,
+        DockerZenServerConfig,
+        ContainerServiceEndpointConfig,
+        HTTPEndpointHealthMonitorConfig,
     ]:
         """Construct the service configuration from a server deployment configuration.
 

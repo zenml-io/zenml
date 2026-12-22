@@ -295,7 +295,7 @@ async def infer_source_context(request: Request, call_next: Any) -> Any:
         )
         s = request.headers.get(
             source_context.name,
-            default=default_source,
+            default_source,
         )
         source_context.set(SourceContextTypes(s))
     except Exception as e:
@@ -333,7 +333,7 @@ async def set_secure_headers(request: Request, call_next: Any) -> Any:
     if request_path.startswith("/docs") or request_path.startswith("/redoc"):
         return response
 
-    await secure_headers().set_headers_async(response)
+    await secure_headers().set_headers_async(response)  # ty: ignore[invalid-argument-type]
     return response
 
 

@@ -1034,7 +1034,10 @@ def list_service_connectors(
             if active_connector.id not in {c.id for c in connectors.items}:
                 connectors.items.append(active_connector)
 
-        connectors.items.sort(key=lambda c: c.id not in active_connector_ids)
+        active_connector_id_set = set(active_connector_ids)
+        connectors.items.sort(
+            key=lambda c: c.id not in active_connector_id_set
+        )
     else:
         active_connector_ids = None
 

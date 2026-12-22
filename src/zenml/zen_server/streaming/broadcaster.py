@@ -19,6 +19,7 @@ import uuid
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import (
+    Any,
     AsyncGenerator,
     Dict,
     Iterator,
@@ -111,8 +112,8 @@ class _Session:
     # the idle-grace window so a re-subscribe can restart from here
     # without re-probing the broker for `latest_id`.
     cursor: Optional[str] = None
-    reader_task: Optional[asyncio.Task] = None  # type: ignore[type-arg]
-    close_task: Optional[asyncio.Task] = None  # type: ignore[type-arg]
+    reader_task: Optional[asyncio.Task[Any]] = None
+    close_task: Optional[asyncio.Task[Any]] = None
     closed: asyncio.Event = field(default_factory=asyncio.Event)
     last_gap_at: float = 0.0
     ended: bool = False

@@ -160,7 +160,7 @@ services:
         Raises:
             RuntimeError: If the deployment could not be started.
         """
-        from compose.cli.main import (  # type: ignore
+        from compose.cli.main import (
             TopLevelCommand,
             project_from_options,
         )

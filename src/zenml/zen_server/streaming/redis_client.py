@@ -123,7 +123,7 @@ async def is_cluster(settings: RedisSettings) -> bool:
             return False
     finally:
         try:
-            await probe.aclose()  # type: ignore[attr-defined]
+            await probe.aclose()  # ty: ignore[missing-attribute]
         except Exception:
             pass
 
@@ -158,7 +158,7 @@ async def create_redis_client(settings: RedisSettings) -> REDIS_CLIENT:
         try:
             # redis-py's RedisCluster stubs omit .ping() as of 7.4.
             ok = await asyncio.wait_for(
-                client.ping(),  # type: ignore[union-attr]
+                client.ping(),  # ty: ignore[missing-union-attribute]
                 timeout=settings.healthcheck_timeout,
             )
         except asyncio.TimeoutError as exc:

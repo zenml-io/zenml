@@ -949,9 +949,7 @@ def snapshot_request_from_source_snapshot(
         client_version=zenml_version,
         server_version=zenml_version,
         stack=source_snapshot.stack.id,
-        pipeline=source_snapshot.pipeline.id
-        if source_snapshot.pipeline
-        else None,
+        pipeline=source_snapshot.pipeline.id,
         build=source_snapshot.build.id,
         schedule=None,
         code_reference=code_reference_request,

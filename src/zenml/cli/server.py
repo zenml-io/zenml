@@ -118,7 +118,8 @@ def up(
 
     # Calling the `zenml login` command
     cli_utils.declare("Calling `zenml login --local`...")
-    login.callback(  # type: ignore[misc]
+    assert login.callback is not None
+    login.callback(
         local=True,
         docker=docker,
         ip_address=ip_address,
@@ -177,9 +178,8 @@ def down() -> None:
 
     # Calling the `zenml logout` command
     cli_utils.declare("Calling `zenml logout --local`...")
-    logout.callback(  # type: ignore[misc]
-        local=True
-    )
+    assert logout.callback is not None
+    logout.callback(local=True)
 
 
 @cli.command(
@@ -415,7 +415,8 @@ def connect(
 
     # Calling the `zenml login` command
     cli_utils.declare("Calling `zenml login`...")
-    login.callback(  # type: ignore[misc]
+    assert login.callback is not None
+    login.callback(
         server=url,
         api_key=api_key,
         no_verify_ssl=no_verify_ssl,
@@ -439,7 +440,8 @@ def disconnect_server() -> None:
 
     # Calling the `zenml logout` command
     cli_utils.declare("Calling `zenml logout`...")
-    logout.callback()  # type: ignore[misc]
+    assert logout.callback is not None
+    logout.callback()
 
 
 @cli.command("logs", help="Show the logs for the local ZenML server.")
@@ -733,10 +735,10 @@ def server_list(
             s for s in all_servers if s.url == current_store_config.url
         ]
 
-    cli_utils.print_pydantic_models(  # type: ignore[type-var]
-        all_servers,
+    cli_utils.print_pydantic_models(
+        all_servers,  # ty: ignore[invalid-argument-type]
         columns=columns,
-        active_models=current_server,
+        active_models=current_server,  # ty: ignore[invalid-argument-type]
         show_active=True,
         column_aliases={
             "server_id_hyperlink": "server_id",
