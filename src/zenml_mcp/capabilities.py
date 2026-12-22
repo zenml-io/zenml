@@ -15,14 +15,35 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
-from packaging.version import InvalidVersion, Version
-
 _PRO_CLOUD_URL = "https://cloud.zenml.io"
+_PEP440_RE = re.compile(
+    r"^v?(?:(?P<epoch>\d+)!)?"
+    r"(?P<release>\d+(?:\.\d+)*)"
+    r"(?:[._-]?(?P<pre_l>alpha|beta|preview|pre|rc|a|b|c)[._-]?(?P<pre_n>\d*))?"
+    r"(?:(?:-(?P<post_n1>\d+))|(?:[._-]?(?:post|rev|r)[._-]?(?P<post_n2>\d*)))?"
+    r"(?:[._-]?dev[._-]?(?P<dev_n>\d*))?"
+    r"(?:\+[a-z0-9]+(?:[._-][a-z0-9]+)*)?$",
+    re.IGNORECASE,
+)
+_PRE_RANK = {
+    "a": 0,
+    "alpha": 0,
+    "b": 1,
+    "beta": 1,
+    "c": 2,
+    "rc": 2,
+    "pre": 2,
+    "preview": 2,
+}
+_VersionKey = tuple[
+    int, tuple[int, ...], tuple[int, int], tuple[int, int], tuple[int, int]
+]
 
 
 def safe_http_url(url: object, *, allow_query: bool = False) -> str | None:
@@ -76,24 +97,47 @@ def _origin(url: str) -> str | None:
     return None
 
 
-def _parse_version(version: str | None) -> Version | None:
-    """Parse a PEP 440 version string for comparison.
+def _parse_version(version: str | None) -> _VersionKey | None:
+    """Parse a PEP 440 version string into a comparable sort key.
+
+    Uses only the Python standard library so `zenml_mcp` preserves its
+    dependency boundary without importing ZenML core or `packaging`.
 
     Args:
         version: Version string, or None.
 
     Returns:
-        Parsed `Version`, or None when absent or unparseable.
+        Comparable PEP 440 sort key, or None when absent or unparsable.
     """
     if not version:
         return None
     cleaned = version.strip()
     if not cleaned:
         return None
-    try:
-        return Version(cleaned)
-    except InvalidVersion:
+    match = _PEP440_RE.fullmatch(cleaned)
+    if match is None:
         return None
+    epoch = int(match.group("epoch") or 0)
+    release = [int(part) for part in match.group("release").split(".")]
+    while len(release) > 1 and release[-1] == 0:
+        release.pop()
+    pre_l = match.group("pre_l")
+    post_raw = match.group("post_n1")
+    if post_raw is None:
+        post_raw = match.group("post_n2")
+    dev_raw = match.group("dev_n")
+    has_post = post_raw is not None
+    has_dev = dev_raw is not None
+
+    if pre_l is None and not has_post and has_dev:
+        pre_key = (-1, 0)
+    elif pre_l is None:
+        pre_key = (3, 0)
+    else:
+        pre_key = (_PRE_RANK[pre_l.lower()], int(match.group("pre_n") or 0))
+    post_key = (1, int(post_raw or 0)) if has_post else (-1, 0)
+    dev_key = (0, int(dev_raw or 0)) if has_dev else (1, 0)
+    return (epoch, tuple(release), pre_key, post_key, dev_key)
 
 
 def parse_features(raw: object) -> tuple[frozenset[str], bool]:

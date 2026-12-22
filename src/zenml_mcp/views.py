@@ -311,7 +311,14 @@ class _AppSpec:
 
 
 def _capabilities_from_info(info: Any) -> ServerCapabilities:
-    """Convert `common.ServerInfo` into `ServerCapabilities`."""
+    """Convert `common.ServerInfo` into `ServerCapabilities`.
+
+    Args:
+        info: Cached server info returned by `server_info(...)`.
+
+    Returns:
+        Normalized server capabilities.
+    """
     return ServerCapabilities.from_server_info(
         {
             "deployment_type": "cloud" if info.is_pro else "other",
@@ -329,7 +336,14 @@ def _capabilities_from_info(info: Any) -> ServerCapabilities:
 
 
 async def _app_context(call: ZenMLCall | None) -> dict[str, Any]:
-    """Build the shared `context` envelope for a ZenML MCP App opener call."""
+    """Build the shared `context` envelope for a ZenML MCP App opener call.
+
+    Args:
+        call: Current MCP tool call context, or None outside a call.
+
+    Returns:
+        JSON-serializable capability `context` dict.
+    """
     if call is None:
         return ServerCapabilities().context_envelope(access_level="full")
     capabilities = call.capabilities
@@ -349,7 +363,15 @@ async def _app_context(call: ZenMLCall | None) -> dict[str, Any]:
 
 
 def _open_result(text: str, context: dict[str, Any]) -> CallToolResult:
-    """Return a view opener result carrying plain text and structured context."""
+    """Return a view opener result carrying plain text and structured context.
+
+    Args:
+        text: Fallback text for hosts without MCP Apps.
+        context: Shared capability `context` dict.
+
+    Returns:
+        `CallToolResult` with text content and `structured_content["context"]`.
+    """
     return CallToolResult(
         content=[TextContent(type="text", text=text)],
         structured_content={"context": context},
@@ -357,7 +379,14 @@ def _open_result(text: str, context: dict[str, Any]) -> CallToolResult:
 
 
 async def list_apps(call: ZenMLCall | None = None) -> str:
-    """List available MCP Apps provided by this server."""  # noqa: DOC101, DOC201
+    """List available MCP Apps provided by this server.
+
+    Args:
+        call: Current MCP call context carrying server capabilities, if any.
+
+    Returns:
+        JSON string listing the supported MCP Apps.
+    """
     apps = []
     for app in _APPS:
         if call is not None and call.available_capabilities:
