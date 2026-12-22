@@ -29,6 +29,7 @@ from zenml_mcp import views
 VIEWS = {
     "zenml_open_dag_inspector": views.DAG_INSPECTOR_UI_URI,
     "zenml_open_stack_explorer": views.STACK_EXPLORER_UI_URI,
+    "zenml_open_model_control_plane": views.MODEL_CONTROL_PLANE_UI_URI,
 }
 VIEW_HOST = Path(__file__).with_name("view_host.mjs")
 RUN = "4b1f2c3d-0000-4000-8000-000000000001"
