@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import functools
 import inspect
 import json
@@ -25,8 +26,11 @@ from typing import Any
 
 import httpx
 from mcp.server import MCPServer
+from mcp.server.apps import Apps
+from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 
 from zenml_mcp.call import ZenMLCall
+from zenml_mcp.capabilities import ServerCapabilities, is_supported
 from zenml_mcp.client import (
     ZenMLRestClient,
     ZenMLRestError,
@@ -155,23 +159,73 @@ def _listed(
     return run
 
 
-def build_server(call: ZenMLCall) -> MCPServer:
-    """A server that runs every tool, resource and prompt with `call`.
+async def _advertise_apps_on_initialize(
+    ctx: ServerRequestContext[Any, Any], call_next: CallNext
+) -> HandlerResult:
+    """Restore Apps extension capability on legacy initialize responses.
+
+    MCP 2.3.0 drops `extensions` when serializing legacy `initialize` results;
+    restoring `io.modelcontextprotocol/ui` here matches `zenml-labs-mcp`.
+
+    Args:
+        ctx: Incoming MCP request context.
+        call_next: Next middleware handler.
+
+    Returns:
+        Handler result with Apps advertised on `initialize`.
+    """
+    result = await call_next(ctx)
+    if ctx.method == "initialize" and isinstance(result, dict):
+        caps = result.get("capabilities")
+        if isinstance(caps, dict):
+            caps.setdefault("extensions", {}).setdefault(Apps.identifier, {})
+    return result
+
+
+def build_server(
+    call: ZenMLCall,
+    *,
+    capabilities: ServerCapabilities | None = None,
+) -> MCPServer:
+    """A server that runs every supported tool, resource and prompt with `call`.
 
     With `call.read_only`, it offers only the tools that change nothing.
+    When `capabilities` (or `call.capabilities`) is provided, tools, resources,
+    `ui://` views, and `resource://zenml_server/apps` are filtered through the
+    same capability predicate so listings never drift.
 
     Args:
         call: The client every tool uses, and the server's decisions.
+        capabilities: Connected ZenML server capabilities, or None when
+            unknown.
 
     Returns:
         The server, ready to run.
     """
-    server = MCPServer(name="zenml", instructions=INSTRUCTIONS)
+    effective_capabilities = (
+        capabilities if capabilities is not None else call.capabilities
+    )
+    effective_call = (
+        dataclasses.replace(call, capabilities=effective_capabilities)
+        if effective_capabilities is not call.capabilities
+        else call
+    )
+    server = MCPServer(
+        name="zenml",
+        instructions=INSTRUCTIONS,
+        extensions=[Apps()],
+    )
+    server.middleware.append(_advertise_apps_on_initialize)
     for spec in TOOL_SPECS:
-        if call.read_only and spec.annotations.read_only_hint is not True:
+        if (
+            effective_call.read_only
+            and spec.annotations.read_only_hint is not True
+        ):
+            continue
+        if not is_supported(spec.capability, effective_capabilities):
             continue
         server.add_tool(
-            _tool(spec, call),
+            _tool(spec, effective_call),
             name=spec.name,
             description=spec.description,
             annotations=spec.annotations,
@@ -180,7 +234,9 @@ def build_server(call: ZenMLCall) -> MCPServer:
         )
     _refuse_unknown_arguments(server)
     for content in CONTENT_SPECS:
-        read = _content(content, call)
+        if not is_supported(content.capability, effective_capabilities):
+            continue
+        read = _content(content, effective_call)
         if content.kind == "prompt":
             server.prompt(**content.options)(read)
         else:

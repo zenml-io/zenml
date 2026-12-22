@@ -33,14 +33,27 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from typing import Any
 
+from mcp.types import CallToolResult, TextContent
+
 from zenml_mcp.call import ZenMLCall
-from zenml_mcp.client import ZenMLBadRequest
-from zenml_mcp.common import ZENML_READ, default_project_id
-from zenml_mcp.registry import Tools
+from zenml_mcp.capabilities import (
+    CapabilityRequirement,
+    ServerCapabilities,
+    is_supported,
+    is_supported_for_any,
+)
+from zenml_mcp.client import ZenMLBadRequest, ZenMLRestError
+from zenml_mcp.common import (
+    ZENML_READ,
+    default_project_id,
+    server_info,
+)
+from zenml_mcp.registry import Handler, Tools
 from zenml_mcp.resources import catalog, projected
 
 _UI_ROOT = Path(__file__).resolve().parent / "ui"
@@ -283,72 +296,125 @@ async def stack_explorer_ui() -> str:
     return _native_view("stack-explorer")
 
 
-async def list_apps() -> str:
-    """List available MCP Apps provided by this server."""  # noqa: DOC201
-    return json.dumps(
+@dataclass(frozen=True)
+class _AppSpec:
+    """One ZenML MCP App: its opener tool, `ui://` view, and app-list entry."""
+
+    id: str
+    title: str
+    description: str
+    uri: str
+    ui_handler: Handler
+    opener: Handler
+    meta: dict[str, Any]
+    capability: CapabilityRequirement | None = None
+
+
+def _capabilities_from_info(info: Any) -> ServerCapabilities:
+    """Convert `common.ServerInfo` into `ServerCapabilities`."""
+    return ServerCapabilities.from_server_info(
         {
-            "apps": [
-                {
-                    "id": "zenml.pipeline_runs_dashboard",
-                    "title": "Pipeline Run Dashboard",
-                    "description": "Interactive dashboard showing recent pipeline runs with status, steps, and logs.",
-                    "entry": DASHBOARD_UI_URI,
-                },
-                {
-                    "id": "zenml.run_activity_chart",
-                    "title": "Run Activity Chart",
-                    "description": "Interactive bar chart showing pipeline run activity over the last 30 days with status breakdown.",
-                    "entry": CHART_UI_URI,
-                },
-                {
-                    "id": "zenml.dag_inspector",
-                    "title": "Run DAG Inspector",
-                    "description": "Interactive DAG and timeline of one pipeline run, with step details, logs, code and artifact previews.",
-                    "entry": DAG_INSPECTOR_UI_URI,
-                },
-                {
-                    "id": "zenml.stack_explorer",
-                    "title": "Stack Explorer",
-                    "description": "Interactive explorer of stacks, their components, flavor configuration schemas and service connectors.",
-                    "entry": STACK_EXPLORER_UI_URI,
-                },
-            ]
-        }
+            "deployment_type": "cloud" if info.is_pro else "other",
+            "version": info.version,
+            "dashboard_url": info.dashboard_url,
+            "pro_dashboard_url": info.pro_dashboard_url,
+            **(
+                {"enabled_features": sorted(info.features)}
+                if info.features_known
+                else {}
+            ),
+        },
+        server_url=info.url,
     )
 
 
-async def zenml_open_pipeline_run_dashboard(call: ZenMLCall) -> str:
+async def _app_context(call: ZenMLCall | None) -> dict[str, Any]:
+    """Build the shared `context` envelope for a ZenML MCP App opener call."""
+    if call is None:
+        return ServerCapabilities().context_envelope(access_level="full")
+    capabilities = call.capabilities
+    if capabilities is None and call.client is not None:
+        try:
+            capabilities = _capabilities_from_info(
+                await server_info(call.client)
+            )
+        except ZenMLRestError:
+            capabilities = ServerCapabilities()
+    capabilities = capabilities or ServerCapabilities()
+    return capabilities.context_envelope(
+        access_level=call.effective_access_level,
+        hosted=call.hosted,
+        multi_workspace=call.multi_workspace,
+    )
+
+
+def _open_result(text: str, context: dict[str, Any]) -> CallToolResult:
+    """Return a view opener result carrying plain text and structured context."""
+    return CallToolResult(
+        content=[TextContent(type="text", text=text)],
+        structured_content={"context": context},
+    )
+
+
+async def list_apps(call: ZenMLCall | None = None) -> str:
+    """List available MCP Apps provided by this server."""  # noqa: DOC101, DOC201
+    apps = []
+    for app in _APPS:
+        if call is not None and call.available_capabilities:
+            supported = is_supported_for_any(
+                app.capability, call.available_capabilities
+            )
+        else:
+            supported = is_supported(
+                app.capability, call.capabilities if call is not None else None
+            )
+        if not supported:
+            continue
+        apps.append(
+            {
+                "id": app.id,
+                "title": app.title,
+                "description": app.description,
+                "entry": app.uri,
+            }
+        )
+    return json.dumps({"apps": apps})
+
+
+async def zenml_open_pipeline_run_dashboard(call: ZenMLCall) -> CallToolResult:
     """Open an interactive dashboard of recent ZenML pipeline runs.
 
     The dashboard shows pipeline runs with status indicators, expandable step
     details, filtering, and drill-down into step logs — all in an interactive UI.
     The dashboard fetches its own data dynamically.
     """  # noqa: DOC101, DOC103, DOC201
-    return (
+    text = (
         "Requested the ZenML pipeline runs dashboard. An MCP Apps-capable host "
         "can render it and load current data. If no interactive view appears, "
         "use zenml_list_resources for pipeline_run and run_step resources, then "
         "use zenml_get_step_log_entries for a selected step."
     )
+    return _open_result(text, await _app_context(call))
 
 
-async def zenml_open_run_activity_chart(call: ZenMLCall) -> str:
+async def zenml_open_run_activity_chart(call: ZenMLCall) -> CallToolResult:
     """Open an interactive chart showing pipeline run activity over the last 30 days.
 
     Shows a bar chart with daily run counts, hover tooltips, and status
     breakdown (completed in green, failed in red, other in amber).
     """  # noqa: DOC101, DOC103, DOC201
-    return (
+    text = (
         "Requested the ZenML pipeline run activity chart. An MCP Apps-capable "
         "host can render it and load current data. If no interactive view appears, "
         "use zenml_list_resources for pipeline_run resources with a descending "
         "created-time sort."
     )
+    return _open_result(text, await _app_context(call))
 
 
 async def zenml_open_dag_inspector(
     call: ZenMLCall, run: str | None = None
-) -> str:
+) -> CallToolResult:
     """Open an interactive inspector of one pipeline run's DAG.
 
     `run` is a run ID or name; without it the inspector opens the newest run
@@ -358,7 +424,7 @@ async def zenml_open_dag_inspector(
     metadata and preview. The inspector fetches its own data.
     """  # noqa: DOC101, DOC103, DOC201
     which = f"run {run!r}" if run else "the newest pipeline run"
-    return (
+    text = (
         f"Requested the ZenML run DAG inspector for {which}. An MCP "
         "Apps-capable host can render it and load current data. If no "
         "interactive view appears, use zenml_get_pipeline_run for the run's "
@@ -366,11 +432,12 @@ async def zenml_open_dag_inspector(
         "zenml_get_step_code for a step, and zenml_get_artifact_version for "
         "an artifact."
     )
+    return _open_result(text, await _app_context(call))
 
 
 async def zenml_open_stack_explorer(
     call: ZenMLCall, stack: str | None = None
-) -> str:
+) -> CallToolResult:
     """Open an interactive explorer of stacks, stack components and service connectors.
 
     `stack` is a stack name or ID to show first; without it the explorer
@@ -380,7 +447,7 @@ async def zenml_open_stack_explorer(
     The explorer fetches its own data.
     """  # noqa: DOC101, DOC103, DOC201
     which = f"stack {stack!r}" if stack else "the stacks"
-    return (
+    text = (
         f"Requested the ZenML stack explorer for {which}. An MCP Apps-capable "
         "host can render it and load current data. If no interactive view "
         "appears, use zenml_list_stacks and zenml_get_stack for stacks, "
@@ -388,6 +455,47 @@ async def zenml_open_stack_explorer(
         "include_config for a flavor's configuration fields, and "
         "zenml_list_service_connectors for service connectors."
     )
+    return _open_result(text, await _app_context(call))
+
+
+_APPS: tuple[_AppSpec, ...] = (
+    _AppSpec(
+        id="zenml.pipeline_runs_dashboard",
+        title="Pipeline Run Dashboard",
+        description="Interactive dashboard showing recent pipeline runs with status, steps, and logs.",
+        uri=DASHBOARD_UI_URI,
+        ui_handler=pipeline_runs_dashboard_ui,
+        opener=zenml_open_pipeline_run_dashboard,
+        meta=_VIEW_META,
+    ),
+    _AppSpec(
+        id="zenml.run_activity_chart",
+        title="Run Activity Chart",
+        description="Interactive bar chart showing pipeline run activity over the last 30 days with status breakdown.",
+        uri=CHART_UI_URI,
+        ui_handler=run_activity_chart_ui,
+        opener=zenml_open_run_activity_chart,
+        meta=_VIEW_META,
+    ),
+    _AppSpec(
+        id="zenml.dag_inspector",
+        title="Run DAG Inspector",
+        description="Interactive DAG and timeline of one pipeline run, with step details, logs, code and artifact previews.",
+        uri=DAG_INSPECTOR_UI_URI,
+        ui_handler=dag_inspector_ui,
+        opener=zenml_open_dag_inspector,
+        meta=_KIT_VIEW_META,
+    ),
+    _AppSpec(
+        id="zenml.stack_explorer",
+        title="Stack Explorer",
+        description="Interactive explorer of stacks, their components, flavor configuration schemas and service connectors.",
+        uri=STACK_EXPLORER_UI_URI,
+        ui_handler=stack_explorer_ui,
+        opener=zenml_open_stack_explorer,
+        meta=_KIT_VIEW_META,
+    ),
+)
 
 
 async def most_recent_runs(call: ZenMLCall, run_count: int = 10) -> str:
@@ -451,26 +559,22 @@ def register(tools: Tools) -> None:
         ("resource://zenml_server/apps", list_apps),
     ):
         tools.resource(uri, mime_type="application/json")(read)
-    for uri, read, meta in (
-        (DASHBOARD_UI_URI, pipeline_runs_dashboard_ui, _VIEW_META),
-        (CHART_UI_URI, run_activity_chart_ui, _VIEW_META),
-        (DAG_INSPECTOR_UI_URI, dag_inspector_ui, _KIT_VIEW_META),
-        (STACK_EXPLORER_UI_URI, stack_explorer_ui, _KIT_VIEW_META),
-    ):
-        tools.resource(uri, mime_type=APP_MIME_TYPE, meta=meta)(read)
+    for app in _APPS:
+        tools.resource(
+            app.uri,
+            capability=app.capability,
+            mime_type=APP_MIME_TYPE,
+            meta=app.meta,
+        )(app.ui_handler)
     tools.resource(RECENT_RUNS_URI)(most_recent_runs)
     for name, prompt in (
         ("zenml_stack_components_analysis", stack_components_analysis),
         ("zenml_recent_runs_analysis", recent_runs_analysis),
     ):
         tools.prompt(name)(prompt)
-    for uri, opens in (
-        (DASHBOARD_UI_URI, zenml_open_pipeline_run_dashboard),
-        (CHART_UI_URI, zenml_open_run_activity_chart),
-        (DAG_INSPECTOR_UI_URI, zenml_open_dag_inspector),
-        (STACK_EXPLORER_UI_URI, zenml_open_stack_explorer),
-    ):
+    for app in _APPS:
         tools.tool(
             annotations=ZENML_READ,
-            meta={"ui": {"resourceUri": uri}},
-        )(opens)
+            meta={"ui": {"resourceUri": app.uri}},
+            capability=app.capability,
+        )(app.opener)

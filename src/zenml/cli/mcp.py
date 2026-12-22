@@ -288,6 +288,7 @@ async def _serve(
     import httpx
 
     from zenml_mcp.call import ZenMLCall
+    from zenml_mcp.capabilities import ServerCapabilities
     from zenml_mcp.client import ZenMLRestClient
     from zenml_mcp.server import build_server, check_server
 
@@ -301,14 +302,18 @@ async def _serve(
             cache_key=store.url,
             project=project,
         )
-        await check_server(client)
+        info = await check_server(client)
+        capabilities = ServerCapabilities.from_server_info(
+            info, server_url=store.url
+        )
         # The CLI points `sys.stdout` at stderr to keep logs out of piped
         # output. The MCP SDK serves the protocol from the real stdout and,
         # while it serves, points file descriptor 1 at stderr, so stray
         # output still misses the protocol.
         sys.stdout = sys.__stdout__
         await build_server(
-            ZenMLCall(client, read_only=read_only)
+            ZenMLCall(client, read_only=read_only),
+            capabilities=capabilities,
         ).run_stdio_async()
 
 

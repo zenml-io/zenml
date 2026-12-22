@@ -149,7 +149,7 @@
   /* ── Theme and host context ── */
 
   let hostTheme = null;
-  const media = window.matchMedia ? matchMedia("(prefers-color-scheme: dark)") : null;
+  const media = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
 
   /** Set data-theme on <html> and every .mcp-app. Unknown values fall back to the OS preference. */
   function applyTheme(theme) {
@@ -199,12 +199,14 @@
 
   /* ── Host links ── */
 
-  /** `url` as an absolute http(s) URL, or null for anything else (relative, javascript:, data:). */
+  /** `url` as an absolute http(s) URL, or null for anything else (relative, javascript:, data:, or credentials). */
   function httpUrl(url) {
     if (typeof url !== "string" || !url) return null;
     try {
       const u = new URL(url);
-      return u.protocol === "https:" || u.protocol === "http:" ? u.href : null;
+      if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+      if (u.username || u.password) return null;
+      return u.href;
     } catch { return null; }
   }
   /** Open a URL through the host (`ui/open-link`); never window.open in an app frame.
@@ -225,6 +227,82 @@
       e.preventDefault();
       openLink(a.href, opener);
     });
+  }
+
+  /* ── Shared capability context envelope ── */
+
+  const CONTEXT_KEYS = [
+    "is_pro", "server_version", "features", "access_level", "can_write",
+    "hosted", "multi_workspace", "dashboard_url", "brand_url", "server_read_only",
+  ];
+  /** Read and normalize the shared `context` object from a tool result (`structuredContent.context`),
+   *  an envelope (`{ context }`), or a direct context object. Returns null when none is present. */
+  function readContext(source) {
+    let raw = source?.structuredContent?.context ?? source?.context ?? null;
+    if (
+      raw == null &&
+      source &&
+      typeof source === "object" &&
+      !Array.isArray(source) &&
+      CONTEXT_KEYS.some((key) => Object.prototype.hasOwnProperty.call(source, key))
+    ) {
+      raw = source;
+    }
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const features = Array.isArray(raw.features)
+      ? raw.features.filter((f) => typeof f === "string" && f)
+      : raw.features === null
+        ? null
+        : [];
+    const accessLevel =
+      raw.access_level === "read" || raw.access_level === "write" || raw.access_level === "full"
+        ? raw.access_level
+        : null;
+    const canWrite =
+      typeof raw.can_write === "boolean"
+        ? raw.can_write
+        : accessLevel != null
+          ? accessLevel !== "read"
+          : null;
+    const normalized = {
+      is_pro: typeof raw.is_pro === "boolean" ? raw.is_pro : null,
+      server_version: typeof raw.server_version === "string" && raw.server_version ? raw.server_version : null,
+      features,
+      access_level: accessLevel,
+      can_write: canWrite,
+      hosted: typeof raw.hosted === "boolean" ? raw.hosted : null,
+      multi_workspace: typeof raw.multi_workspace === "boolean" ? raw.multi_workspace : null,
+      dashboard_url: httpUrl(raw.dashboard_url),
+      brand_url: httpUrl(raw.brand_url),
+    };
+    if (raw.server_read_only === true) normalized.server_read_only = true;
+    return normalized;
+  }
+  /** True when the normalized context lists `feature` in `features`. */
+  function hasFeature(ctx, feature) {
+    return Boolean(ctx && Array.isArray(ctx.features) && ctx.features.includes(feature));
+  }
+  /** Bind or clear the link on a `.mcp-brand-mark` lockup from `context.brand_url` (or a URL string).
+   *  Links out only when a valid http(s) URL is provided; renders an unlinked brand mark otherwise. */
+  function applyBrand(node, ctx, { label, linkedLabel } = {}) {
+    if (!node) return null;
+    const url = httpUrl(typeof ctx === "string" ? ctx : ctx?.brand_url);
+    const brandName = node.dataset?.brand === "kitaru" ? "Kitaru" : "ZenML";
+    const baseLabel = label || brandName;
+    if (url) {
+      node.setAttribute("href", url);
+      node.removeAttribute("role");
+      let proLabel = baseLabel;
+      if (ctx?.is_pro && brandName === "ZenML") {
+        proLabel = new URL(url).hostname === "cloud.zenml.io" ? "ZenML Cloud" : "ZenML Pro";
+      }
+      node.setAttribute("aria-label", linkedLabel || proLabel);
+    } else {
+      node.removeAttribute("href");
+      node.setAttribute("role", "img");
+      node.setAttribute("aria-label", baseLabel);
+    }
+    return url;
   }
 
   /* ── Demo pages ── */
@@ -780,7 +858,7 @@
     icons: Object.keys(ICONS),
     icon, statusMark, artifactGlyph, brand, el, esc,
     applyTheme, applyHostContext,
-    reportSize, httpUrl, openLink, bindLinks, announce, demoControls,
+    reportSize, httpUrl, openLink, bindLinks, readContext, hasFeature, applyBrand, announce, demoControls,
     morph, reconcile, listbox, rovingTabs, toggle, bindDisclosure, copyText, copyButton, flavorLogo,
     setBusy, tooltips, exit, edgePath, timelineTicks,
   };
