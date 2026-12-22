@@ -782,18 +782,27 @@ class Client(metaclass=ClientMetaClass):
                 announcements about ZenML.
             updated_enable_updates: Updated value whether to display updates
                 about ZenML.
-            updated_onboarding_state: Updated onboarding state for the server.
+            updated_onboarding_state: DEPRECATED. Server onboarding state is
+                managed automatically by the server and can no longer be
+                updated directly. This argument is ignored.
 
         Returns:
             The updated server settings.
         """
+        if updated_onboarding_state is not None:
+            logger.warning(
+                "The `updated_onboarding_state` argument of "
+                "`Client.update_server_settings` is deprecated and ignored. "
+                "Server onboarding state is managed automatically by the "
+                "server."
+            )
+
         update_model = ServerSettingsUpdate(
             server_name=updated_name,
             logo_url=updated_logo_url,
             enable_analytics=updated_enable_analytics,
             display_announcements=updated_enable_announcements,
             display_updates=updated_enable_updates,
-            onboarding_state=updated_onboarding_state,
         )
         return self.zen_store.update_server_settings(update_model)
 
