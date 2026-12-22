@@ -226,8 +226,8 @@ def update_heartbeat(
 
     return zen_store().validate_and_update_heartbeat(
         step_run_id=step_run_id,
-        token_run_id=auth_context.access_token.pipeline_run_id,  # type: ignore[union-attr]
-        token_schedule_id=auth_context.access_token.schedule_id,  # type: ignore[union-attr]
+        token_run_id=auth_context.access_token.pipeline_run_id,  # ty: ignore[missing-union-attribute]
+        token_schedule_id=auth_context.access_token.schedule_id,  # ty: ignore[missing-union-attribute]
         heartbeat_liveness_timeout_seconds=(
             heartbeat_liveness_timeout_seconds
         ),

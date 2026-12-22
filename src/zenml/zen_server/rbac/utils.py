@@ -44,7 +44,9 @@ from zenml.zen_server.utils import get_auth_context, rbac, server_config
 if TYPE_CHECKING:
     from zenml.zen_stores.schemas import BaseSchema
 
-AnyResponse = TypeVar("AnyResponse", bound=BaseIdentifiedResponse)  # type: ignore[type-arg]
+AnyResponse = TypeVar(
+    "AnyResponse", bound=BaseIdentifiedResponse[Any, Any, Any]
+)
 AnyModel = TypeVar("AnyModel", bound=BaseModel)
 
 

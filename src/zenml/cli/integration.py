@@ -150,8 +150,8 @@ def get_requirements(integration_name: Optional[str] = None) -> None:
     help="Add the exported requirements to your current Poetry project.",
 )
 def export_requirements(
-    integrations: Tuple[str],
-    ignore_integration: Tuple[str],
+    integrations: Tuple[str, ...],
+    ignore_integration: Tuple[str, ...],
     output_file: Optional[str] = None,
     overwrite: bool = False,
     installed_only: bool = False,
@@ -285,8 +285,8 @@ def export_requirements(
     default=False,
 )
 def install(
-    integrations: Tuple[str],
-    ignore_integration: Tuple[str],
+    integrations: Tuple[str, ...],
+    ignore_integration: Tuple[str, ...],
     force: bool = False,
     uv: bool = False,
 ) -> None:
@@ -405,7 +405,7 @@ def install(
     default=False,
 )
 def uninstall(
-    integrations: Tuple[str], force: bool = False, uv: bool = False
+    integrations: Tuple[str, ...], force: bool = False, uv: bool = False
 ) -> None:
     """Uninstalls the required packages for a given integration.
 
@@ -486,7 +486,7 @@ def uninstall(
     default=False,
 )
 def upgrade(
-    integrations: Tuple[str],
+    integrations: Tuple[str, ...],
     force: bool = False,
     uv: bool = False,
 ) -> None:
@@ -515,7 +515,7 @@ def upgrade(
 
     if not integrations:
         # no integrations specified, use all registered integrations
-        integrations = set(integration_registry.integrations.keys())
+        integrations = tuple(integration_registry.integrations.keys())
 
     requirements = []
     integrations_to_install = []

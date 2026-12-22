@@ -250,7 +250,7 @@ class RedisStreamsBroker(StreamBroker):
         if client is None:
             return
         try:
-            await client.aclose()  # type: ignore[attr-defined]
+            await client.aclose()  # ty: ignore[missing-attribute]
         except Exception:
             logger.exception("Error closing Redis client.")
 

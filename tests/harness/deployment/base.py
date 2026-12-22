@@ -228,7 +228,7 @@ class BaseTestDeployment(ABC):
         )
         build_context.add_file(dockerfile_contents, "Dockerfile")
 
-        build_option_kwargs = {
+        build_option_kwargs: Dict[str, Any] = {
             "rm": False,
             "pull": True,
             **custom_build_options,

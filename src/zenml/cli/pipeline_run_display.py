@@ -29,7 +29,6 @@ from typing import (
     Optional,
     Sequence,
     Tuple,
-    cast,
 )
 from uuid import UUID
 
@@ -87,7 +86,7 @@ def resolve_describe_format(
             "`zenml pipeline runs describe`; falling back to 'table'."
         )
         return "table"
-    return cast(DescribeOutputFormat, resolved)
+    return resolved
 
 
 def validate_compare_arguments(

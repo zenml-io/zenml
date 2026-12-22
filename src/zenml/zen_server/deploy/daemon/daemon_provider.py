@@ -26,9 +26,6 @@ from zenml.services import (
     HTTPEndpointHealthMonitorConfig,
     LocalDaemonServiceEndpoint,
     LocalDaemonServiceEndpointConfig,
-    ServiceConfig,
-    ServiceEndpointConfig,
-    ServiceEndpointHealthMonitorConfig,
     ServiceEndpointProtocol,
 )
 from zenml.zen_server.deploy.base_provider import BaseServerProvider
@@ -80,9 +77,9 @@ class DaemonServerProvider(BaseServerProvider):
         cls,
         server_config: LocalServerDeploymentConfig,
     ) -> Tuple[
-        ServiceConfig,
-        ServiceEndpointConfig,
-        ServiceEndpointHealthMonitorConfig,
+        DaemonZenServerConfig,
+        LocalDaemonServiceEndpointConfig,
+        HTTPEndpointHealthMonitorConfig,
     ]:
         """Construct the service configuration from a server deployment configuration.
 

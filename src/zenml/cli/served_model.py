@@ -417,7 +417,7 @@ def register_model_deployer_subcommands() -> None:  # noqa: C901
         model_logs = model_deployer.get_model_server_logs(
             served_models[0].uuid, follow=follow, tail=tail
         )
-        if model_logs:
+        if model_logs is not None:
             for line in model_logs:
                 # don't pretty-print log lines that are already pretty-printed
                 if raw or line.startswith("\x1b["):

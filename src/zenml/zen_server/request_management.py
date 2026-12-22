@@ -342,11 +342,12 @@ class RequestManager:
 
         request_context = request_record.request_context
         transaction_id = request_context.transaction_id
+        func_name = func.__name__  # ty: ignore[missing-attribute]
 
         logger.debug(
             "endpoint.async.started",
             extra={
-                "endpoint": func.__name__,
+                "endpoint": func_name,
                 **get_system_metrics(),
             },
         )
@@ -361,7 +362,7 @@ class RequestManager:
             logger.debug(
                 "endpoint.sync.started",
                 extra={
-                    "endpoint": func.__name__,
+                    "endpoint": func_name,
                     **get_system_metrics(),
                 },
             )
@@ -394,7 +395,7 @@ class RequestManager:
                         if api_transaction.completed:
                             logger.debug(
                                 "endpoint.sync.cache_hit",
-                                extra={"endpoint": func.__name__},
+                                extra={"endpoint": func_name},
                             )
 
                             try:
@@ -422,7 +423,7 @@ class RequestManager:
                         elif not transaction_created:
                             logger.debug(
                                 "endpoint.sync.delayed",
-                                extra={"endpoint": func.__name__},
+                                extra={"endpoint": func_name},
                             )
 
                             # The transaction is being processed by another server
@@ -467,7 +468,7 @@ class RequestManager:
                             # If the result is not serializable, we don't cache it.
                             cache_result = False
                             logger.exception(
-                                f"Failed to serialize result of {func.__name__} "
+                                f"Failed to serialize result of {func_name} "
                                 f"for transaction {transaction_id}. Skipping "
                                 "caching."
                             )
@@ -487,7 +488,7 @@ class RequestManager:
                             )
                         except ApiTransactionResultTooLargeError as e:
                             logger.error(
-                                f"Result of {func.__name__} for transaction "
+                                f"Result of {func_name} for transaction "
                                 f"{transaction_id} is too large. Skipping "
                                 f"caching: {e}"
                             )
@@ -514,7 +515,7 @@ class RequestManager:
                 logger.debug(
                     "endpoint.sync.completed",
                     extra={
-                        "endpoint": func.__name__,
+                        "endpoint": func_name,
                         **get_system_metrics(),
                     },
                 )
@@ -526,7 +527,7 @@ class RequestManager:
         except Exception as e:
             result = e
 
-        if deduplicate:
+        if deduplicate and transaction_id is not None:
             async with self.lock:
                 if transaction_id in self.transactions:
                     del self.transactions[transaction_id]
@@ -534,7 +535,7 @@ class RequestManager:
         logger.debug(
             "endpoint.async.completed",
             extra={
-                "endpoint": func.__name__,
+                "endpoint": func_name,
                 **get_system_metrics(),
             },
         )
@@ -575,11 +576,12 @@ class RequestManager:
 
         request_context = self.current_request
         assert request_context is not None
+        func_name = func.__name__  # ty: ignore[missing-attribute]
 
         logger.debug(
             "endpoint.started",
             extra={
-                "endpoint": func.__name__,
+                "endpoint": func_name,
                 **get_system_metrics(),
             },
         )
@@ -596,14 +598,18 @@ class RequestManager:
         )
 
         async with self.lock:
-            if deduplicate and transaction_id in self.transactions:
+            if (
+                deduplicate
+                and transaction_id is not None
+                and transaction_id in self.transactions
+            ):
                 # The transaction is still being processed on the same
                 # server instance. We just wait for it to complete.
                 fut = self.transactions[transaction_id].future
                 logger.debug(
                     "endpoint.resumed",
                     extra={
-                        "endpoint": func.__name__,
+                        "endpoint": func_name,
                         **get_system_metrics(),
                     },
                 )
@@ -654,7 +660,7 @@ class RequestManager:
             logger.debug(
                 "endpoint.completed",
                 extra={
-                    "endpoint": func.__name__,
+                    "endpoint": func_name,
                     **get_system_metrics(),
                 },
             )
@@ -663,7 +669,7 @@ class RequestManager:
             logger.debug(
                 "endpoint.timeout",
                 extra={
-                    "endpoint": func.__name__,
+                    "endpoint": func_name,
                     **get_system_metrics(),
                 },
             )

@@ -504,7 +504,7 @@ def generate_stack_component_register_command(
 
         # Parse the given args
         # name is guaranteed to be set by parse_name_and_extra_arguments
-        name, parsed_args = cli_utils.parse_name_and_extra_arguments(  # type: ignore[assignment]
+        name, parsed_args = cli_utils.parse_name_and_extra_arguments(  # ty: ignore[invalid-assignment]
             list(args) + [name], expand_args=True
         )
 
