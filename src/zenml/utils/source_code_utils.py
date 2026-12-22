@@ -89,7 +89,7 @@ def get_source_code(value: Any) -> str:
 
         # Monkey patch, compute source, then revert monkey patch.
         _old_getfile = inspect.getfile
-        inspect.getfile = _new_getfile
+        inspect.getfile = _new_getfile  # ty: ignore[invalid-assignment]
         try:
             src = inspect.getsource(value)
         finally:

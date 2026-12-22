@@ -234,7 +234,7 @@ class Environment(metaclass=SingletonMetaClass):
             return True
 
         try:
-            ipython = get_ipython()  # type: ignore[name-defined]
+            ipython = get_ipython()  # ty: ignore[unresolved-reference]
         except NameError:
             return False
 

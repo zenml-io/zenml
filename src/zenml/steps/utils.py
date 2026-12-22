@@ -178,7 +178,7 @@ def get_resolved_signature(func: Callable[..., Any]) -> inspect.Signature:
                 "move imports out of `if TYPE_CHECKING:` blocks).",
                 parameter.annotation,
                 name,
-                func.__name__,
+                func.__name__,  # ty: ignore[missing-attribute]
                 e,
             )
             resolved = Any
@@ -193,7 +193,7 @@ def get_resolved_signature(func: Callable[..., Any]) -> inspect.Signature:
         except PydanticUndefinedAnnotation as e:
             raise StepInterfaceError(
                 f"Could not resolve return type annotation "
-                f"'{sig.return_annotation}' for function '{func.__name__}': "
+                f"'{sig.return_annotation}' for function '{func.__name__}': "  # ty: ignore[missing-attribute]
                 f"{e}. Make sure the type is importable at runtime in the "
                 f"module where the function is defined (e.g. fix typos, "
                 f"missing imports, or move imports out of "
@@ -243,7 +243,7 @@ def parse_return_type_annotations(
         if enforce_type_annotations:
             raise RuntimeError(
                 "Missing return type annotation for step function "
-                f"'{func.__name__}'."
+                f"'{func.__name__}'."  # ty: ignore[missing-attribute]
             )
         elif has_only_none_returns(func):
             return {}

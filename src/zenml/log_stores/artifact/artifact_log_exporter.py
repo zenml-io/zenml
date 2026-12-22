@@ -16,7 +16,7 @@
 import os
 import time
 from collections import defaultdict
-from typing import Dict, List, Sequence
+from typing import Any, Dict, List, Sequence
 from uuid import uuid4
 
 from opentelemetry.sdk._logs import ReadableLogRecord
@@ -136,7 +136,7 @@ class ArtifactLogExporter(LogRecordExporter):
         lineno = None
 
         if log_record.attributes:
-            attrs = dict(log_record.attributes)
+            attrs: Dict[str, Any] = dict(log_record.attributes)
             filename = attrs.get("code.file.path", attrs.get("code.filepath"))
             lineno = attrs.get("code.line.number", attrs.get("code.lineno"))
             module = attrs.get(

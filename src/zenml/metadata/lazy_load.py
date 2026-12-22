@@ -71,7 +71,7 @@ class RunMetadataLazyGetter:
         Returns:
             The metadata lazy loader wrapper for the given key.
         """
-        return LazyRunMetadataResponse(  # type: ignore[return-value]
+        return LazyRunMetadataResponse(  # ty: ignore[invalid-explicit-return]
             lazy_load_model_name=self._lazy_load_model_name,
             lazy_load_model_version=self._lazy_load_model_version,
             lazy_load_artifact_name=self._lazy_load_artifact_name,

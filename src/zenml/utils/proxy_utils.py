@@ -169,7 +169,7 @@ def make_proxy_class(interface: Type[ABC], attribute: str) -> Callable[[C], C]:
                     f"Interface '{interface.__name__}' must be implemented by "
                     f"the '{cls.__name__}' '{attribute}' attribute."
                 )
-            proxied_method = getattr(proxied_obj, _method.__name__)
+            proxied_method = getattr(proxied_obj, _method.__name__)  # ty: ignore[missing-attribute]
             return proxied_method(*args[1:], **kw)
 
         return cast(F, proxy_method)
@@ -207,6 +207,6 @@ def make_proxy_class(interface: Type[ABC], attribute: str) -> Callable[[C], C]:
             if method_name not in interface.__abstractmethods__
         )
 
-        return cast(C, _cls)  # type: ignore[redundant-cast]
+        return _cls
 
     return _inner_decorator

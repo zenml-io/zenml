@@ -266,7 +266,7 @@ def pipeline(
             )
 
         p = PipelineClass(
-            name=name or func.__name__,
+            name=name or func.__name__,  # ty: ignore[missing-attribute]
             entrypoint=func,
             enable_cache=enable_cache,
             enable_artifact_metadata=enable_artifact_metadata,

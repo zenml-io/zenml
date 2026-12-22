@@ -17,7 +17,9 @@ from typing import Any, Callable, Generator, List, TypeVar
 
 from zenml.models import BaseIdentifiedResponse, Page
 
-AnyResponse = TypeVar("AnyResponse", bound=BaseIdentifiedResponse)  # type: ignore[type-arg]
+AnyResponse = TypeVar(
+    "AnyResponse", bound=BaseIdentifiedResponse[Any, Any, Any]
+)
 
 
 def depaginate(

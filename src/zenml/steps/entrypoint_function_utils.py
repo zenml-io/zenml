@@ -234,7 +234,7 @@ class EntrypointFunctionDefinition(NamedTuple):
             __config__=config_dict,
             value=(parameter.annotation, ...),
         )
-        validation_model_class(value=value)
+        validation_model_class.model_validate({"value": value})
 
 
 def validate_entrypoint_function(
@@ -268,14 +268,14 @@ def validate_entrypoint_function(
         if parameter.kind in {parameter.VAR_POSITIONAL, parameter.VAR_KEYWORD}:
             raise StepInterfaceError(
                 f"Variable args or kwargs not allowed for function "
-                f"{func.__name__}."
+                f"{func.__name__}."  # ty: ignore[missing-attribute]
             )
 
         if parameter.annotation is parameter.empty:
             if ENFORCE_TYPE_ANNOTATIONS:
                 raise RuntimeError(
                     f"Missing type annotation for input '{key}' of step "
-                    f"function '{func.__name__}'."
+                    f"function '{func.__name__}'."  # ty: ignore[missing-attribute]
                 )
 
             # If a type annotation is missing, use `Any` instead

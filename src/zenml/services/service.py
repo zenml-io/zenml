@@ -79,15 +79,15 @@ def update_service_status(
             if pre_status:
                 self.status.update_state(pre_status, "")
             try:
-                logger.debug(f"Calling {func.__name__} method...")
+                logger.debug(f"Calling {func.__name__} method...")  # ty: ignore[missing-attribute]
                 result = func(self, *args, **kwargs)
-                logger.debug(f"{func.__name__} method executed successfully.")
+                logger.debug(f"{func.__name__} method executed successfully.")  # ty: ignore[missing-attribute]
                 if post_status:
                     self.status.update_state(post_status, "")
                 return result
             except Exception as e:
                 logger.error(
-                    f"Error occurred in {func.__name__} method: {str(e)}"
+                    f"Error occurred in {func.__name__} method: {str(e)}"  # ty: ignore[missing-attribute]
                 )
                 self.status.update_state(error_status, str(e))
                 raise

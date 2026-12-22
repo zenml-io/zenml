@@ -535,7 +535,7 @@ class GlobalConfiguration(BaseModel, metaclass=GlobalConfigMetaClass):
         store: Optional[StoreConfiguration] = baseline or self.store
 
         # Step 1: Read environment variable overrides
-        env_store_config: Dict[str, str] = {}
+        env_store_config: Dict[str, Any] = {}
         env_secrets_store_config: Dict[str, str] = {}
         env_backup_secrets_store_config: Dict[str, str] = {}
         for k, v in os.environ.items():
