@@ -527,12 +527,15 @@ def connect_to_pro_server(
             f"{server.dashboard_organization_url}."
         )
 
+    server_url = server.url
+    assert server_url
+
     cli_utils.declare(
         f"Connecting to ZenML Pro server: '{server.name}' [{str(server.id)}] "
     )
 
     connect_to_server(
-        server.url,
+        server_url,
         api_key=api_key,
         pro_server=True,
         verify_ssl=verify_ssl,
@@ -542,7 +545,7 @@ def connect_to_pro_server(
 
     # Update the stored server info with more accurate data taken from the
     # ZenML Pro workspace object.
-    credentials_store.update_server_info(server.url, server)
+    credentials_store.update_server_info(server_url, server)
 
     cli_utils.success(f"✔ Connected to ZenML Pro server: {server.name}.")
 

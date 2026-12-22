@@ -14,7 +14,9 @@
 """Utility class to turn classes into singleton classes."""
 
 import contextvars
-from typing import Any, Optional, cast
+from typing import Any, Optional, TypeVar, cast
+
+SingletonInstance = TypeVar("SingletonInstance")
 
 
 class SingletonMetaClass(type):
@@ -46,9 +48,11 @@ class SingletonMetaClass(type):
             **kwargs: Additional keyword arguments.
         """
         super().__init__(*args, **kwargs)
-        cls.__singleton_instance: Optional["SingletonMetaClass"] = None
+        cls.__singleton_instance: Any = None
 
-    def __call__(cls, *args: Any, **kwargs: Any) -> "SingletonMetaClass":
+    def __call__(
+        cls: type[SingletonInstance], *args: Any, **kwargs: Any
+    ) -> SingletonInstance:
         """Create or return the singleton instance.
 
         Args:
@@ -58,28 +62,37 @@ class SingletonMetaClass(type):
         Returns:
             The singleton instance.
         """
-        if not cls.__singleton_instance:
-            cls.__singleton_instance = cast(
-                "SingletonMetaClass", super().__call__(*args, **kwargs)
-            )
+        meta_cls = cast("SingletonMetaClass", cls)
+        if not meta_cls.__singleton_instance:
+            meta_cls.__singleton_instance = super(
+                SingletonMetaClass, meta_cls
+            ).__call__(*args, **kwargs)
 
-        return cls.__singleton_instance
+        return cast(SingletonInstance, meta_cls.__singleton_instance)
 
-    def _clear(cls, instance: Optional["SingletonMetaClass"] = None) -> None:
+    def _clear(
+        cls: type[SingletonInstance],
+        instance: Optional[SingletonInstance] = None,
+    ) -> None:
         """Clear or replace the singleton instance.
 
         Args:
             instance: The new singleton instance.
         """
-        cls.__singleton_instance = instance
+        cast("SingletonMetaClass", cls).__singleton_instance = instance
 
-    def _instance(cls) -> Optional["SingletonMetaClass"]:
+    def _instance(
+        cls: type[SingletonInstance],
+    ) -> Optional[SingletonInstance]:
         """Get the singleton instance.
 
         Returns:
             The singleton instance.
         """
-        return cls.__singleton_instance
+        return cast(
+            Optional[SingletonInstance],
+            cast("SingletonMetaClass", cls).__singleton_instance,
+        )
 
     def _exists(cls) -> bool:
         """Check if the singleton instance exists.
@@ -133,11 +146,13 @@ class ThreadLocalSingleton(type):
             **kwargs: Additional keyword arguments.
         """
         super().__init__(*args, **kwargs)
-        cls.__context_instance: contextvars.ContextVar[
-            Optional["ThreadLocalSingleton"]
-        ] = contextvars.ContextVar(f"{cls.__name__}_instance", default=None)
+        cls.__context_instance: contextvars.ContextVar[Any] = (
+            contextvars.ContextVar(f"{cls.__name__}_instance", default=None)
+        )
 
-    def __call__(cls, *args: Any, **kwargs: Any) -> "ThreadLocalSingleton":
+    def __call__(
+        cls: type[SingletonInstance], *args: Any, **kwargs: Any
+    ) -> SingletonInstance:
         """Create or return the singleton instance for the current context.
 
         Args:
@@ -147,32 +162,41 @@ class ThreadLocalSingleton(type):
         Returns:
             The singleton instance for the current execution context.
         """
-        instance = cls.__context_instance.get()
+        meta_cls = cast("ThreadLocalSingleton", cls)
+        instance = meta_cls.__context_instance.get()
         if instance is None:
-            instance = cast(
-                "ThreadLocalSingleton", super().__call__(*args, **kwargs)
+            instance = super(ThreadLocalSingleton, meta_cls).__call__(
+                *args, **kwargs
             )
-            cls.__context_instance.set(instance)
+            meta_cls.__context_instance.set(instance)
 
-        return instance
+        return cast(SingletonInstance, instance)
 
-    def _clear(cls, instance: Optional["ThreadLocalSingleton"] = None) -> None:
+    def _clear(
+        cls: type[SingletonInstance],
+        instance: Optional[SingletonInstance] = None,
+    ) -> None:
         """Clear or replace the singleton instance in the current context.
 
         Args:
             instance: The new singleton instance for the current context.
                 If None, clears the current instance.
         """
-        cls.__context_instance.set(instance)
+        cast("ThreadLocalSingleton", cls).__context_instance.set(instance)
 
-    def _instance(cls) -> Optional["ThreadLocalSingleton"]:
+    def _instance(
+        cls: type[SingletonInstance],
+    ) -> Optional[SingletonInstance]:
         """Get the singleton instance for the current context.
 
         Returns:
             The singleton instance for the current execution context,
             or None if no instance exists in this context.
         """
-        return cls.__context_instance.get()
+        return cast(
+            Optional[SingletonInstance],
+            cast("ThreadLocalSingleton", cls).__context_instance.get(),
+        )
 
     def _exists(cls) -> bool:
         """Check if a singleton instance exists in the current context.

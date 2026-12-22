@@ -14,6 +14,7 @@
 """Implementation of the BentoML bento builder step."""
 
 import importlib
+import importlib.metadata
 import os
 from typing import Any, Dict, List, Optional
 

@@ -98,7 +98,7 @@ class VLLMModelDeployer(BaseModelDeployer):
         return self._service_path
 
     @staticmethod
-    def get_model_server_info(  # type: ignore[override]
+    def get_model_server_info(  # ty: ignore[incompatible-method-override]
         service_instance: "VLLMDeploymentService",
     ) -> Dict[str, Optional[str]]:
         """Return implementation specific information on the model server.

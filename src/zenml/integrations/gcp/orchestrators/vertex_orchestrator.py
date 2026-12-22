@@ -32,7 +32,7 @@
 import os
 import re
 import types
-import urllib
+import urllib.parse
 from typing import (
     TYPE_CHECKING,
     Any,
