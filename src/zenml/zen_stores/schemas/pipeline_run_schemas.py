@@ -250,10 +250,10 @@ class PipelineRunSchema(NamedSchema, RunMetadataInterface, table=True):
 
     # Temporary fields and foreign keys to be deprecated
     pipeline_configuration: Optional[str] = Field(
-        sa_column=Column(TEXT, nullable=True)
+        default=None, sa_column=Column(TEXT, nullable=True)
     )
     client_environment: Optional[str] = Field(
-        sa_column=Column(TEXT, nullable=True)
+        default=None, sa_column=Column(TEXT, nullable=True)
     )
 
     stack_id: Optional[UUID] = build_foreign_key_field(
@@ -387,7 +387,7 @@ class PipelineRunSchema(NamedSchema, RunMetadataInterface, table=True):
         sa_relationship_kwargs={"cascade": "delete"},
     )
 
-    model_config = ConfigDict(protected_namespaces=())  # type: ignore[assignment]
+    model_config = ConfigDict(protected_namespaces=())  # ty: ignore[invalid-assignment]
 
     @classmethod
     def defer_detail_columns(cls) -> List[Any]:

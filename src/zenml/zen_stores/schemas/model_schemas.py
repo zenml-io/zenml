@@ -113,13 +113,13 @@ class ModelSchema(NamedSchema, table=True):
     )
     user: Optional["UserSchema"] = Relationship(back_populates="models")
 
-    license: str = Field(sa_column=Column(TEXT, nullable=True))
-    description: str = Field(sa_column=Column(TEXT, nullable=True))
-    audience: str = Field(sa_column=Column(TEXT, nullable=True))
-    use_cases: str = Field(sa_column=Column(TEXT, nullable=True))
-    limitations: str = Field(sa_column=Column(TEXT, nullable=True))
-    trade_offs: str = Field(sa_column=Column(TEXT, nullable=True))
-    ethics: str = Field(sa_column=Column(TEXT, nullable=True))
+    license: Optional[str] = Field(sa_column=Column(TEXT, nullable=True))
+    description: Optional[str] = Field(sa_column=Column(TEXT, nullable=True))
+    audience: Optional[str] = Field(sa_column=Column(TEXT, nullable=True))
+    use_cases: Optional[str] = Field(sa_column=Column(TEXT, nullable=True))
+    limitations: Optional[str] = Field(sa_column=Column(TEXT, nullable=True))
+    trade_offs: Optional[str] = Field(sa_column=Column(TEXT, nullable=True))
+    ethics: Optional[str] = Field(sa_column=Column(TEXT, nullable=True))
     save_models_to_registry: bool = Field(
         sa_column=Column(BOOLEAN, nullable=False)
     )
@@ -397,8 +397,8 @@ class ModelVersionSchema(NamedSchema, RunMetadataInterface, table=True):
     )
 
     number: int = Field(sa_column=Column(INTEGER, nullable=False))
-    description: str = Field(sa_column=Column(TEXT, nullable=True))
-    stage: str = Field(sa_column=Column(TEXT, nullable=True))
+    description: Optional[str] = Field(sa_column=Column(TEXT, nullable=True))
+    stage: Optional[str] = Field(sa_column=Column(TEXT, nullable=True))
 
     run_metadata: List["RunMetadataSchema"] = Relationship(
         sa_relationship_kwargs=dict(
@@ -444,7 +444,7 @@ class ModelVersionSchema(NamedSchema, RunMetadataInterface, table=True):
     #  configuration, however the ultimate solution is to rename these fields.
     #  Even though they do not cause any problems right now, if we are not
     #  careful we might overwrite some fields protected by pydantic.
-    model_config = ConfigDict(protected_namespaces=())  # type: ignore[assignment]
+    model_config = ConfigDict(protected_namespaces=())  # ty: ignore[invalid-assignment]
 
     @classmethod
     def get_query_options(
@@ -512,7 +512,7 @@ class ModelVersionSchema(NamedSchema, RunMetadataInterface, table=True):
             project_id=model_version_request.project,
             user_id=model_version_request.user,
             model_id=model_version_request.model,
-            name=model_version_request.name,
+            name=model_version_request.name,  # ty: ignore[invalid-argument-type]
             number=model_version_number,
             description=model_version_request.description,
             stage=model_version_request.stage,
@@ -642,7 +642,7 @@ class ModelVersionArtifactSchema(BaseSchema, table=True):
     #  configuration, however the ultimate solution is to rename these fields.
     #  Even though they do not cause any problems right now, if we are not
     #  careful we might overwrite some fields protected by pydantic.
-    model_config = ConfigDict(protected_namespaces=())  # type: ignore[assignment]
+    model_config = ConfigDict(protected_namespaces=())  # ty: ignore[invalid-assignment]
 
     @classmethod
     def from_request(
@@ -721,7 +721,7 @@ class ModelVersionPipelineRunSchema(BaseSchema, table=True):
     #  configuration, however the ultimate solution is to rename these fields.
     #  Even though they do not cause any problems right now, if we are not
     #  careful we might overwrite some fields protected by pydantic.
-    model_config = ConfigDict(protected_namespaces=())  # type: ignore[assignment]
+    model_config = ConfigDict(protected_namespaces=())  # ty: ignore[invalid-assignment]
 
     @classmethod
     def from_request(
@@ -820,7 +820,7 @@ class ModelVersionStageTransitionSchema(BaseSchema, table=True):
     from_stage: Optional[str] = Field(sa_column=Column(TEXT, nullable=True))
     to_stage: Optional[str] = Field(sa_column=Column(TEXT, nullable=True))
 
-    model_config = ConfigDict(protected_namespaces=())  # type: ignore[assignment]
+    model_config = ConfigDict(protected_namespaces=())  # ty: ignore[invalid-assignment]
 
     @classmethod
     def get_query_options(

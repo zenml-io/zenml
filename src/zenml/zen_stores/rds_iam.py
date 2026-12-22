@@ -39,13 +39,13 @@ class TLSRequiredMySQLConnection(pymysql.Connection):
         Raises:
             RuntimeError: If the server did not negotiate TLS.
         """
-        capabilities: int = self.server_capabilities  # type: ignore[attr-defined]
+        capabilities: int = self.server_capabilities  # ty: ignore[missing-attribute]
         if not (self.ssl and capabilities & CLIENT.SSL):
             raise RuntimeError(
                 "AWS RDS IAM authentication requires TLS. Refusing to send "
                 "the authentication token over an unencrypted connection."
             )
-        return super()._request_authentication()  # type: ignore[misc]
+        return super()._request_authentication()  # ty: ignore[missing-attribute]
 
 
 def create_verified_ssl_context() -> ssl.SSLContext:

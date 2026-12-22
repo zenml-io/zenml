@@ -183,14 +183,10 @@ class Alembic:
             nonlocal current_revisions
 
             # Handle rev parameter in a way that's compatible with different alembic versions
-            rev_input: Any
-            if isinstance(rev, str):
-                rev_input = rev
-            else:
-                rev_input = tuple(str(r) for r in rev)
-
-            # Get current revision(s)
-            for r in self.script_directory.get_all_current(rev_input):
+            rev_tuple = (
+                (rev,) if isinstance(rev, str) else tuple(str(r) for r in rev)
+            )
+            for r in self.script_directory.get_all_current(rev_tuple):
                 if r is None:
                     continue
                 current_revisions.append(r.revision)

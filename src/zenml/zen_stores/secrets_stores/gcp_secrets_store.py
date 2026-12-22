@@ -21,7 +21,6 @@ from typing import (
     Dict,
     Optional,
     Type,
-    cast,
 )
 from uuid import UUID
 
@@ -147,7 +146,7 @@ class GCPSecretsStore(ServiceConnectorSecretsStore):
         Returns:
             The GCP Secrets Manager client instance.
         """
-        return cast(SecretManagerServiceClient, super().client)
+        return super().client
 
     # ====================================
     # Secrets Store interface implementation

@@ -78,6 +78,7 @@ from packaging import version
 from pydantic import (
     ConfigDict,
     Field,
+    SecretStr,
     SerializeAsAny,
     field_validator,
     model_validator,
@@ -512,10 +513,10 @@ if TYPE_CHECKING:
 AnyNamedSchema = TypeVar("AnyNamedSchema", bound=NamedSchema)
 AnySchema = TypeVar("AnySchema", bound=BaseSchema)
 
-AnyResponse = TypeVar("AnyResponse", bound=BaseResponse)  # type: ignore[type-arg]  # noqa: F821
+AnyResponse = TypeVar("AnyResponse", bound=BaseResponse[Any, Any, Any])  # noqa: F821
 AnyIdentifiedResponse = TypeVar(
     "AnyIdentifiedResponse",
-    bound=BaseIdentifiedResponse,  # type: ignore[type-arg]  # noqa: F821
+    bound=BaseIdentifiedResponse[Any, Any, Any],  # noqa: F821
 )
 
 # Enable SQL compilation caching to remove the https://sqlalche.me/e/14/cprf
@@ -880,10 +881,10 @@ class SqlZenStoreConfiguration(StoreConfiguration):
             self.database = sql_url.database
         elif sql_url.drivername == SQLDatabaseDriver.MYSQL:
             if sql_url.username:
-                self.username = PlainSerializedSecretStr(sql_url.username)
+                self.username = SecretStr(sql_url.username)
                 sql_url = sql_url._replace(username=None)
             if sql_url.password:
-                self.password = PlainSerializedSecretStr(sql_url.password)
+                self.password = SecretStr(sql_url.password)
                 sql_url = sql_url._replace(password=None)
             if sql_url.database:
                 self.database = sql_url.database
@@ -914,15 +915,15 @@ class SqlZenStoreConfiguration(StoreConfiguration):
                             self.ssl = is_true_string_value(r)
                     elif k == "ssl_ca":
                         if r := _get_query_result(v):
-                            self.ssl_ca = PlainSerializedSecretStr(r)
+                            self.ssl_ca = SecretStr(r)
                             self.ssl = True
                     elif k == "ssl_cert":
                         if r := _get_query_result(v):
-                            self.ssl_cert = PlainSerializedSecretStr(r)
+                            self.ssl_cert = SecretStr(r)
                             self.ssl = True
                     elif k == "ssl_key":
                         if r := _get_query_result(v):
-                            self.ssl_key = PlainSerializedSecretStr(r)
+                            self.ssl_key = SecretStr(r)
                             self.ssl = True
                     elif k == "ssl_verify_server_cert":
                         if r := _get_query_result(v):
@@ -995,9 +996,7 @@ class SqlZenStoreConfiguration(StoreConfiguration):
                     # `get_secret_value()` on it, and `validate_assignment` is
                     # off so a plain `str` here would survive validation and
                     # only fail later, when the engine is built.
-                    setattr(
-                        self, key, PlainSerializedSecretStr(str(file_path))
-                    )
+                    setattr(self, key, SecretStr(str(file_path)))
 
         self.url = str(sql_url)
         return self
@@ -1355,7 +1354,7 @@ class SqlZenStore(BaseZenStore):
             return
 
         query = select(UserSchema).where(
-            UserSchema.is_service_account.is_(False)  # type: ignore[attr-defined]
+            col(UserSchema.is_service_account).is_(False)
         )
 
         with Session(self.engine) as session:
@@ -2697,7 +2696,7 @@ class SqlZenStore(BaseZenStore):
             )
 
             session.commit()
-            return max(result.rowcount or 0, 0)  # type: ignore[attr-defined]
+            return max(result.rowcount or 0, 0)  # ty: ignore[missing-attribute]
 
     def get_or_create_api_transaction(
         self, api_transaction: ApiTransactionRequest
@@ -2827,7 +2826,7 @@ class SqlZenStore(BaseZenStore):
                 )
             )
 
-            if result.rowcount == 0:  # type: ignore[attr-defined]
+            if result.rowcount == 0:  # ty: ignore[missing-attribute]
                 # The result is also rolled back
                 raise KeyError(
                     f"API transaction with ID {api_transaction_id} not found."
@@ -6648,7 +6647,7 @@ class SqlZenStore(BaseZenStore):
                 # Ignore static config templates for dynamic pipeline DAGs
                 steps = {
                     name: DAGStepView.from_dict(
-                        json.loads(step_run.dynamic_config.config),  # type: ignore[union-attr]
+                        json.loads(step_run.dynamic_config.config),  # ty: ignore[missing-union-attribute]
                         substitutions=pipeline_configuration.substitutions,
                     )
                     for name, step_run in step_runs.items()
@@ -8505,11 +8504,7 @@ class SqlZenStore(BaseZenStore):
                 **schema.to_model(
                     include_metadata=True, include_resources=True
                 ).model_dump(),
-                secret=(
-                    PlainSerializedSecretStr(secret)
-                    if generated_secret
-                    else None
-                ),
+                secret=(SecretStr(secret) if generated_secret else None),
             )
 
     def get_webhook(
@@ -8667,7 +8662,7 @@ class SqlZenStore(BaseZenStore):
             schema.updated = utc_now()
             session.add(schema)
             session.commit()
-        return WebhookSecretResponse(secret=PlainSerializedSecretStr(secret))
+        return WebhookSecretResponse(secret=SecretStr(secret))
 
     def get_webhook_intake_config(
         self,
@@ -9358,8 +9353,8 @@ class SqlZenStore(BaseZenStore):
                 or_(*trigger_filters),
             )
 
-            return [
-                row.to_model(include_metadata=True, include_resources=True)  # type: ignore[misc]
+            return [  # ty: ignore[invalid-explicit-return]
+                row.to_model(include_metadata=True, include_resources=True)
                 for row in session.exec(stmt).all()
             ]
 
@@ -10025,7 +10020,7 @@ class SqlZenStore(BaseZenStore):
         if secrets is None:
             return
 
-        resource_types = {
+        resource_types: Dict[Type[BaseSchema], SecretResourceTypes] = {
             StackComponentSchema: SecretResourceTypes.STACK_COMPONENT,
             StackSchema: SecretResourceTypes.STACK,
         }
@@ -10073,7 +10068,7 @@ class SqlZenStore(BaseZenStore):
         if secrets is None:
             return
 
-        resource_types = {
+        resource_types: Dict[Type[BaseSchema], SecretResourceTypes] = {
             StackComponentSchema: SecretResourceTypes.STACK_COMPONENT,
             StackSchema: SecretResourceTypes.STACK,
         }
@@ -14148,8 +14143,8 @@ class SqlZenStore(BaseZenStore):
                 )
             ):
                 admin_accounts_count = session.scalar(
-                    select(func.count(UserSchema.id)).where(  # type: ignore[arg-type]
-                        UserSchema.is_admin == True  # noqa: E712
+                    select(func.count(col(UserSchema.id))).where(
+                        col(UserSchema.is_admin) == True  # noqa: E712
                     )
                 )
                 if admin_accounts_count == 1:
@@ -14239,8 +14234,8 @@ class SqlZenStore(BaseZenStore):
             if user.is_admin:
                 # Don't allow the last admin to be deleted
                 admin_accounts_count = session.scalar(
-                    select(func.count(UserSchema.id)).where(  # type: ignore[arg-type]
-                        UserSchema.is_admin == True  # noqa: E712
+                    select(func.count(col(UserSchema.id))).where(
+                        col(UserSchema.is_admin) == True  # noqa: E712
                     )
                 )
                 if admin_accounts_count == 1:
@@ -14593,7 +14588,7 @@ class SqlZenStore(BaseZenStore):
             Count of the entity as integer.
         """
         with Session(self.engine) as session:
-            query = select(func.count(schema.id))  # type: ignore[arg-type]
+            query = select(func.count(col(schema.id)))
 
             if filter_model:
                 if isinstance(filter_model, ProjectScopedFilter):
@@ -15074,7 +15069,7 @@ class SqlZenStore(BaseZenStore):
         if existing_entry is not None:
             resource_name = get_resource_type_name(schema_class)
             if project_id:
-                scope = f" in the '{existing_entry.project.name}' project"  # type: ignore[attr-defined]
+                scope = f" in the '{existing_entry.project.name}' project"  # ty: ignore[missing-attribute]
             else:
                 scope = ""
             raise EntityExistsError(
@@ -16215,7 +16210,7 @@ class SqlZenStore(BaseZenStore):
                 )
             session.execute(
                 delete(ModelVersionArtifactSchema).where(
-                    ModelVersionArtifactSchema.model_version_id  # type: ignore[arg-type]
+                    col(ModelVersionArtifactSchema.model_version_id)
                     == model_version_id
                 )
             )
@@ -16807,7 +16802,7 @@ class SqlZenStore(BaseZenStore):
                     select(TagResourceSchema.resource_type)
                     .where(
                         TagResourceSchema.tag_id == tag.id,
-                        TagResourceSchema.resource_type.not_in(  # type: ignore[attr-defined]
+                        col(TagResourceSchema.resource_type).not_in(
                             allowed_resource_types
                         ),
                     )
@@ -16870,11 +16865,11 @@ class SqlZenStore(BaseZenStore):
                             )
                             .join(
                                 PipelineSnapshotSchema,
-                                RunTemplateSchema.source_snapshot_id  # type: ignore[arg-type]
-                                == PipelineSnapshotSchema.id,
+                                col(RunTemplateSchema.source_snapshot_id)
+                                == col(PipelineSnapshotSchema.id),
                             )
-                            .where(TagResourceSchema.tag_id == tag.id)
-                            .group_by(PipelineSnapshotSchema.pipeline_id)  # type: ignore[arg-type]
+                            .where(col(TagResourceSchema.tag_id) == tag.id)
+                            .group_by(col(PipelineSnapshotSchema.pipeline_id))
                         )
 
                         results = session.exec(query).all()

@@ -71,7 +71,7 @@ class PipelineRunIdentifier(BaseModel):
         Returns:
             The id/name/prefix (if set, in this exact order).
         """
-        return self.id or self.name or self.prefix  # type: ignore[return-value]
+        return self.id or self.name or self.prefix  # ty: ignore[invalid-explicit-return]
 
     @model_validator(mode="after")
     def _validate_options(self) -> "PipelineRunIdentifier":

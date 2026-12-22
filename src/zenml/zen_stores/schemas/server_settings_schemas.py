@@ -53,10 +53,10 @@ class ServerSettingsSchema(SQLModel, table=True):
     # from the ZenML Pro API, with the workspace it was learned for. A database
     # restored into another workspace must not lend that workspace its
     # organization.
-    pro_workspace_id: Optional[UUID] = Field(nullable=True)
-    pro_organization_id: Optional[UUID] = Field(nullable=True)
-    pro_organization_name: Optional[str] = Field(nullable=True)
-    pro_workspace_name: Optional[str] = Field(nullable=True)
+    pro_workspace_id: Optional[UUID] = Field(default=None, nullable=True)
+    pro_organization_id: Optional[UUID] = Field(default=None, nullable=True)
+    pro_organization_name: Optional[str] = Field(default=None, nullable=True)
+    pro_workspace_name: Optional[str] = Field(default=None, nullable=True)
 
     def get_pro_identity(
         self, workspace_id: UUID

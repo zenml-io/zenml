@@ -486,7 +486,7 @@ class ArtifactVersionSchema(BaseSchema, RunMetadataInterface, table=True):
         except ValueError:
             version_number = None
         return cls(
-            artifact_id=artifact_version_request.artifact_id,
+            artifact_id=artifact_version_request.artifact_id,  # ty: ignore[invalid-argument-type]
             version=str(artifact_version_request.version),
             version_number=version_number,
             artifact_store_id=artifact_version_request.artifact_store_id,

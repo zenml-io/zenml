@@ -547,7 +547,7 @@ def _get_tag_resource_type(table: Type["AnySchema"]) -> str:
         RunTemplateSchema,
     )
 
-    resource_type_mapping = {
+    resource_type_mapping: Dict[Type["BaseSchema"], TaggableResourceTypes] = {
         ArtifactSchema: TaggableResourceTypes.ARTIFACT,
         ArtifactVersionSchema: TaggableResourceTypes.ARTIFACT_VERSION,
         ModelSchema: TaggableResourceTypes.MODEL,
@@ -749,16 +749,19 @@ class TaggableFilter(BaseFilter):
         sort_by, operand = self.sorting_params
 
         if sort_by == "tags":
-            from sqlmodel import asc, desc, func, select
+            from sqlmodel import asc, col, desc, func, select
 
             from zenml.enums import SorterOps
             from zenml.zen_stores.schemas import TagResourceSchema, TagSchema
 
             sorted_tags = (
                 select(TagResourceSchema.resource_id, TagSchema.name)
-                .join(TagSchema, TagResourceSchema.tag_id == TagSchema.id)  # type: ignore[arg-type]
+                .join(
+                    TagSchema,
+                    col(TagResourceSchema.tag_id) == col(TagSchema.id),
+                )
                 .filter(
-                    TagResourceSchema.resource_type  # type: ignore[arg-type]
+                    col(TagResourceSchema.resource_type)
                     == _get_tag_resource_type(table)
                 )
                 .order_by(
@@ -883,7 +886,9 @@ class RunMetadataFilterMixin(BaseFilter):
                 StepRunSchema,
             )
 
-            resource_type_mapping = {
+            resource_type_mapping: Dict[
+                Type["BaseSchema"], MetadataResourceTypes
+            ] = {
                 ArtifactVersionSchema: MetadataResourceTypes.ARTIFACT_VERSION,
                 ModelVersionSchema: MetadataResourceTypes.MODEL_VERSION,
                 PipelineRunSchema: MetadataResourceTypes.PIPELINE_RUN,

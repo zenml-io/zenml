@@ -186,7 +186,7 @@ def generate_config_schema(
                 if len(class_.model_fields) > 0:
                     settings_key = f"{component.type}:{component.name}"
                     settings_fields[settings_key] = (
-                        Optional[class_],
+                        Optional[class_],  # ty: ignore[invalid-type-form]
                         None,
                     )
 
@@ -237,7 +237,10 @@ def generate_config_schema(
             None,
         )
 
-    generic_step_fields["settings"] = (Optional[settings_model], None)
+    generic_step_fields["settings"] = (
+        Optional[settings_model],  # ty: ignore[invalid-type-form]
+        None,
+    )
 
     all_steps: Dict[str, Any] = {}
     all_steps_required = False
@@ -262,7 +265,7 @@ def generate_config_schema(
                 f"{step_name}_parameters", **parameter_fields
             )
             step_fields["parameters"] = (
-                Optional[parameters_class],
+                Optional[parameters_class],  # ty: ignore[invalid-type-form]
                 FieldInfo(default=...),
             )
 
@@ -285,7 +288,7 @@ def generate_config_schema(
             )
         else:
             all_steps[sanitized_step_name] = (
-                Optional[step_model],
+                Optional[step_model],  # ty: ignore[invalid-type-form]
                 FieldInfo(default=None, validation_alias=step_name),
             )
 
@@ -324,12 +327,15 @@ def generate_config_schema(
         else:
             top_level_fields[key] = (field_info.annotation, field_info)
 
-    top_level_fields["settings"] = (Optional[settings_model], None)
+    top_level_fields["settings"] = (
+        Optional[settings_model],  # ty: ignore[invalid-type-form]
+        None,
+    )
     if all_steps_required:
         top_level_fields["steps"] = (all_steps_model, FieldInfo(default=...))
     else:
         top_level_fields["steps"] = (
-            Optional[all_steps_model],
+            Optional[all_steps_model],  # ty: ignore[invalid-type-form]
             FieldInfo(default=None),
         )
 

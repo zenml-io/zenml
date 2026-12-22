@@ -49,7 +49,7 @@ class LogsRequest(ProjectScopedRequest):
 
     # TODO: This is being added for backwards compatibility with clients <0.84.0.
     # We can remove this with the upcoming breaking changes.
-    project: Optional[UUID] = Field(  # type: ignore[assignment]
+    project: Optional[UUID] = Field(  # ty: ignore[incompatible-attribute-override]
         default=None,
         title="The project to which this resource belongs.",
     )

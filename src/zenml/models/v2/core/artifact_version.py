@@ -787,7 +787,7 @@ class ArtifactVersionFilter(
         """
         custom_filters = super().get_custom_filters(table)
 
-        from sqlmodel import and_, select
+        from sqlmodel import and_, col, select
 
         from zenml.zen_stores.schemas import (
             ArtifactSchema,
@@ -818,10 +818,10 @@ class ArtifactVersionFilter(
 
         if self.only_unused:
             unused_filter = and_(
-                ArtifactVersionSchema.id.notin_(  # type: ignore[attr-defined]
+                col(ArtifactVersionSchema.id).notin_(
                     select(StepRunOutputArtifactSchema.artifact_id)
                 ),
-                ArtifactVersionSchema.id.notin_(  # type: ignore[attr-defined]
+                col(ArtifactVersionSchema.id).notin_(
                     select(StepRunInputArtifactSchema.artifact_id)
                 ),
             )
@@ -905,13 +905,13 @@ class LazyArtifactVersionResponse(ArtifactVersionResponse):
     a pipeline context available only during pipeline compilation.
     """
 
-    id: Optional[UUID] = None  # type: ignore[assignment]
+    id: Optional[UUID] = None  # ty: ignore[incompatible-attribute-override]
     lazy_load_name: Optional[str] = None
     lazy_load_version: Optional[str] = None
     lazy_load_model_name: str
     lazy_load_model_version: Optional[str] = None
 
-    def get_body(self) -> None:  # type: ignore[override]
+    def get_body(self) -> None:  # ty: ignore[incompatible-method-override]
         """Protects from misuse of the lazy loader.
 
         Raises:
@@ -919,7 +919,7 @@ class LazyArtifactVersionResponse(ArtifactVersionResponse):
         """
         raise RuntimeError("Cannot access artifact body before pipeline runs.")
 
-    def get_metadata(self) -> None:  # type: ignore[override]
+    def get_metadata(self) -> None:  # ty: ignore[incompatible-method-override]
         """Protects from misuse of the lazy loader.
 
         Raises:
@@ -938,7 +938,7 @@ class LazyArtifactVersionResponse(ArtifactVersionResponse):
         """
         from zenml.metadata.lazy_load import RunMetadataLazyGetter
 
-        return RunMetadataLazyGetter(  # type: ignore[return-value]
+        return RunMetadataLazyGetter(  # ty: ignore[invalid-explicit-return]
             self.lazy_load_model_name,
             self.lazy_load_model_version,
             self.lazy_load_name,

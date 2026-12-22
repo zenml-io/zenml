@@ -67,6 +67,7 @@ class TriggerSnapshotSchema(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utc_now)
 
     dispatch_state: str | None = Field(
+        default=None,
         sa_column=Column(
             String(length=TEXT_FIELD_MAX_LENGTH).with_variant(TEXT, "mysql"),
             nullable=True,

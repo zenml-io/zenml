@@ -416,7 +416,7 @@ class ModelFilter(ProjectScopedFilter, TaggableFilter):
                 )
                 .outerjoin(
                     ModelVersionSchema,
-                    ModelSchema.id == ModelVersionSchema.model_id,  # type: ignore[arg-type]
+                    col(ModelSchema.id) == col(ModelVersionSchema.model_id),
                 )
                 .group_by(col(ModelSchema.id))
                 .subquery()

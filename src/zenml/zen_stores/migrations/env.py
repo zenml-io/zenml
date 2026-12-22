@@ -38,7 +38,7 @@ def run_migrations() -> None:
         store_cfg = GlobalConfiguration().get_default_store()
 
     store = SqlZenStore(
-        config=store_cfg,
+        config=store_cfg,  # ty: ignore[invalid-argument-type]
         skip_default_registrations=True,
         skip_migrations=True,
     )

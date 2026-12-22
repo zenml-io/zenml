@@ -41,12 +41,12 @@ def jl_arg(column: Any) -> InstrumentedAttribute[Any]:
 
 def get_page_from_list(
     items_list: List[S],
-    response_model: Type[BaseResponse],  # type: ignore[type-arg]
+    response_model: Type[BaseResponse[Any, Any, Any]],
     size: int = 5,
     page: int = 1,
     include_resources: bool = False,
     include_metadata: bool = False,
-) -> Page[BaseResponse]:  # type: ignore[type-arg]
+) -> Page[BaseResponse[Any, Any, Any]]:
     """Converts list of schemas into page of response models.
 
     Args:
@@ -76,7 +76,7 @@ def get_page_from_list(
         )
         for item in items_list[start:end]
     ]
-    return Page[response_model](  # type: ignore[valid-type]
+    return Page[response_model](  # ty: ignore[invalid-type-form]
         index=page,
         max_size=size,
         total_pages=total_pages,
@@ -154,7 +154,7 @@ def resolve_metadata_collection(
             metadata[key] = {
                 k: v
                 for item in values
-                for k, v in item.value.items()  # type: ignore[union-attr]
+                for k, v in item.value.items()  # ty: ignore[missing-union-attribute]
             }
         else:
             metadata[key] = values[-1].value

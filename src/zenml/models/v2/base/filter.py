@@ -970,6 +970,8 @@ class BaseFilter(BaseModel):
                 operator.ONEOF,
                 operator.NOT_ONEOF,
             }:
+                if not isinstance(value, (str, bytes, bytearray)):
+                    raise ValueError(ONEOF_ERROR)
                 try:
                     value = json.loads(value)
                     if not isinstance(value, list):

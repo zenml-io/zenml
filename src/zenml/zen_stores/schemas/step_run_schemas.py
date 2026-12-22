@@ -109,6 +109,7 @@ class StepRunSchema(NamedSchema, RunMetadataInterface, table=True):
     start_time: Optional[datetime] = Field(nullable=True)
     end_time: Optional[datetime] = Field(nullable=True)
     latest_heartbeat: Optional[datetime] = Field(
+        default=None,
         nullable=True,
         description="The latest execution heartbeat.",
     )
@@ -130,7 +131,7 @@ class StepRunSchema(NamedSchema, RunMetadataInterface, table=True):
             nullable=True,
         )
     )
-    heartbeat_threshold: Optional[int] = Field(nullable=True)
+    heartbeat_threshold: Optional[int] = Field(default=None, nullable=True)
     step_type: Optional[str] = Field(nullable=True, default=None)
     substitutions: Optional[str] = Field(
         sa_column=Column(
@@ -190,7 +191,7 @@ class StepRunSchema(NamedSchema, RunMetadataInterface, table=True):
         ondelete="SET NULL",
         nullable=True,
     )
-    resource_request_id: Optional[UUID] = Field(nullable=True)
+    resource_request_id: Optional[UUID] = Field(default=None, nullable=True)
 
     # Relationships
     project: "ProjectSchema" = Relationship(back_populates="step_runs")
@@ -255,15 +256,16 @@ class StepRunSchema(NamedSchema, RunMetadataInterface, table=True):
     )
     # In legacy pipelines (before snapshots, former deployments), the config
     # is stored as a string in the step run.
-    step_configuration: str = Field(
+    step_configuration: Optional[str] = Field(
+        default=None,
         sa_column=Column(
             String(length=MEDIUMTEXT_MAX_LENGTH).with_variant(
                 MEDIUMTEXT, "mysql"
             ),
             nullable=True,
-        )
+        ),
     )
-    model_config = ConfigDict(protected_namespaces=())  # type: ignore[assignment]
+    model_config = ConfigDict(protected_namespaces=())  # ty: ignore[invalid-assignment]
 
     @classmethod
     def get_query_options(
@@ -531,7 +533,7 @@ class StepRunSchema(NamedSchema, RunMetadataInterface, table=True):
                 )
                 if self.exception_info
                 else None,
-                snapshot_id=self.snapshot_id,
+                snapshot_id=self.snapshot_id,  # ty: ignore[invalid-argument-type]
                 pipeline_run_id=self.pipeline_run_id,
                 original_step_run_id=self.original_step_run_id,
                 parent_step_ids=[p.parent_id for p in self.parents],
