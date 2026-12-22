@@ -22,7 +22,7 @@ from pydantic import BaseModel
 
 from zenml.enums import ArtifactType, VisualizationType
 from zenml.materializers.base_materializer import BaseMaterializer
-from zenml.utils import yaml_utils
+from zenml.utils import pydantic_utils, yaml_utils
 
 if TYPE_CHECKING:
     from zenml.metadata.metadata_types import MetadataType
@@ -52,7 +52,12 @@ class PydanticMaterializer(BaseMaterializer):
         data_path = os.path.join(self.uri, DEFAULT_FILENAME)
         if self.artifact_store.exists(data_path):
             contents = yaml_utils.read_json(data_path)
-            return data_type.model_validate(contents)
+            return data_type.model_validate(
+                contents,
+                **pydantic_utils.get_by_name_validation_kwargs(
+                    data_type.model_validate
+                ),
+            )
         else:
             legacy_data_path = os.path.join(self.uri, LEGACY_FILENAME)
             if self.artifact_store.exists(legacy_data_path):
@@ -61,7 +66,12 @@ class PydanticMaterializer(BaseMaterializer):
                 # encoded the data before writing it to a file. The first round
                 # of decoding happens in the `read_json` function, we now call
                 # `model_validate_json` to decode the data again.
-                return data_type.model_validate_json(contents)
+                return data_type.model_validate_json(
+                    contents,
+                    **pydantic_utils.get_by_name_validation_kwargs(
+                        data_type.model_validate_json
+                    ),
+                )
             else:
                 raise FileNotFoundError(
                     f"No data found at {data_path} or {legacy_data_path}."

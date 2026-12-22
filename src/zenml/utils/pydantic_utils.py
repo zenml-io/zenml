@@ -72,6 +72,32 @@ def sequence_like(v: Any) -> bool:
     return isinstance(v, (list, tuple, set, frozenset, GeneratorType, deque))
 
 
+def get_by_name_validation_kwargs(
+    validate: Callable[..., Any],
+) -> Dict[str, Any]:
+    """Get keyword arguments that make pydantic also validate by field name.
+
+    `model_dump()` writes field names, but fields that define an alias can by
+    default only be populated using that alias. Without these arguments,
+    dumped data of such a model can't be validated again.
+
+    Args:
+        validate: The pydantic validation method that will be called.
+
+    Returns:
+        The keyword arguments for the validation method. Empty if the method
+        does not support this option, which is the case for pydantic versions
+        before 2.11 and classes like `SQLModel` that override the method.
+    """
+    try:
+        parameters = inspect.signature(validate).parameters
+    except (NameError, TypeError, ValueError):
+        # Python 3.14 evaluates the annotations of the method, which fails for
+        # names that are only imported for type checking.
+        return {}
+    return {"by_name": True} if "by_name" in parameters else {}
+
+
 def update_model(
     original: M,
     update: Union["BaseModel", Dict[str, Any]],
