@@ -499,6 +499,17 @@ include = ["src/zenml/zen_stores/migrations/**"]
 possibly-missing-submodule = "ignore"
 
 [[tool.ty.overrides]]
+include = [
+    "src/zenml/zen_stores/migrations/versions/7b651bf6822e_track_secrets_in_db.py",
+    "src/zenml/zen_stores/migrations/versions/8d638fcb4bd5_add_execution_control_columns.py",
+]
+
+[tool.ty.overrides.rules]
+# Historical migrations already on `develop`/`main` are frozen and must not be edited.
+invalid-argument-type = "ignore"
+missing-type-argument = "ignore"
+
+[[tool.ty.overrides]]
 include = ["src/zenml/integrations/**"]
 
 [tool.ty.overrides.rules]

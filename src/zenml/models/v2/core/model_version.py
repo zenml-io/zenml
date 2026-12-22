@@ -733,6 +733,7 @@ class ModelVersionFilter(
             A list of custom filters.
         """
         from sqlalchemy import and_
+        from sqlmodel import col
 
         from zenml.zen_stores.schemas import (
             ModelSchema,
@@ -748,7 +749,8 @@ class ModelVersionFilter(
             for model_filter in model_filters:
                 custom_filters.append(
                     and_(
-                        ModelVersionSchema.model_id == ModelSchema.id,  # type: ignore[arg-type]
+                        col(ModelVersionSchema.model_id)
+                        == col(ModelSchema.id),
                         self.generate_name_or_id_query_conditions(
                             value=model_filter, table=ModelSchema
                         ),

@@ -118,8 +118,8 @@ class PipelineSnapshotSchema(BaseSchema, table=True):
     )
     client_environment: str = Field(sa_column=Column(TEXT, nullable=False))
     run_name_template: str = Field(nullable=False)
-    client_version: str = Field(nullable=True)
-    server_version: str = Field(nullable=True)
+    client_version: Optional[str] = Field(nullable=True)
+    server_version: Optional[str] = Field(nullable=True)
     pipeline_version_hash: Optional[str] = Field(nullable=True, default=None)
     pipeline_spec: Optional[str] = Field(
         sa_column=Column(

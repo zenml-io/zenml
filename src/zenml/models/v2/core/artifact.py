@@ -314,7 +314,8 @@ class ArtifactFilter(ProjectScopedFilter, TaggableFilter):
                 )
                 .outerjoin(
                     ArtifactVersionSchema,
-                    ArtifactSchema.id == ArtifactVersionSchema.artifact_id,  # type: ignore[arg-type]
+                    col(ArtifactSchema.id)
+                    == col(ArtifactVersionSchema.artifact_id),
                 )
                 .group_by(col(ArtifactSchema.id))
                 .subquery()

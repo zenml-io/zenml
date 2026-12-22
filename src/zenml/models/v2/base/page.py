@@ -66,7 +66,7 @@ class Page(BaseModel, Generic[B]):
         """
         return self.items[index]
 
-    def __iter__(self) -> Generator[B, None, None]:  # type: ignore[override]
+    def __iter__(self) -> Generator[B, None, None]:  # ty: ignore[incompatible-method-override]
         """Return an iterator over the items in the page.
 
         This enables `for item in page` loops, but breaks `dict(page)`.

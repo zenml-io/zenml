@@ -175,11 +175,13 @@ class TriggerSchema(NamedSchema, table=True):
     )
 
     source_entity: str | None = Field(
+        default=None,
         sa_column=Column(VARCHAR(255), default=None, nullable=True),
         description="The event source(e.g. pipeline:<uuid>. Applicable for platform events.",
     )
 
     target_events: str | None = Field(
+        default=None,
         sa_column=Column(
             String(length=TEXT_FIELD_MAX_LENGTH).with_variant(TEXT, "mysql"),
             nullable=True,
@@ -394,7 +396,7 @@ class TriggerSchema(NamedSchema, table=True):
         return response_cls(
             id=self.id,
             name=self.name,
-            body=body,
+            body=body,  # ty: ignore[invalid-argument-type]
             metadata=metadata,
             resources=resources,
         )

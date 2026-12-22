@@ -25,7 +25,7 @@ from zenml.utils.time_utils import utc_now
 if TYPE_CHECKING:
     from zenml.models.v2.base.base import BaseResponse
 
-    B = TypeVar("B", bound=BaseResponse)  # type: ignore[type-arg]
+    B = TypeVar("B", bound=BaseResponse[Any, Any, Any])
 
 
 class BaseSchema(SQLModel):

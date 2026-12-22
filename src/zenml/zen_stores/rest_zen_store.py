@@ -337,7 +337,9 @@ Json = Union[Dict[str, Any], List[Any], str, int, float, bool, None]
 
 
 AnyRequest = TypeVar("AnyRequest", bound=BaseRequest)
-AnyResponse = TypeVar("AnyResponse", bound=BaseIdentifiedResponse)  # type: ignore[type-arg]
+AnyResponse = TypeVar(
+    "AnyResponse", bound=BaseIdentifiedResponse[Any, Any, Any]
+)
 AnyModel = TypeVar("AnyModel", bound=BaseModel)
 
 
@@ -2607,7 +2609,7 @@ class RestZenStore(BaseZenStore):
         Raises:
             ValueError: If an unexpected payload is retrieved.
         """
-        body: dict[str, Any] = self.post(TRIGGERS, body=trigger)  # type: ignore[assignment]
+        body: dict[str, Any] = self.post(TRIGGERS, body=trigger)  # ty: ignore[invalid-assignment]
 
         try:
             response_model = TYPE_TO_RESPONSE_MAPPING[body["body"]["type"]]
@@ -2630,7 +2632,7 @@ class RestZenStore(BaseZenStore):
         Raises:
             ValueError: In case of bad response.
         """
-        body: dict[str, Any] = self.get(  # type: ignore[assignment]
+        body: dict[str, Any] = self.get(  # ty: ignore[invalid-assignment]
             f"{TRIGGERS}/{str(trigger_id)}", params={"hydrate": hydrate}
         )
 
@@ -2657,7 +2659,7 @@ class RestZenStore(BaseZenStore):
         Raises:
             ValueError: In case of bad response.
         """
-        body: dict[str, Any] = self.get(  # type: ignore[assignment]
+        body: dict[str, Any] = self.get(  # ty: ignore[invalid-assignment]
             TRIGGERS,
             params={
                 "hydrate": hydrate,
@@ -2665,7 +2667,7 @@ class RestZenStore(BaseZenStore):
             },
         )
 
-        page_of_items: Page[AnyResponse] = Page.model_validate(body)  # type: ignore[valid-type]
+        page_of_items: Page[Any] = Page.model_validate(body)
 
         if not page_of_items.items:
             return page_of_items
@@ -2697,7 +2699,7 @@ class RestZenStore(BaseZenStore):
         Raises:
             ValueError: In case of bad response.
         """
-        body: dict[str, Any] = self.put(  # type: ignore[assignment]
+        body: dict[str, Any] = self.put(  # ty: ignore[invalid-assignment]
             f"{TRIGGERS}/{trigger_id}",
             body=trigger_update,
             params=None,

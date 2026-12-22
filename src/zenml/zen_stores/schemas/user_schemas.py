@@ -75,24 +75,26 @@ class UserSchema(NamedSchema, table=True):
 
     is_service_account: bool = Field(default=False)
     full_name: str
-    description: Optional[str] = Field(sa_column=Column(TEXT, nullable=True))
-    email: Optional[str] = Field(nullable=True)
+    description: Optional[str] = Field(
+        default=None, sa_column=Column(TEXT, nullable=True)
+    )
+    email: Optional[str] = Field(default=None, nullable=True)
     avatar_url: Optional[str] = Field(
         default=None,
         sa_column=Column(TEXT, nullable=True),
     )
     active: bool
-    password: Optional[str] = Field(nullable=True)
+    password: Optional[str] = Field(default=None, nullable=True)
     password_changed_at: Optional[datetime] = Field(
         default=None, nullable=True
     )
-    activation_token: Optional[str] = Field(nullable=True)
+    activation_token: Optional[str] = Field(default=None, nullable=True)
     email_opted_in: Optional[bool] = Field(nullable=True)
     external_user_id: Optional[UUID] = Field(nullable=True)
     is_admin: bool = Field(default=False)
-    user_metadata: Optional[str] = Field(nullable=True)
+    user_metadata: Optional[str] = Field(default=None, nullable=True)
     oidc_claims: Optional[Dict[str, Any]] = Field(
-        sa_column=Column(JSON, nullable=True)
+        default=None, sa_column=Column(JSON, nullable=True)
     )
 
     default_project_id: Optional[UUID] = build_foreign_key_field(
