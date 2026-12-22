@@ -96,7 +96,7 @@ Former root headings covered here:
   unused import/variable checks, Ruff formatting checks, and `ty check` across
   `linux`, `darwin`, and `win32`.
 - For focused type checks, run `ty check` on the changed file or package under
-  `src/zenml`, `src/zenml_mcp`, or `tests/harness` (note: passing a directory
+  `src/zenml`, `src/zenml_cli`, `src/zenml_mcp`, or `tests/harness` (note: passing a directory
   outside `[tool.ty.src] include` skips it cleanly, whereas passing an
   explicit file path checks it directly).
 - Use `# ty: ignore[rule-name]` for new suppressions (`ty` does not honor

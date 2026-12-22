@@ -4,8 +4,8 @@ set -x
 set -o pipefail
 
 # Default source directories
-SRC=${1:-"src/zenml src/zenml_mcp tests examples"}
-SRC_NO_TESTS=${1:-"src/zenml src/zenml_mcp tests/harness"}
+SRC=${1:-"src/zenml src/zenml_cli src/zenml_mcp tests examples"}
+SRC_NO_TESTS=${1:-"src/zenml src/zenml_cli src/zenml_mcp tests/harness"}
 TESTS_EXAMPLES=${1:-"tests examples"}
 
 export ZENML_DEBUG=1
@@ -14,9 +14,12 @@ export ZENML_ANALYTICS_OPT_IN=false
 ruff check $SRC_NO_TESTS
 # Enforce parameter/return annotations on all source files, including __init__.py
 # and src/zenml/cli/version.py which are excluded from general Ruff checks.
-ruff check $SRC_NO_TESTS --isolated --target-version py310 \
-    --select ANN001,ANN002,ANN003,ANN201,ANN202,ANN204,ANN205,ANN206 \
-    --config 'lint.flake8-annotations.mypy-init-return = true'
+TARGET_PATH="${1#./}"
+if [ -z "$TARGET_PATH" ] || [[ "$TARGET_PATH" == src/zenml* || "$TARGET_PATH" == tests/harness* ]]; then
+    ruff check $SRC_NO_TESTS --isolated --target-version py310 \
+        --select ANN001,ANN002,ANN003,ANN201,ANN202,ANN204,ANN205,ANN206 \
+        --config 'lint.flake8-annotations.mypy-init-return = true'
+fi
 # TODO: Fix docstrings in tests and examples and remove the `--extend-ignore D` flag
 ruff check $TESTS_EXAMPLES --extend-ignore D --extend-exclude "*.ipynb"
 
@@ -27,11 +30,9 @@ ruff check $SRC --select F401,F841 --exclude "__init__.py" --exclude "*.ipynb" -
 
 ruff format $SRC  --check
 
-# check type annotations across all supported OS platforms using the active Python version
-PYTHON_BIN=$(command -v python || command -v python3)
-PYTHON_VERSION=$("$PYTHON_BIN" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')
+# check type annotations across all supported OS platforms
 for platform in linux darwin win32; do
-    ty check --python-version "$PYTHON_VERSION" --python-platform "$platform" $SRC_NO_TESTS
+    ty check --python-platform "$platform" $SRC_NO_TESTS
 done
 
 

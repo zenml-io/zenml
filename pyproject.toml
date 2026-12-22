@@ -377,7 +377,7 @@ skips = ["B615"]
 baseline = "ty-baseline.json"
 
 [tool.ty.src]
-include = ["src/zenml", "src/zenml_mcp", "tests/harness"]
+include = ["src/zenml", "src/zenml_cli", "src/zenml_mcp", "tests/harness"]
 
 [tool.ty.terminal]
 error-on-warning = true
