@@ -30,7 +30,7 @@ All reusable workflows use `secrets: inherit` for centralized secret management.
 Runs automatically on all PRs and pushes to main:
 - Spellcheck
 - SQLite migration testing
-- Linting (ubuntu, Python 3.11) — includes Ruff, pydoclint, yamlfix, zizmor, and mypy
+- Linting (ubuntu, Python 3.11) — includes Ruff, pydoclint, yamlfix, zizmor, and ty
 - Unit tests (ubuntu, Python 3.11)
 - Integration tests (default and docker/MySQL environments, sharded, with test lanes).
   The docker/MySQL environment is the only place the example projects run against a
@@ -47,9 +47,8 @@ Gated by `run-slow-ci` label (checked dynamically):
 - Tests run in shards and test lanes (see below). Tests start independently of lint in
   both CI workflows; slow CI still requires the label. Lint failures still fail the
   workflow, but tests can use runner time even when lint fails. There is no Windows or
-  macOS lint job: ruff and
-  pydoclint do not depend on the OS, and `mypy-platforms` type-checks the Windows and macOS
-  `sys.platform` branches from Ubuntu with `mypy --platform`.
+  macOS lint job: ruff and pydoclint do not depend on the OS, and `scripts/lint.sh` runs
+  `ty check` for `linux`, `darwin`, and `win32` from Ubuntu.
 - Full database migration tests (MySQL, MariaDB, SQLite)
 - VSCode tutorial pipeline tests
 - Base package functionality tests

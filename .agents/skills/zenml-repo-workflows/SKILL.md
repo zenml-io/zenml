@@ -91,10 +91,17 @@ Former root headings covered here:
 - For YAML/workflow changes, run the relevant yamlfix and zizmor checks. Use
   unscoped scripts when repository-wide validation is intended, and inspect
   formatting changes before staging.
-- The lint script runs Ruff, pydoclint on `src/zenml tests/harness`, yamlfix,
-  zizmor, unused import/variable checks, Ruff formatting checks, and mypy.
-- Full mypy is slow on the whole codebase. For focused work, run mypy on the
-  changed file or package.
+- The lint script runs Ruff (including `ANN` annotation checks across all
+  source files), pydoclint on `src/zenml tests/harness`, yamlfix, zizmor,
+  unused import/variable checks, Ruff formatting checks, and `ty check` across
+  `linux`, `darwin`, and `win32`.
+- For focused type checks, run `ty check` on the changed file or package under
+  `src/zenml`, `src/zenml_mcp`, or `tests/harness` (note: passing a directory
+  outside `[tool.ty.src] include` skips it cleanly, whereas passing an
+  explicit file path checks it directly).
+- Use `# ty: ignore[rule-name]` for new suppressions (`ty` does not honor
+  mypy-coded `# type: ignore[code]` comments). Do not run
+  `ty check --update-baseline` on a partial path or partial local environment.
 - Run targeted pytest files or tests for changed behavior. Avoid the full local
   test suite unless there is a specific reason.
 - Once relevant checks pass, repeat or broaden them only for subsequent
@@ -202,7 +209,7 @@ For code established to be internal, search usages and update affected callers.
 Do not infer that a symbol is internal solely because it lacks a root export.
 
 Integrations should avoid ZenML private methods because future external
-integration packages will not be protected by in-repo mypy checks.
+integration packages will not be protected by in-repo ty checks.
 
 ### Prefer Typing Over Dynamic Attribute Checks
 
