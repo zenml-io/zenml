@@ -174,8 +174,11 @@ jobs:
       - name: Free disk space
         uses: $/.github/actions/free_disk_space
       - name: Install libomp
+        id: install_libomp
         if: ${{ inputs.os == 'macos-latest' || inputs.os == 'macos-13' }}
-        run: brew install libomp
+        run: |
+          brew install libomp
+          echo "library_path=$(brew --prefix libomp)/lib/libomp.dylib" >> "$GITHUB_OUTPUT"
       - name: Setup environment
         uses: $/.github/actions/setup_environment
         with:
@@ -209,6 +212,7 @@ jobs:
           SHARD_COUNT: ${{ strategy.job-total }}
           SHARD: ${{ matrix.shard }}
           TEST_LANES: ${{ inputs.lanes }}
+          PYTEST_DYLD_INSERT_LIBRARIES: ${{ steps.install_libomp.outputs.library_path }}
       - name: Setup tmate session after tests
         if: ${{ inputs.enable_tmate == 'always' || (inputs.enable_tmate == 'on-failure' && failure()) }}
         uses: mxschmitt/action-tmate@35b54afac29c97fb54faba5b513f8fbd1882f113  # v3.24

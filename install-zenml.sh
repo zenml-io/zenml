@@ -255,14 +255,25 @@ install_uv() {
   step "Installing uv (Python package manager, from astral.sh)"
   # Download to a file first: `quiet` closes stdin, so piping into `sh -s`
   # would hand the installer an empty script.
+  # astral's PowerShell installer is the supported one on Windows; its shell
+  # installer needs `unzip`, which Git Bash does not always ship.
   UV_INSTALLER="$(mktemp)"
+  if [ "$IS_WINDOWS" = "1" ] && have powershell; then
+    UV_INSTALLER_URL=https://astral.sh/uv/install.ps1
+    # PowerShell only runs a script file with a .ps1 extension.
+    mv "$UV_INSTALLER" "$UV_INSTALLER.ps1"; UV_INSTALLER="$UV_INSTALLER.ps1"
+    UV_INSTALLER_CMD=(powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$UV_INSTALLER")")
+  else
+    UV_INSTALLER_URL=https://astral.sh/uv/install.sh
+    UV_INSTALLER_CMD=(sh "$UV_INSTALLER" --quiet)
+  fi
   trap 'rm -f "$UV_INSTALLER"; rm -rf "${INSTALL_TMP:-}"' EXIT
-  fetch_to_stdout https://astral.sh/uv/install.sh >"$UV_INSTALLER" \
-    || die "Could not download the uv installer from https://astral.sh/uv/install.sh"
+  fetch_to_stdout "$UV_INSTALLER_URL" >"$UV_INSTALLER" \
+    || die "Could not download the uv installer from $UV_INSTALLER_URL"
   if [ "$ZENML_INSTALL_NO_MODIFY_PATH" = "1" ]; then
     export UV_NO_MODIFY_PATH=1
   fi
-  quiet env PATH="$ORIG_PATH" sh "$UV_INSTALLER" --quiet \
+  quiet env PATH="$ORIG_PATH" "${UV_INSTALLER_CMD[@]}" \
     || die "uv install failed. Install it from https://docs.astral.sh/uv/ and re-run."
   rm -f "$UV_INSTALLER"; trap 'rm -rf "${INSTALL_TMP:-}"' EXIT
   # Use the binary we just installed by absolute path, and put its directory

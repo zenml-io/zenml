@@ -13,6 +13,7 @@
 #  permissions and limitations under the License.
 
 import os
+import platform
 from datetime import datetime
 from uuid import uuid4
 
@@ -118,6 +119,10 @@ def _in_memory_traversal_store(tmp_path, monkeypatch):
     return artifact_store, outside_file
 
 
+@pytest.mark.skipif(
+    platform.system() == "Windows",
+    reason="Windows does not allow colons in directory names",
+)
 def test_rejects_in_memory_uri_traversal_without_local_file_access(
     tmp_path, monkeypatch
 ):
@@ -149,6 +154,10 @@ def test_rejects_in_memory_uri_traversal_without_local_file_access(
     assert outside_file.read_text() == "content"
 
 
+@pytest.mark.skipif(
+    platform.system() == "Windows",
+    reason="Windows does not allow colons in directory names",
+)
 @pytest.mark.parametrize("server", [False, True])
 def test_in_memory_uris_short_circuit_with_local_file_access(
     tmp_path, monkeypatch, server

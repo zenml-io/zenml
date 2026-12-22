@@ -20,7 +20,7 @@ wheel-exclude = ["zenml_mcp/ui/mcp-kit/**"]
 
 [project]
 name = "zenml"
-version = "0.99.0"
+version = "0.100.0"
 description = "ZenML: MLOps for Reliable AI: from Classical AI to Agents."
 authors = [{name = "ZenML GmbH", email = "info@zenml.io"}]
 readme = "README.md"

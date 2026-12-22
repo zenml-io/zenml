@@ -25,3 +25,5 @@ jobs:
         with:
           files: .
           config: ./.typos.toml
+      - name: Check shared skill parity
+        run: bash scripts/check-skill-parity.sh

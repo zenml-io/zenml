@@ -3,11 +3,6 @@ name: Publish Docker images
 on:
   workflow_call:
     inputs:
-      config_file:
-        description: YAML config for Google Cloud Build
-        required: false
-        type: string
-        default: release-cloudbuild.yaml
       zenml_nightly:
         description: Set to true for nightly builds
         required: false
@@ -18,19 +13,21 @@ env:
   ZENML_LOGGING_VERBOSITY: debug
   ZENML_ANALYTICS_OPT_IN: false
 jobs:
-  publish_to_docker:
-    name: Publish Docker 🐋 image 🖼️ to Dockerhub
+  determine_version:
+    name: Determine image version
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write
-    env:
-      PYTHONIOENCODING: utf-8
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           ref: ${{ inputs.zenml_nightly && 'develop' || github.ref }}
+          persist-credentials: false
+      # Computed once so that all images of a nightly share the same date tag.
       - name: Determine version
+        id: version
         run: |-
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             VERSION=${GITHUB_REF#refs/tags/}
@@ -40,25 +37,47 @@ jobs:
             VERSION="${CURRENT_VERSION}.dev${DATE}"
           fi
           VERSION=$(echo $VERSION | sed 's/[^a-zA-Z0-9._-]/-/g')
-          echo "VERSION=$VERSION" >> $GITHUB_ENV
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Determined VERSION=$VERSION"
-      # Setup gcloud CLI
-      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093  # v3.0.0
+  publish_to_docker:
+    name: Publish ${{ matrix.target }} image (Python ${{ matrix.python-version }})
+      to Dockerhub
+    needs: determine_version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      # Let the other images finish so that only the failed ones need a rerun.
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.zenml_nightly && '[{"target":"client","python-version":"3.10"},{"target":"server","python-version":"3.11"}]'
+          || '[{"target":"client","python-version":"3.10"},{"target":"client","python-version":"3.11"},{"target":"client","python-version":"3.12"},{"target":"client","python-version":"3.13"},{"target":"client","python-version":"3.14"},{"target":"server","python-version":"3.11"}]')
+          }}
+    env:
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
-          credentials_json: ${{ secrets.GCP_CLOUDBUILD_SERVICE_ACCOUNT }}
-      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db  # v3.0.1
+          ref: ${{ inputs.zenml_nightly && 'develop' || github.ref }}
+          persist-credentials: false
+      - name: Login to Docker Hub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
-          service_account_email: ${{ secrets.GCP_CLOUDBUILD_EMAIL }}
-          service_account_key: ${{ secrets.GCP_CLOUDBUILD_KEY }}
-          project_id: ${{ secrets.GCP_CLOUDBUILD_PROJECT }}
-
-      # Cloudbuild
-      - name: Build docker images
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Build and push image
         run: |-
-          echo "Building Docker image with tag: ${VERSION}"
-          gcloud builds submit \
-            --quiet \
-            --config=${INPUTS_CONFIG_FILE} \
-            --substitutions=TAG_NAME=$VERSION
+          nightly_flag=()
+          if [[ "${ZENML_NIGHTLY}" == "true" ]]; then
+            nightly_flag=(--nightly)
+          fi
+          bash scripts/build-release-docker-image.sh \
+            --target "${TARGET}" \
+            --python-version "${PYTHON_VERSION}" \
+            --version "${VERSION}" \
+            "${nightly_flag[@]}"
         env:
-          INPUTS_CONFIG_FILE: ${{inputs.config_file}}
+          TARGET: ${{ matrix.target }}
+          PYTHON_VERSION: ${{ matrix.python-version }}
+          VERSION: ${{ needs.determine_version.outputs.version }}
+          ZENML_NIGHTLY: ${{ inputs.zenml_nightly }}

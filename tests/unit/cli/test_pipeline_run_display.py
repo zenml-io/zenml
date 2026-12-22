@@ -36,7 +36,7 @@ from zenml.metadata.metadata_types import DType, Path, StorageSize, Uri
 def _make_artifact(
     name: str = "model",
     version: str = "1",
-    uri: str = "/tmp/artifacts/model",
+    uri: str = "s3://bucket/artifacts/model",
     artifact_type: ArtifactType = ArtifactType.MODEL,
     permission_denied: bool = False,
 ) -> Any:
