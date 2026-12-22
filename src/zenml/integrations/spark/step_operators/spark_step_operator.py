@@ -156,7 +156,7 @@ class SparkStepOperator(BaseStepOperator):
                 key,
                 secret,
                 _,
-            ) = artifact_store._get_credentials()  # type:ignore[attr-defined]
+            ) = artifact_store._get_credentials()  # ty: ignore[missing-attribute]
             if key and secret:
                 spark_config.setAll(
                     [
@@ -239,7 +239,10 @@ class SparkStepOperator(BaseStepOperator):
         command += [f"--conf {c[0]}={c[1]}" for c in spark_config.getAll()]
 
         # Add the application path
-        command.append(self.application_path)  # type: ignore[arg-type]
+        application_path = self.application_path
+        if application_path is None:
+            raise RuntimeError("Spark application path is not set.")
+        command.append(application_path)
 
         # Update the default step operator command to use the spark entrypoint
         # configuration

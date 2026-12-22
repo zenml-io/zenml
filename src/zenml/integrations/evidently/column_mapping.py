@@ -13,7 +13,7 @@
 #  permissions and limitations under the License.
 """ZenML representation of an Evidently column mapping."""
 
-from typing import List, Optional, Sequence, Union
+from typing import Any, List, Optional, Sequence, Union, cast
 
 from evidently.legacy.pipeline.column_mapping import (  # type: ignore[import-untyped]
     ColumnMapping,
@@ -84,7 +84,7 @@ class EvidentlyColumnMapping(BaseModel):
             self.datetime_features or column_mapping.datetime_features
         )
         column_mapping.target_names = (
-            self.target_names or column_mapping.target_names
+            cast(Any, self.target_names) or column_mapping.target_names
         )
         column_mapping.task = self.task or column_mapping.task
         column_mapping.pos_label = self.pos_label or column_mapping.pos_label

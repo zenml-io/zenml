@@ -420,7 +420,7 @@ class GreatExpectationsDataValidator(BaseDataValidator):
                 )
 
             profiler = UserConfigurableProfiler(
-                profile_dataset=validator, **profiler_kwargs
+                profile_dataset=validator, **(profiler_kwargs or {})
             )
 
             suite = profiler.build_suite()

@@ -22,7 +22,6 @@ import docker.errors as docker_errors
 from bentoml.client import Client
 
 from zenml.client import Client as ZenMLClient
-from zenml.constants import DEFAULT_LOCAL_SERVICE_IP_ADDRESS
 from zenml.container_engines import get_container_engine
 from zenml.enums import ServiceState
 from zenml.integrations.bentoml.constants import (
@@ -147,7 +146,6 @@ class BentoMLContainerDeploymentService(
                 config=BentoMLContainerDeploymentEndpointConfig(
                     protocol=ServiceEndpointProtocol.HTTP,
                     port=config.port or BENTOML_DEFAULT_PORT,
-                    ip_address=config.host or DEFAULT_LOCAL_SERVICE_IP_ADDRESS,
                     prediction_url_path=BENTOML_PREDICTION_URL_PATH,
                 ),
                 monitor=HTTPEndpointHealthMonitor(

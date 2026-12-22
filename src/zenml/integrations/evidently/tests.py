@@ -78,7 +78,9 @@ class EvidentlyTestConfig(BaseModel):
     )
 
     @staticmethod
-    def get_test_class(test_name: str) -> Union[Test, TestPreset]:
+    def get_test_class(
+        test_name: str,
+    ) -> Union[Type[Test], Type[TestPreset]]:
         """Get the Evidently test or test preset class from a string.
 
         Args:
@@ -196,11 +198,11 @@ class EvidentlyTestConfig(BaseModel):
 
         Raises:
             ValueError: If `test` does not point to a valid Evidently Test
-                or TestPreset class.
+                class.
         """
         if isinstance(test, str):
             test_class = cls.get_test_class(test)
-        elif issubclass(test, (Test, TestPreset)):
+        elif issubclass(test, Test):
             test_class = test
         else:
             raise ValueError(f"Invalid Evidently Test class: {test}")
@@ -309,7 +311,9 @@ class EvidentlyTestConfig(BaseModel):
             for test_preset_class_name in test_preset.__all__
         ]
 
-    def to_evidently_test(self) -> Union[Test, TestPreset, BaseGenerator]:
+    def to_evidently_test(
+        self,
+    ) -> Union[Test, TestPreset, "BaseGenerator[Any]"]:
         """Create an Evidently Test, TestPreset or test generator object.
 
         Call this method to create an Evidently Test, TestPreset or test
@@ -325,6 +329,11 @@ class EvidentlyTestConfig(BaseModel):
         test_class = self.get_test_class(self.class_path)
 
         if self.is_generator:
+            if not issubclass(test_class, Test):
+                raise ValueError(
+                    f"Class `{self.class_path}` is not a valid Evidently "
+                    "Test for a column test generator."
+                )
             try:
                 return generate_column_tests(
                     test_class=test_class,

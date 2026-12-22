@@ -116,8 +116,8 @@ class PatchedFailurePolicyRule(k8s_client.V1PodFailurePolicyRule):  # type: igno
         self._on_pod_conditions = on_pod_conditions
 
 
-k8s_client.V1PodFailurePolicyRule = PatchedFailurePolicyRule
-k8s_client.models.V1PodFailurePolicyRule = PatchedFailurePolicyRule
+k8s_client.V1PodFailurePolicyRule = PatchedFailurePolicyRule  # ty: ignore[invalid-assignment]
+k8s_client.models.V1PodFailurePolicyRule = PatchedFailurePolicyRule  # ty: ignore[invalid-assignment]
 
 
 class PodPhase(enum.Enum):
@@ -525,7 +525,7 @@ def _if_not_exists(create_fn: FuncT) -> FuncT:
             if exc.status != 409:
                 raise
             logger.debug(
-                f"Didn't execute {create_fn.__name__} because already exists."
+                f"Didn't execute {create_fn.__name__} because already exists."  # ty: ignore[missing-attribute]
             )
 
     return cast(FuncT, create_if_not_exists)
@@ -1193,7 +1193,7 @@ def wait_for_job_to_finish(
                 )
             except ApiException as e:
                 logger.error("Error fetching pods: %s.", e)
-                pod_list = []
+                pod_list = k8s_client.V1PodList(items=[])
             else:
                 # Sort pods by creation timestamp, oldest first
                 pod_list.items.sort(

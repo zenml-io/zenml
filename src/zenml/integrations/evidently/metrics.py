@@ -84,7 +84,9 @@ class EvidentlyMetricConfig(BaseModel):
     skip_id_column: bool = False
 
     @staticmethod
-    def get_metric_class(metric_name: str) -> Union[Metric, MetricPreset]:
+    def get_metric_class(
+        metric_name: str,
+    ) -> Union[Type["Metric[Any]"], Type[MetricPreset]]:
         """Get the Evidently metric or metric preset class from a string.
 
         Args:
@@ -132,7 +134,7 @@ class EvidentlyMetricConfig(BaseModel):
     @classmethod
     def metric_generator(
         cls,
-        metric: Union[Type[Metric], str],
+        metric: Union[Type["Metric[Any]"], str],
         columns: Optional[Union[str, List[str]]] = None,
         skip_id_column: bool = False,
         **parameters: Any,
@@ -205,11 +207,11 @@ class EvidentlyMetricConfig(BaseModel):
 
         Raises:
             ValueError: If `metric` does not point to a valid Evidently Metric
-                or MetricPreset class.
+                class.
         """
         if isinstance(metric, str):
             metric_class = cls.get_metric_class(metric)
-        elif issubclass(metric, (Metric, MetricPreset)):
+        elif issubclass(metric, Metric):
             metric_class = metric
         else:
             raise ValueError(f"Invalid Evidently Metric class: {metric}")
@@ -233,7 +235,7 @@ class EvidentlyMetricConfig(BaseModel):
     @classmethod
     def metric(
         cls,
-        metric: Union[Type[Metric], Type[MetricPreset], str],
+        metric: Union[Type["Metric[Any]"], Type[MetricPreset], str],
         **parameters: Any,
     ) -> "EvidentlyMetricConfig":
         """Create a declarative configuration for an Evidently Metric.
@@ -327,7 +329,7 @@ class EvidentlyMetricConfig(BaseModel):
 
     def to_evidently_metric(
         self,
-    ) -> Union[Metric, MetricPreset, BaseGenerator]:
+    ) -> Union["Metric[Any]", MetricPreset, "BaseGenerator[Any]"]:
         """Create an Evidently Metric, MetricPreset or metric generator object.
 
         Call this method to create an Evidently Metric, MetricPreset or metric
@@ -343,6 +345,11 @@ class EvidentlyMetricConfig(BaseModel):
         metric_class = self.get_metric_class(self.class_path)
 
         if self.is_generator:
+            if not issubclass(metric_class, Metric):
+                raise ValueError(
+                    f"Class `{self.class_path}` is not a valid Evidently "
+                    "Metric for a column metric generator."
+                )
             try:
                 return generate_column_metrics(
                     metric_class=metric_class,

@@ -118,7 +118,7 @@ class ZenMLArtifactStoreBackend(TupleStoreBackend):
             object_key = object_relative_path
         return os.path.join(self.root_path, object_key)
 
-    def _get(self, key: Tuple[str, ...]) -> str:  # type: ignore[override]
+    def _get(self, key: Tuple[str, ...]) -> str:  # ty: ignore[incompatible-method-override]
         """Get the value of an object from the store.
 
         Args:
@@ -156,7 +156,7 @@ class ZenMLArtifactStoreBackend(TupleStoreBackend):
             "Method `_get_all` is not implemented for this store backend."
         )
 
-    def _set(self, key: Tuple[str, ...], value: str, **kwargs: Any) -> str:  # type: ignore[override]
+    def _set(self, key: Tuple[str, ...], value: str, **kwargs: Any) -> str:  # ty: ignore[incompatible-method-override]
         """Set the value of an object in the store.
 
         Args:
@@ -233,7 +233,7 @@ class ZenMLArtifactStoreBackend(TupleStoreBackend):
                     key_list.append(key)
         return key_list
 
-    def remove_key(self, key: Tuple[str, ...]) -> bool:  # type: ignore[override]
+    def remove_key(self, key: Tuple[str, ...]) -> bool:  # ty: ignore[incompatible-method-override]
         """Delete an object from the store.
 
         Args:
@@ -266,7 +266,7 @@ class ZenMLArtifactStoreBackend(TupleStoreBackend):
         result = fileio.exists(filepath)
         return result
 
-    def get_url_for_key(  # type: ignore[override]
+    def get_url_for_key(  # ty: ignore[incompatible-method-override]
         self, key: Tuple[str, ...], protocol: Optional[str] = None
     ) -> str:
         """Get the URL of an object in the store.

@@ -514,6 +514,7 @@ include = ["src/zenml/integrations/**"]
 
 [tool.ty.overrides.rules]
 # Optional integration packages vary across Python versions (3.10-3.14) and
-# local environments, so blanket `# type: ignore` comments can flip between
-# used and unused depending on what is installed.
+# local environments, so `# type: ignore` and `# ty: ignore` comments can flip
+# between used and unused depending on what is installed.
 unused-type-ignore-comment = "ignore"
+unused-ignore-comment = "ignore"
