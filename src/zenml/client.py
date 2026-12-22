@@ -797,13 +797,18 @@ class Client(metaclass=ClientMetaClass):
                 "server."
             )
 
-        update_model = ServerSettingsUpdate(
-            server_name=updated_name,
-            logo_url=updated_logo_url,
-            enable_analytics=updated_enable_analytics,
-            display_announcements=updated_enable_announcements,
-            display_updates=updated_enable_updates,
-        )
+        update_kwargs: Dict[str, Any] = {
+            k: v
+            for k, v in {
+                "server_name": updated_name,
+                "logo_url": updated_logo_url,
+                "enable_analytics": updated_enable_analytics,
+                "display_announcements": updated_enable_announcements,
+                "display_updates": updated_enable_updates,
+            }.items()
+            if v is not None
+        }
+        update_model = ServerSettingsUpdate(**update_kwargs)
         return self.zen_store.update_server_settings(update_model)
 
     # ---------------------------------- Users ---------------------------------

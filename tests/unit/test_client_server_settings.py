@@ -81,3 +81,37 @@ def test_update_server_settings_without_onboarding_state_does_not_warn(
     assert updated.server_name == "another-server"
     assert updated.enable_analytics is False
     assert "updated_onboarding_state" not in caplog.text
+
+
+def test_update_server_settings_preserves_unspecified_fields(
+    clean_client: Client,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Tests that single-field and onboarding-only updates preserve other fields.
+
+    Args:
+        clean_client: Client backed by an isolated SQLite database.
+        caplog: Pytest log capture fixture.
+    """
+    clean_client.update_server_settings(
+        updated_name="initial-server",
+        updated_logo_url="https://example.com/logo.png",
+        updated_enable_analytics=False,
+    )
+
+    with caplog.at_level(logging.WARNING, logger="zenml.client"):
+        after_onboarding = clean_client.update_server_settings(
+            updated_onboarding_state={"connect_zenml": True},
+        )
+
+    assert after_onboarding.server_name == "initial-server"
+    assert after_onboarding.logo_url == "https://example.com/logo.png"
+    assert after_onboarding.enable_analytics is False
+    assert "updated_onboarding_state" in caplog.text
+
+    after_rename = clean_client.update_server_settings(
+        updated_name="renamed-server",
+    )
+    assert after_rename.server_name == "renamed-server"
+    assert after_rename.logo_url == "https://example.com/logo.png"
+    assert after_rename.enable_analytics is False
