@@ -19,6 +19,7 @@ from typing import (
     Any,
     ClassVar,
     Dict,
+    List,
     Optional,
     Sequence,
     Tuple,
@@ -61,7 +62,7 @@ class EvidentlyDataValidator(BaseDataValidator):
     @classmethod
     def _unpack_options(
         cls, option_list: Sequence[Tuple[str, Dict[str, Any]]]
-    ) -> Sequence[Any]:
+    ) -> List[Any]:
         """Unpack Evidently options.
 
         Implements de-serialization for [Evidently options](https://docs.evidentlyai.com/metrics/customize_metric)
@@ -290,7 +291,7 @@ class EvidentlyDataValidator(BaseDataValidator):
         test_suite = TestSuite(tests=tests, options=unpacked_test_options)
         test_suite.run(
             reference_data=dataset,
-            current_data=comparison_dataset,
+            current_data=comparison_dataset,  # ty: ignore[invalid-argument-type]
             column_mapping=column_mapping,
         )
 

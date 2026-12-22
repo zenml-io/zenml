@@ -339,7 +339,7 @@ class AzureMLOrchestrator(ContainerizedOrchestrator):
         ):
             pipeline_args["compute"] = compute_target
 
-        @pipeline(force_rerun=True, **pipeline_args)  # type: ignore[call-overload, misc]
+        @pipeline(force_rerun=True, **pipeline_args)  # ty: ignore[no-matching-overload]
         def azureml_pipeline() -> None:
             """Create an AzureML pipeline."""
             # Here we have to track the inputs and outputs so that we can bind

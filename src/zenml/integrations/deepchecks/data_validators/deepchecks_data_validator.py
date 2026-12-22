@@ -329,14 +329,15 @@ class DeepchecksDataValidator(BaseDataValidator):
                     "suite. Ignoring the check."
                 )
 
+        suite_runner: Any = suite
         if isinstance(suite, ModelComparisonSuite):
-            return suite.run(
+            return suite_runner.run(
                 models=models,
                 train_datasets=train_dataset,
                 test_datasets=test_dataset,
             )
         else:
-            return suite.run(
+            return suite_runner.run(
                 train_dataset=train_dataset,
                 test_dataset=test_dataset,
                 model=models[0] if models else None,

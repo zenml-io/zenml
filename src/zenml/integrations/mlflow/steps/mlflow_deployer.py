@@ -293,7 +293,7 @@ def mlflow_model_registry_deployer_step(
     # create a config for the new model service
     metadata = model_version.metadata or ModelRegistryModelMetadata()
     predictor_cfg = MLFlowDeploymentConfig(
-        name=model_name or None,
+        name=model_name or "",
         model_name=registry_model_name,
         model_version=model_version.version,
         model_uri=model_version.model_source_uri,

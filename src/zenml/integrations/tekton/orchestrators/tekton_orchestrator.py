@@ -32,6 +32,7 @@ import urllib3
 from kfp import dsl
 from kfp.client import Client as KFPClient
 from kfp.compiler import Compiler as KFPCompiler
+from kfp.dsl.base_component import BaseComponent
 from kfp_server_api.exceptions import ApiException
 from kubernetes import client as k8s_client
 from kubernetes import config as k8s_config
@@ -417,7 +418,7 @@ class TektonOrchestrator(ContainerizedOrchestrator):
         command: List[str],
         arguments: List[str],
         component_name: str,
-    ) -> dsl.PipelineTask:
+    ) -> BaseComponent:
         """Creates a dynamic container component for a Tekton pipeline.
 
         Args:
@@ -438,11 +439,11 @@ class TektonOrchestrator(ContainerizedOrchestrator):
             """
             _component = dsl.ContainerSpec(
                 image=image,
-                command=command,
-                args=arguments,
+                command=cast(Any, command),
+                args=cast(Any, arguments),
             )
 
-            _component.__name__ = component_name
+            _component.__name__ = component_name  # ty: ignore[missing-attribute]
             return _component
 
         dynamic_func = FunctionType(
@@ -679,7 +680,8 @@ class TektonOrchestrator(ContainerizedOrchestrator):
                     )
                 except (ValueError, ApiException):
                     experiment = client.create_experiment(
-                        pipeline_name, namespace=user_namespace
+                        pipeline_name,
+                        namespace=user_namespace,  # ty: ignore[invalid-argument-type]
                     )
                     logger.info(
                         "Creating a new recurring run for pipeline '%s'.. ",

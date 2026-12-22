@@ -238,7 +238,7 @@ def get_free_disk_bytes(ssh: "SSHClient", remote_path: str) -> Optional[int]:
         try:
             # statvfs is a paramiko SFTP extension present at runtime but
             # missing from the type stubs.
-            stats = sftp.statvfs(remote_path)  # type: ignore[attr-defined]
+            stats = sftp.statvfs(remote_path)  # ty: ignore[missing-attribute]
             return int(stats.f_bavail * stats.f_frsize)
         except Exception:
             logger.debug(

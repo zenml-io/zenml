@@ -24,11 +24,24 @@ import socket
 import threading
 import time
 import uuid
-from typing import Dict, Iterator, List, Optional, Tuple, Type, Union, cast
+from typing import (
+    TYPE_CHECKING,
+    Dict,
+    Iterator,
+    List,
+    Optional,
+    Tuple,
+    Type,
+    Union,
+    cast,
+)
 
 from kubernetes import client as k8s_client
 from kubernetes.stream import stream as k8s_stream
 from websocket import WebSocketBadStatusException
+
+if TYPE_CHECKING:
+    from kubernetes.stream.ws_client import WSClient
 
 from zenml.config.base_settings import BaseSettings
 from zenml.integrations.kubernetes import kube_utils
@@ -113,7 +126,7 @@ def _split_lines_with_buffer(chunk: str, buffer: str) -> Tuple[List[str], str]:
 
 
 def _iter_stream_chunks(
-    websocket_client: "k8s_stream.ws_client.WSClient",
+    websocket_client: "WSClient",
 ) -> Iterator[Tuple[str, str]]:
     """Iterate output chunks of a websocket client until it closes.
 
@@ -132,7 +145,7 @@ def _iter_stream_chunks(
 
 
 def _read_exit_code(
-    websocket_client: "k8s_stream.ws_client.WSClient",
+    websocket_client: "WSClient",
 ) -> Optional[int]:
     """Read the exec exit code from a closed websocket client.
 
@@ -158,7 +171,7 @@ class KubernetesSandboxProcess(SandboxProcess):
     def __init__(
         self,
         session: "KubernetesSandboxSession",
-        websocket_client: "k8s_stream.ws_client.WSClient",
+        websocket_client: "WSClient",
         started_at: float,
     ) -> None:
         """Initialize the Kubernetes sandbox process.
@@ -444,7 +457,7 @@ class KubernetesSandboxSession(SandboxSession):
 
     def _open_exec_stream(
         self, command: List[str], stdin: bool = False
-    ) -> "k8s_stream.ws_client.WSClient":
+    ) -> "WSClient":
         """Open a websocket exec stream in the sandbox pod.
 
         Transient handshake failures, such as a proxy in front of the
@@ -506,7 +519,7 @@ class KubernetesSandboxSession(SandboxSession):
 
     @staticmethod
     def _collect_exec_output(
-        websocket_client: "k8s_stream.ws_client.WSClient",
+        websocket_client: "WSClient",
     ) -> str:
         """Collect exec output until the command finishes.
 

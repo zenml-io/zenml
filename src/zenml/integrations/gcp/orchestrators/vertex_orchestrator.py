@@ -313,8 +313,8 @@ class VertexOrchestrator(ContainerizedOrchestrator, GoogleCredentialsMixin):
             """
             return dsl.ContainerSpec(
                 image=image,
-                command=command,
-                args=arguments,
+                command=cast(Any, command),
+                args=cast(Any, arguments),
             )
 
         new_container_spec_func = types.FunctionType(
@@ -409,7 +409,7 @@ class VertexOrchestrator(ContainerizedOrchestrator, GoogleCredentialsMixin):
             **params,
         )
 
-        return custom_job_component
+        return cast(BaseComponent, custom_job_component)
 
     def submit_pipeline(
         self,

@@ -522,7 +522,9 @@ class KubernetesServiceConnector(ServiceConnector):
                 server=kube_config.host,
                 certificate_authority=base64.urlsafe_b64encode(
                     open(kube_config.ssl_ca_cert, "rb").read()
-                ).decode("utf-8"),
+                ).decode("utf-8")
+                if kube_config.ssl_ca_cert
+                else None,
                 client_certificate=base64.urlsafe_b64encode(
                     open(kube_config.cert_file, "rb").read()
                 ).decode("utf-8")

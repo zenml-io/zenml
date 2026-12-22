@@ -15,7 +15,7 @@
 """Implementation of Deepchecks suite results materializer."""
 
 import os
-from typing import TYPE_CHECKING, Any, ClassVar, Dict, Tuple, Type, Union
+from typing import TYPE_CHECKING, Any, ClassVar, Dict, Tuple, Type, Union, cast
 
 from deepchecks.core.check_result import CheckResult
 from deepchecks.core.suite import SuiteResult
@@ -64,7 +64,7 @@ class DeepchecksResultMaterializer(BaseMaterializer):
             res = CheckResult.from_json(json_res)
         else:
             raise RuntimeError(f"Unknown data type: {data_type}")
-        return res
+        return cast(Union[CheckResult, SuiteResult], res)
 
     def save(self, result: Union[CheckResult, SuiteResult]) -> None:
         """Creates a JSON serialization for a CheckResult or SuiteResult.

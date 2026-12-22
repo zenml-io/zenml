@@ -32,7 +32,7 @@ class DeepchecksDatasetMaterializer(PandasMaterializer):
     ASSOCIATED_TYPES: ClassVar[Tuple[Type[Any], ...]] = (Dataset,)
     ASSOCIATED_ARTIFACT_TYPE: ClassVar[ArtifactType] = ArtifactType.DATA
 
-    def load(self, data_type: Type[Any]) -> Dataset:
+    def load(self, data_type: Type[Any]) -> Dataset:  # ty: ignore[incompatible-method-override]
         """Reads pandas dataframes and creates `deepchecks.Dataset` from it.
 
         Args:
@@ -44,7 +44,7 @@ class DeepchecksDatasetMaterializer(PandasMaterializer):
         df = super().load(data_type)
         return Dataset(df)
 
-    def save(self, dataset: Dataset) -> None:
+    def save(self, dataset: Dataset) -> None:  # ty: ignore[incompatible-method-override]
         """Serializes pandas dataframe within a `Dataset` object.
 
         Args:
@@ -52,7 +52,7 @@ class DeepchecksDatasetMaterializer(PandasMaterializer):
         """
         super().save(dataset.data)
 
-    def save_visualizations(
+    def save_visualizations(  # ty: ignore[incompatible-method-override]
         self, dataset: Dataset
     ) -> Dict[str, VisualizationType]:
         """Saves visualizations for the given Deepchecks dataset.
@@ -65,7 +65,7 @@ class DeepchecksDatasetMaterializer(PandasMaterializer):
         """
         return super().save_visualizations(dataset.data)
 
-    def extract_metadata(self, dataset: Dataset) -> Dict[str, "MetadataType"]:
+    def extract_metadata(self, dataset: Dataset) -> Dict[str, "MetadataType"]:  # ty: ignore[incompatible-method-override]
         """Extract metadata from the given `Dataset` object.
 
         Args:

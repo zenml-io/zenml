@@ -36,7 +36,7 @@ class SparkModelMaterializer(BaseMaterializer):
 
     def load(
         self, model_type: Type[Any]
-    ) -> Union[Transformer, Estimator, Model]:  # type: ignore[type-arg]
+    ) -> Union[Transformer, "Estimator[Any]", Model]:
         """Reads and returns a Spark ML model.
 
         Args:
@@ -50,7 +50,7 @@ class SparkModelMaterializer(BaseMaterializer):
 
     def save(
         self,
-        model: Union[Transformer, Estimator, Model],  # type: ignore[type-arg]
+        model: Union[Transformer, "Estimator[Any]", Model],
     ) -> None:
         """Writes a spark model.
 
@@ -59,4 +59,4 @@ class SparkModelMaterializer(BaseMaterializer):
         """
         # Write the dataframe to the artifact store
         path = os.path.join(self.uri, DEFAULT_FILEPATH)
-        model.save(path)  # type: ignore[union-attr]
+        model.save(path)  # ty: ignore[missing-attribute]

@@ -143,8 +143,7 @@ class GreatExpectationsMaterializer(BaseMaterializer):
         visualizations = {}
 
         if isinstance(data, CheckpointResult):
-            result = cast(CheckpointResult, data)
-            identifier = next(iter(result.run_results.keys()))
+            identifier = next(iter(data.run_results.keys()))
         else:
             suite = cast(ExpectationSuite, data)
             identifier = ExpectationSuiteIdentifier(

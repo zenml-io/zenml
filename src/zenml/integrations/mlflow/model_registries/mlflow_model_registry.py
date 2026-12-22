@@ -877,5 +877,5 @@ class MLFlowModelRegistry(BaseModelRegistry):
                 / 1e3
             ),
             metadata=ModelRegistryModelMetadata(**metadata),
-            model_source_uri=mlflow_model_version.source,
+            model_source_uri=mlflow_model_version.source,  # ty: ignore[invalid-argument-type]
         )
