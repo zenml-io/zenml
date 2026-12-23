@@ -23,10 +23,12 @@ that opened it with each of its own tool calls, so a host whose view tools
 take an argument, such as the server to read, has every call read the same.
 
 The run DAG inspector and the stack explorer are this server's own views, not
-upstream's. Their HTML calls this server's tools by name and marks where the
-App library goes with `_EXT_APPS_PLACEHOLDER`, so serving them only inlines
-that library. They send only the `workspace` of the call that opened them with
-their tool calls, since every tool refuses an argument it does not take.
+upstream's. Their HTML calls this server's tools by name, marks where the
+App library goes with `_EXT_APPS_PLACEHOLDER`, and links `mcp-kit.css` and
+`mcp-kit.js` so local `?demo=1` previews work against the raw file while
+serving them inlines the App library and shared kit. They forward `workspace`
+to every tool call and `project` only to the tools that accept it, since
+every tool refuses an argument it does not take.
 """
 
 from __future__ import annotations
@@ -53,8 +55,10 @@ _EXT_APPS_IMPORT = (
     'import { App } from "https://unpkg.com/@modelcontextprotocol/ext-apps@1.0.1/'
     'app-with-deps";'
 )
-# Where this server's own views take the App library.
+# Where this server's own views take the App library and shared UI kit.
 _EXT_APPS_PLACEHOLDER = "/* {{EXT_APPS}} */"
+_KIT_CSS_TAG = '<link rel="stylesheet" href="../mcp-kit/mcp-kit.css">'
+_KIT_JS_TAG = '<script src="../mcp-kit/mcp-kit.js"></script>'
 # Upstream's tool names that this server spells differently.
 _STEP_LOGS = re.compile(r"(?<!\w)get_step_logs(?!\w)")
 # The views recognize upstream's error envelope; this server's names its
@@ -224,8 +228,40 @@ def _view(name: str) -> str:
 
 
 @cache
+def _mcp_kit_css() -> str:
+    """The shared MCP UI kit stylesheet.
+
+    Returns:
+        The contents of `mcp-kit.css`.
+
+    Raises:
+        ValueError: When the stylesheet contains a closing style tag.
+    """
+    css = (_UI_ROOT / "mcp-kit" / "mcp-kit.css").read_text("utf-8").strip()
+    if "</style" in css.lower():
+        raise ValueError("mcp-kit.css contains a closing style tag")
+    return css
+
+
+@cache
+def _mcp_kit_js() -> str:
+    """The shared MCP UI kit script.
+
+    Returns:
+        The contents of `mcp-kit.js`.
+
+    Raises:
+        ValueError: When the script contains a closing script tag.
+    """
+    js = (_UI_ROOT / "mcp-kit" / "mcp-kit.js").read_text("utf-8").strip()
+    if "</script" in js.lower():
+        raise ValueError("mcp-kit.js contains a closing script tag")
+    return js
+
+
+@cache
 def _native_view(name: str) -> str:
-    """One of this server's own views, with the App library inlined.
+    """One of this server's own views, with the App library and kit inlined.
 
     Args:
         name: The view's folder under `ui/`.
@@ -235,14 +271,28 @@ def _native_view(name: str) -> str:
 
     Raises:
         LookupError: When the view does not mark exactly one place for the
-            library.
+            App library and each kit asset.
     """
     html = (_UI_ROOT / name / "index.html").read_text("utf-8")
     if html.count(_EXT_APPS_PLACEHOLDER) != 1:
         raise LookupError(
             f"the {name} view must mark one place for the App library"
         )
-    return html.replace(_EXT_APPS_PLACEHOLDER, _ext_apps())
+    if html.count(_KIT_CSS_TAG) != 1:
+        raise LookupError(
+            f"the {name} view must link {_KIT_CSS_TAG!r} exactly once"
+        )
+    if html.count(_KIT_JS_TAG) != 1:
+        raise LookupError(
+            f"the {name} view must include {_KIT_JS_TAG!r} exactly once"
+        )
+    html = html.replace(
+        _KIT_CSS_TAG, f"<style>\n{_mcp_kit_css()}\n</style>", 1
+    )
+    html = html.replace(_KIT_JS_TAG, "", 1)
+    return html.replace(
+        _EXT_APPS_PLACEHOLDER, f"{_ext_apps()}\n{_mcp_kit_js()}", 1
+    )
 
 
 async def stack_components_analysis() -> str:
@@ -347,19 +397,22 @@ async def zenml_open_run_activity_chart(call: ZenMLCall) -> str:
 
 
 async def zenml_open_dag_inspector(
-    call: ZenMLCall, run: str | None = None
+    call: ZenMLCall, run: str | None = None, project: str | None = None
 ) -> str:
     """Open an interactive inspector of one pipeline run's DAG.
 
     `run` is a run ID or name; without it the inspector opens the newest run
-    and lists the others in a run picker. It draws the run's steps and the
-    artifacts between them as a graph or a timeline, and on a click shows a
-    step's details, inputs and outputs, logs and code, or an artifact's
-    metadata and preview. The inspector fetches its own data.
+    and lists the others in a run picker. `project` is the project name or ID
+    to list runs and look up run names in (defaults to the active project).
+    It draws the run's steps and the artifacts between them as a graph or a
+    timeline, and on a click shows a step's details, inputs and outputs, logs
+    and code, or an artifact's metadata and preview. The inspector fetches its
+    own data.
     """  # noqa: DOC101, DOC103, DOC201
     which = f"run {run!r}" if run else "the newest pipeline run"
+    scope = f" in project {project!r}" if project else ""
     return (
-        f"Requested the ZenML run DAG inspector for {which}. An MCP "
+        f"Requested the ZenML run DAG inspector for {which}{scope}. An MCP "
         "Apps-capable host can render it and load current data. If no "
         "interactive view appears, use zenml_get_pipeline_run for the run's "
         "steps and failure, zenml_get_step_run, zenml_get_step_logs and "
@@ -369,21 +422,23 @@ async def zenml_open_dag_inspector(
 
 
 async def zenml_open_stack_explorer(
-    call: ZenMLCall, stack: str | None = None
+    call: ZenMLCall, stack: str | None = None, project: str | None = None
 ) -> str:
     """Open an interactive explorer of stacks, stack components and service connectors.
 
     `stack` is a stack name or ID to show first; without it the explorer
-    shows the first stack. It lists each stack's components, opens a
-    component's flavor configuration schema (configuration values stay
-    hidden), and lists the recent runs on a stack and the service connectors.
-    The explorer fetches its own data.
+    shows the first stack. `project` is the project name or ID to list recent
+    runs in (defaults to the active project). It lists each stack's
+    components, opens a component's flavor configuration schema
+    (configuration values stay hidden), and lists the recent runs on a stack
+    and the service connectors. The explorer fetches its own data.
     """  # noqa: DOC101, DOC103, DOC201
     which = f"stack {stack!r}" if stack else "the stacks"
+    scope = f" in project {project!r}" if project else ""
     return (
-        f"Requested the ZenML stack explorer for {which}. An MCP Apps-capable "
-        "host can render it and load current data. If no interactive view "
-        "appears, use zenml_list_stacks and zenml_get_stack for stacks, "
+        f"Requested the ZenML stack explorer for {which}{scope}. An MCP "
+        "Apps-capable host can render it and load current data. If no "
+        "interactive view appears, use zenml_list_stacks and zenml_get_stack for stacks, "
         "zenml_list_stack_components for components, zenml_list_flavors with "
         "include_config for a flavor's configuration fields, and "
         "zenml_list_service_connectors for service connectors."

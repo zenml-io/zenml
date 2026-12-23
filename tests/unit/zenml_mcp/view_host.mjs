@@ -18,12 +18,13 @@
 // request and resolves with its answer.
 //
 // Prints one JSON line: every tool call (`name`, `arguments`, `refused`),
-// whether the refusal's text reached the page, and the probe's value.
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// whether the refusal's text reached the page, the probe's value, and the
+// `appCapabilities` sent in `ui/initialize`.
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const args = process.argv.slice(2);
 const dom = args.includes("--dom");
@@ -130,6 +131,7 @@ const host = {};
 const toView = (data) =>
   setImmediate(() => listeners.forEach((hear) => hear({ source: host, data })));
 const notify = (method, params) => toView({ jsonrpc: "2.0", method, params });
+globalThis.hostNotify = notify;
 
 // `hostRequest(method, params)` sends the view a request, as a host does
 // (`ui/resource-teardown`, say), and resolves with the view's answer.
@@ -142,12 +144,15 @@ globalThis.hostRequest = (method, params = {}) =>
     toView({ jsonrpc: "2.0", id, method, params });
   });
 
+let appCapabilities = null;
+
 host.postMessage = (message) => {
   const answer = (result) => toView({ jsonrpc: "2.0", id: message.id, result });
   if (message.method === undefined && pending.has(message.id)) {
     pending.get(message.id)(message.error ? { error: message.error } : { result: message.result });
     pending.delete(message.id);
   } else if (message.method === "ui/initialize") {
+    appCapabilities = message.params?.appCapabilities ?? null;
     answer({
       protocolVersion: message.params.protocolVersion,
       hostInfo: { name: "view_host", version: "0" },
@@ -179,7 +184,8 @@ host.postMessage = (message) => {
 globalThis.clipboard = [];
 if (dom) {
   const require = createRequire(import.meta.url);
-  const { JSDOM } = require(process.env.JSDOM_PATH ?? "jsdom");
+  const localJsdom = join(dirname(fileURLToPath(import.meta.url)), "dom", "node_modules", "jsdom");
+  const { JSDOM } = require(process.env.JSDOM_PATH ?? (existsSync(localJsdom) ? localJsdom : "jsdom"));
   const markup = readFileSync(served, "utf8").replace(/<script[\s\S]*?<\/script>/g, "");
   const { window } = new JSDOM(markup, { pretendToBeVisual: true, url: "http://localhost/" });
   Object.defineProperty(window, "parent", { value: host, configurable: true });
@@ -194,7 +200,7 @@ if (dom) {
   globalThis.window = window;
   globalThis.document = window.document;
   Object.defineProperty(globalThis, "navigator", { value: window.navigator, configurable: true });
-  for (const name of ["Node", "Element", "HTMLElement", "Event", "KeyboardEvent", "MouseEvent", "FocusEvent", "MutationObserver"]) {
+  for (const name of ["Node", "Element", "HTMLElement", "Event", "KeyboardEvent", "MouseEvent", "WheelEvent", "FocusEvent", "MutationObserver"]) {
     globalThis[name] = window[name];
   }
   globalThis.getComputedStyle = window.getComputedStyle.bind(window);
@@ -237,4 +243,4 @@ const refused = dom
   ? document.body.textContent.includes(REFUSAL)
   : written.some((text) => text.includes(REFUSAL));
 // Exiting before the pipe has taken a long answer would cut it.
-process.stdout.write(`${JSON.stringify({ calls, refused, probed })}\n`, () => process.exit(0));
+process.stdout.write(`${JSON.stringify({ calls, refused, probed, appCapabilities })}\n`, () => process.exit(0));

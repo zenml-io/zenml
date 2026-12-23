@@ -7,30 +7,23 @@ Shared UI kit for the MCP App views: the Kitaru experiment view, the ZenML DAG i
 | `mcp-kit.css` | Tokens (light, dark), base layer, every component and state, container breakpoints, motion, reduced motion. Every selector is scoped under `.mcp-app`. |
 | `mcp-kit.js` | `window.MCPKit`: theme, size reporting, icons, keyed list updates, listbox/tabs keyboard, disclosure, copy, links, tooltips. |
 | `kit.html` | Test page: every component in every state, light and dark side by side (K1/K2, K3/K4, then the gap boards). Serve the folder and open it. |
-| `sync-kit.mjs` | Copies the kit into a view's HTML between marker comments. |
 
 ## Inlining into a view
 
-MCP App resources are single HTML documents, and hosts block external loads unless the resource declares them in `_meta.ui.csp`. Inline the kit:
+MCP App resources are single HTML documents, and hosts block external loads unless the resource declares them in `_meta.ui.csp`. Each native view links the kit directly so local `?demo=1` previews work against the raw file, and `views.py:_native_view` inlines `mcp-kit.css` and `mcp-kit.js` at serve time:
 
 ```html
+<link rel="stylesheet" href="../mcp-kit/mcp-kit.css">
 <style>
-/* mcp-kit:start */ /* mcp-kit:end */
 /* view CSS below */
 </style>
 …
-<script>
-/* mcp-kit:start */ /* mcp-kit:end */
+<script src="../mcp-kit/mcp-kit.js"></script>
+<script type="module">
+/* {{EXT_APPS}} */
 // view JS below
 </script>
 ```
-
-```sh
-node sync-kit.mjs path/to/experiment_view.html        # rewrite the blocks
-node sync-kit.mjs --check path/to/experiment_view.html  # exit 1 when stale (CI)
-```
-
-The block inside `<style>` receives `mcp-kit.css`, the block inside `<script>` receives `mcp-kit.js`. Re-running is idempotent. Never edit between the markers in a view; fix the kit and re-sync.
 
 Root element:
 

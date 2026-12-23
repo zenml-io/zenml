@@ -28,22 +28,27 @@ import pytest
 
 pytest.importorskip("mcp")
 
-from tests.unit.zenml_mcp.test_new_views import (  # noqa: E402
+from tests.unit.zenml_mcp.view_host import (  # noqa: E402
     STACK,
     VIEWS,
-    _hosted,
+    hosted,
 )
+
+_LOCAL_JSDOM = Path(__file__).parent / "dom" / "node_modules" / "jsdom"
 
 
 def _has_jsdom() -> bool:
     """Whether Node.js can load jsdom.
 
     Returns:
-        True when `require("jsdom")` (or JSDOM_PATH) resolves.
+        True when `require("jsdom")` (or JSDOM_PATH / local dom lockfile install) resolves.
     """
     if shutil.which("node") is None:
         return False
-    target = os.environ.get("JSDOM_PATH", "jsdom")
+    target = os.environ.get(
+        "JSDOM_PATH",
+        str(_LOCAL_JSDOM) if _LOCAL_JSDOM.exists() else "jsdom",
+    )
     found = subprocess.run(
         ["node", "-e", f"require({target!r})"],
         capture_output=True,
@@ -54,7 +59,8 @@ def _has_jsdom() -> bool:
 
 
 needs_jsdom = pytest.mark.skipif(
-    not _has_jsdom(), reason="needs Node.js and jsdom"
+    not _has_jsdom(),
+    reason="needs Node.js and jsdom (`npm ci --prefix tests/unit/zenml_mcp/dom --ignore-scripts`)",
 )
 
 LOAD = "4b1f2c3d-0000-4000-8000-000000000011"
@@ -86,7 +92,7 @@ def _dom_probed(view: str, body: str, folder: Path) -> Any:
         The value the body returned.
     """
     probe = f"await (async () => {{ {_SETTLE} {body} }})()"
-    return _hosted(
+    return hosted(
         VIEWS[view], {"workspace": "research"}, probe, folder, "--dom"
     )["probed"]
 
@@ -609,3 +615,173 @@ def test_switching_tabs_does_not_stack_listbox_listeners(
     assert seen["added"] == 0
     assert seen["count"] == 3
     assert seen["after"] == seen["before"] + 1
+
+
+@needs_jsdom
+def test_dag_arrow_keys_follow_top_to_bottom_layout(tmp_path: Path) -> None:
+    """Up/Down move along edges and Left/Right move across siblings in a layer.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        const focusedKey = () => document.activeElement?.closest("#nodes > [data-key]")?.dataset.key ?? null;
+        const press = (key) => document.activeElement.dispatchEvent(
+          new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })
+        );
+        focusNode("s|load");
+        const start = focusedKey();
+        press("ArrowDown");
+        const down = focusedKey();
+        press("ArrowUp");
+        const backUp = focusedKey();
+        const siblings = state.graph.nodes
+          .filter((n) => n.kind === "artifact" && n.producer === "split")
+          .sort((a, b) => a.x - b.x)
+          .map((n) => n.id);
+        focusNode(siblings[0]);
+        press("ArrowRight");
+        const right = focusedKey();
+        press("ArrowLeft");
+        const left = focusedKey();
+        return { start, down, backUp, siblings, right, left };
+    """
+    seen = _dom_probed("zenml_open_dag_inspector", body, tmp_path)
+    assert seen["start"] == "s|load"
+    assert seen["down"] == "a|load|raw|0"
+    assert seen["backUp"] == "s|load"
+    assert len(seen["siblings"]) == 2
+    assert seen["right"] == seen["siblings"][1]
+    assert seen["left"] == seen["siblings"][0]
+
+
+@needs_jsdom
+def test_dag_wheel_zooms_inline_only_with_modifier_and_always_in_fullscreen(
+    tmp_path: Path,
+) -> None:
+    """Plain wheel events inline let the host chat scroll; ctrl/cmd or fullscreen zooms.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        const canvas = document.getElementById("canvas");
+        const wheel = (opts = {}) => {
+          const ev = new WheelEvent("wheel", { deltaY: -80, bubbles: true, cancelable: true, ...opts });
+          canvas.dispatchEvent(ev);
+          return ev.defaultPrevented;
+        };
+        const k0 = view.k;
+        const plainInline = wheel();
+        const kAfterPlain = view.k;
+        const ctrlInline = wheel({ ctrlKey: true });
+        const kAfterCtrl = view.k;
+        K.applyHostContext({ displayMode: "fullscreen" });
+        updateSize();
+        const kFull0 = view.k;
+        const plainFull = wheel();
+        const kAfterFull = view.k;
+        return {
+          plainInline,
+          unchangedInline: kAfterPlain === k0,
+          ctrlInline,
+          zoomedCtrl: kAfterCtrl > k0,
+          plainFull,
+          zoomedFull: kAfterFull > kFull0,
+        };
+    """
+    seen = _dom_probed("zenml_open_dag_inspector", body, tmp_path)
+    assert seen == {
+        "plainInline": False,
+        "unchangedInline": True,
+        "ctrlInline": True,
+        "zoomedCtrl": True,
+        "plainFull": True,
+        "zoomedFull": True,
+    }
+
+
+@needs_jsdom
+def test_dag_picker_load_more_is_reachable_by_keyboard(tmp_path: Path) -> None:
+    """Tabbing out of the run search reaches Load more instead of closing the menu.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        answers.zenml_list_pipeline_runs = ({ page = 1, size = 50 }) => {
+          const start = (page - 1) * size;
+          const items = Array.from({ length: size }, (_, i) => ({
+            id: `run-${start + i + 1}`, name: `train-${start + i + 1}`,
+            status: "completed", pipeline: { name: "p" }, stack: { name: "s" },
+          }));
+          return { items, page, total_pages: 3, total: 150 };
+        };
+        await refresh({ hard: true });
+        openPicker(true);
+        await settle();
+        const q = document.getElementById("picker-q");
+        q.focus();
+        q.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+        const stillOpen = state.pickerOpen && !document.getElementById("picker-menu").hidden;
+        const btn = document.querySelector('#picker-foot [data-act="load-more-runs"]');
+        btn.focus();
+        btn.click();
+        await settle();
+        const afterCount = state.runs.length;
+        btn.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+        const closedAtEnd = !state.pickerOpen && document.getElementById("picker-menu").hidden;
+        return { stillOpen, hasBtn: Boolean(btn), afterCount, closedAtEnd };
+    """
+    seen = _dom_probed("zenml_open_dag_inspector", body, tmp_path)
+    assert seen == {
+        "stillOpen": True,
+        "hasBtn": True,
+        "afterCount": 100,
+        "closedAtEnd": True,
+    }
+
+
+@needs_jsdom
+def test_unconfirmed_edges_keep_tentative_attribute_for_pending_failed_and_selected_steps(
+    tmp_path: Path,
+) -> None:
+    """Rendered SVG paths keep `data-tentative` on pending, failed, and selected unread steps.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        const run = {
+          id: "run-tent", name: "tent-run", status: "failed",
+          steps: [
+            { name: "split", step_run_id: "s-split", status: "completed",
+              upstream_steps: [], output_artifacts: ["test_set", "train_set"] },
+            { name: "fail_step", step_run_id: "s-fail", status: "failed",
+              upstream_steps: ["split"], output_artifacts: [] },
+            { name: "pending_step", step_run_id: null, status: null,
+              upstream_steps: ["split"], output_artifacts: [] },
+          ],
+        };
+        clearCaches();
+        state.run = run;
+        state.runId = run.id;
+        rebuildGraph();
+        renderDag();
+        const attrs = (to) => {
+          const el = document.querySelector(`#edges path[data-key="a|split|test_set|0>s|${to}"]`);
+          return el ? { state: el.getAttribute("data-state"), tentative: el.hasAttribute("data-tentative") } : null;
+        };
+        const failed = attrs("fail_step");
+        const pending = attrs("pending_step");
+        state.sel = "s|fail_step";
+        renderDag();
+        const selected = attrs("fail_step");
+        return { failed, pending, selected };
+    """
+    seen = _dom_probed("zenml_open_dag_inspector", body, tmp_path)
+    assert seen == {
+        "failed": {"state": "failed", "tentative": True},
+        "pending": {"state": "lazy", "tentative": True},
+        "selected": {"state": "selected", "tentative": True},
+    }

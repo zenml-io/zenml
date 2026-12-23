@@ -1,0 +1,7 @@
+{
+  "name": "zenml-mcp-view-dom-tests",
+  "private": true,
+  "devDependencies": {
+    "jsdom": "26.1.0"
+  }
+}

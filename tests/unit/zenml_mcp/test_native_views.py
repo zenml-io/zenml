@@ -13,61 +13,47 @@
 #  permissions and limitations under the License.
 """This server's own views: the run DAG inspector and the stack explorer.
 
-Each is served with its App library inlined, loads nothing from another
-origin, and sends only the `workspace` of the call that opened it with the
-tool calls it makes, each of which this server's strict tools accept.
+Each is served with its App library and shared UI kit inlined, loads nothing
+from another origin except the brand fonts from `fonts.gstatic.com`, and
+forwards `workspace` (and `project` where accepted) from the call that opened
+it, with every tool call accepted by this server's strict tools.
 """
 
 import asyncio
 import json
 import re
-import shutil
-import subprocess
 from pathlib import Path
 from typing import Any
 
-import httpx
 import pytest
 
 pytest.importorskip("mcp")
 
-from tests.unit.zenml_mcp.replay import connected  # noqa: E402
+from tests.unit.zenml_mcp.view_host import (  # noqa: E402
+    ARTIFACT,
+    COMPONENT,
+    RUN,
+    STACK,
+    STEP,
+    VIEWS,
+    hosted,
+    needs_node,
+    probed,
+    served,
+)
 from zenml_mcp import views  # noqa: E402
 from zenml_mcp.registry import ToolSpec  # noqa: E402
 from zenml_mcp.tools import CONTENT_SPECS, TOOL_SPECS  # noqa: E402
 
-VIEWS = {
-    "zenml_open_dag_inspector": views.DAG_INSPECTOR_UI_URI,
-    "zenml_open_stack_explorer": views.STACK_EXPLORER_UI_URI,
-}
-VIEW_HOST = Path(__file__).with_name("view_host.mjs")
 # A URL the browser would load: an import, a `src` or `href`, or a CSS `url()`.
 _LOADED_URL = re.compile(
     r"""(?:\bimport\b[^;\n]*?["']|\b(?:src|href)\s*=\s*["']?|url\(\s*["']?)\s*(?:https?:)?//""",
     re.IGNORECASE,
 )
-RUN = "4b1f2c3d-0000-4000-8000-000000000001"
-STEP = "4b1f2c3d-0000-4000-8000-000000000013"
-ARTIFACT = "4b1f2c3d-0000-4000-8000-000000000021"
-STACK = "4b1f2c3d-0000-4000-8000-000000000031"
-COMPONENT = "4b1f2c3d-0000-4000-8000-000000000032"
 
 
 def _spec(name: str) -> ToolSpec:
     return next(spec for spec in TOOL_SPECS if spec.name == name)
-
-
-def _unreachable(request: httpx.Request) -> httpx.Response:
-    raise httpx.ConnectError("unreachable")
-
-
-def _served(uri: str) -> str:
-    async def read() -> str:
-        async with connected(_unreachable) as mcp:
-            view = await mcp.read_resource(uri)
-            return view.contents[0].text  # type: ignore[union-attr]
-
-    return asyncio.run(read())
 
 
 @pytest.mark.parametrize("name", sorted(VIEWS))
@@ -123,8 +109,11 @@ def test_a_view_inlines_its_library_and_loads_nothing_from_elsewhere(
     Args:
         uri: The view's resource.
     """
-    html = _served(uri)
+    html = served(uri)
     assert "const { App } = (() => {" in html
+    assert "window.MCPKit" in html
+    assert "../mcp-kit/mcp-kit.css" not in html
+    assert "../mcp-kit/mcp-kit.js" not in html
     assert "unpkg.com" not in html
     # The only loads are the kit's two font faces.
     fonts = re.findall(r"url\(https://fonts\.gstatic\.com/", html)
@@ -174,34 +163,9 @@ def test_a_view_tool_answers_with_the_tools_to_use_without_it() -> None:
         assert tool in stack
 
 
-def _hosted(
-    uri: str,
-    opened: dict[str, Any],
-    probe: str,
-    folder: Path,
-    *flags: str,
-) -> dict[str, Any]:
-    served = folder / "view.html"
-    served.write_text(_served(uri))
-    out = subprocess.run(
-        [
-            "node",
-            str(VIEW_HOST),
-            str(served),
-            json.dumps(opened),
-            probe,
-            *flags,
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=60,
-    )
-    seen: dict[str, Any] = json.loads(out.stdout)
-    return seen
-
-
-def _check_calls(calls: list[dict[str, Any]], leaks: str) -> None:
+def _check_calls(
+    calls: list[dict[str, Any]], leaks: str, *, project: str | None = None
+) -> None:
     """Check the calls a view made in a host that names the workspace late.
 
     The first call left before the workspace was known and was asked again
@@ -210,12 +174,16 @@ def _check_calls(calls: list[dict[str, Any]], leaks: str) -> None:
     Args:
         calls: The calls, in the order the view made them.
         leaks: The argument of the opening call that only its own tools take.
+        project: Expected project forwarded to project-scoped tools, if any.
     """
     first = calls[0]
     assert first["refused"] and "workspace" not in first["arguments"]
+    expected_first = {**first["arguments"], "workspace": "research"}
+    if project is not None and first["name"] == "zenml_list_pipeline_runs":
+        expected_first["project"] = project
     assert calls[1] == {
         "name": first["name"],
-        "arguments": {**first["arguments"], "workspace": "research"},
+        "arguments": expected_first,
         "refused": False,
     }
     for call in calls[1:]:
@@ -231,7 +199,7 @@ def _check_calls(calls: list[dict[str, Any]], leaks: str) -> None:
     assert set(named) <= allowed, named
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+@needs_node
 def test_the_dag_inspector_reads_in_the_workspace_it_was_opened_in(
     tmp_path: Path,
 ) -> None:
@@ -250,7 +218,7 @@ def test_the_dag_inspector_reads_in_the_workspace_it_was_opened_in(
         " edges: state.graph.edges.map((e) => `${e.from}>${e.to}`) };"
         " })()"
     )
-    seen = _hosted(
+    seen = hosted(
         views.DAG_INSPECTOR_UI_URI,
         {"workspace": "research", "run": RUN},
         probe,
@@ -278,7 +246,7 @@ def test_the_dag_inspector_reads_in_the_workspace_it_was_opened_in(
     assert "a|split|test_set|0>s|train" not in seen["probed"]["edges"]
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+@needs_node
 def test_the_stack_explorer_reads_in_the_workspace_it_was_opened_in(
     tmp_path: Path,
 ) -> None:
@@ -297,7 +265,7 @@ def test_the_stack_explorer_reads_in_the_workspace_it_was_opened_in(
         " return { stack: state.stackId, drawer: state.drawer };"
         " })()"
     )
-    seen = _hosted(
+    seen = hosted(
         views.STACK_EXPLORER_UI_URI,
         {"workspace": "research", "stack": "prod"},
         probe,
@@ -329,7 +297,7 @@ def test_the_stack_explorer_reads_in_the_workspace_it_was_opened_in(
     assert seen["probed"]["drawer"]["flavor"] == "kubernetes"
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+@needs_node
 @pytest.mark.parametrize("uri", sorted(VIEWS.values()))
 def test_a_view_opened_on_nothing_makes_one_read_per_load(
     uri: str, tmp_path: Path
@@ -343,7 +311,10 @@ def test_a_view_opened_on_nothing_makes_one_read_per_load(
         uri: The view's resource.
         tmp_path: Where the served view is written.
     """
-    seen = _hosted(uri, {"workspace": "research"}, "null", tmp_path, "--empty")
+    seen = hosted(uri, {"workspace": "research"}, "null", tmp_path, "--empty")
+    assert seen["appCapabilities"] == {
+        "availableDisplayModes": ["inline", "fullscreen"]
+    }
     names = [c["name"] for c in seen["calls"]]
     assert len(names) == 3 and len(set(names)) == 1, names
     assert [c["arguments"].get("workspace") for c in seen["calls"]] == [
@@ -354,26 +325,6 @@ def test_a_view_opened_on_nothing_makes_one_read_per_load(
     assert not seen["refused"]
 
 
-def _probed(view: str, opened: dict[str, Any], body: str, folder: Path) -> Any:
-    """What `body`, the body of an async function run in a view, returns.
-
-    Args:
-        view: The tool that opens the view.
-        opened: The tool's arguments, besides the workspace.
-        body: The JavaScript to run once the view has loaded.
-        folder: Where the served view is written.
-
-    Returns:
-        The value the body returned.
-    """
-    probe = f"await (async () => {{ {body} }})()"
-    opened = {"workspace": "research", **opened}
-    return _hosted(VIEWS[view], opened, probe, folder)["probed"]
-
-
-needs_node = pytest.mark.skipif(
-    shutil.which("node") is None, reason="needs Node.js"
-)
 # A list of `n` items that a server cuts to `cut` an answer, as `fit_page` does.
 _CUT_LIST = """
 const asked = [];
@@ -419,7 +370,7 @@ def test_the_stack_explorer_follows_a_list_cut_short(tmp_path: Path) -> None:
         return { whole, cut: await read(400), components, connectors };
         """
     )
-    seen = _probed("zenml_open_stack_explorer", {}, body, tmp_path)
+    seen = probed("zenml_open_stack_explorer", {}, body, tmp_path)
     whole, cut = seen["whole"], seen["cut"]
     assert whole["asks"] == [[1, 100], [2, 30], [3, 30]]
     assert (whole["stacks"], whole["truncated"]) == (70, False)
@@ -454,7 +405,7 @@ def test_the_dag_inspector_follows_a_list_cut_short(tmp_path: Path) -> None:
         return { asked, type: node.type, version: node.versionId };
         """
     )
-    seen = _probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
+    seen = probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
     assert seen["asked"] == [[1, 200], [2, 20], [3, 20]]
     assert seen["type"] == "DataArtifact"
     assert seen["version"] == ARTIFACT
@@ -504,7 +455,7 @@ def test_an_ordering_only_step_is_linked_to_the_step_not_its_artifact(
         return edges();
         """
     )
-    edges = _probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
+    edges = probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
     assert sorted(edges) == sorted(
         [
             "s|train>a|train|model|0",
@@ -535,7 +486,7 @@ def test_outputs_of_one_name_are_separate_nodes(tmp_path: Path) -> None:
           spots: nodes.map((n) => `${n.x},${n.y}`), html: nodes.map(artifactPill).join(""), edges: edges() };
         """
     )
-    seen = _probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
+    seen = probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
     assert seen["ids"] == [f"a|train|checkpoint|{i}" for i in range(3)]
     assert seen["versions"] == ["v1", "v2", "v3"]
     assert seen["opened"] == "v3"
@@ -567,7 +518,7 @@ def test_a_cached_step_keeps_its_artifacts(tmp_path: Path) -> None:
         return { byName, byDetail: found(), edges: edges() };
         """
     )
-    seen = _probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
+    seen = probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
     assert seen["byName"] == [["v1", "ModelArtifact"], [None, None]]
     assert seen["byDetail"] == [
         ["v1", "ModelArtifact"],
@@ -603,7 +554,7 @@ def test_a_failed_live_update_keeps_the_dag_and_tries_again(
         await pollRun(state.run, loadSeq);
         return { failed, warning: state.pollError, listings };
     """
-    seen = _probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
+    seen = probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
     assert seen["failed"] == {
         "warning": "gateway down",
         "fatal": None,
@@ -634,7 +585,7 @@ def test_the_run_picker_says_when_the_runs_could_not_be_listed(
         await refresh();
         return { settled, items: pickerItems() };
     """
-    seen = _probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
+    seen = probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
     assert seen["settled"]
     assert "gateway down" in seen["items"]
     assert "No pipeline runs" not in seen["items"]
@@ -657,7 +608,7 @@ def test_an_artifact_is_shown_when_its_preview_fails(tmp_path: Path) -> None:
         await openArtifactVersion("v1");
         return { asked, drawer: artifactDrawer(state.drawer) };
     """
-    seen = _probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
+    seen = probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
     assert seen["asked"] == [True, False]
     assert "preview was unavailable: store unreachable" in seen["drawer"]
     assert "s3://bucket/raw" in seen["drawer"]
@@ -703,7 +654,7 @@ def test_a_slow_artifact_lookup_leaves_the_next_run_drawer_alone(
         await settle();
         return { run: state.run.id, kept: state.drawer === shown, id: shown.id, error: String(state.drawer.error ?? "") };
     """
-    seen = _probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
+    seen = probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
     assert seen["run"] == "run-b"
     assert seen["id"] == ARTIFACT
     assert seen == {**seen, "kept": True, "error": ""}
@@ -733,7 +684,7 @@ def test_a_missing_value_is_a_faint_dash(
         body: The JavaScript that formats a few values.
         tmp_path: Where the served view is written.
     """
-    seen = _probed(view, {}, body, tmp_path)
+    seen = probed(view, {}, body, tmp_path)
     dash = '<span class="mcp-missing">—</span>'
     assert seen[:-1] == [dash] * (len(seen) - 1)
     assert seen[-1] in {"3.0s", "abc"}
@@ -756,7 +707,7 @@ def test_fit_shows_a_long_chain_whole_and_zoom_out_stops_there(
         const { H } = canvasSize();
         return { fits: state.graph.height * fit <= H - 86 + 0.5, fit, after: view.k };
     """
-    seen = _probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
+    seen = probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
     assert seen["fits"] is True
     assert seen["fit"] < 0.25
     assert seen["after"] == seen["fit"]
@@ -786,7 +737,7 @@ def test_only_the_newest_overlapping_poll_writes_the_cache(
         await old;
         return map.get("k").data;
     """
-    seen = _probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
+    seen = probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
     assert seen == "new"
 
 
@@ -801,7 +752,7 @@ def test_a_run_status_has_its_own_mark_and_name(tmp_path: Path) -> None:
         const of = (s) => [statusMarkOf(s), statusLabel(s)];
         return [of("cancelled"), of("stopped"), of("skipped"), of("weird_state"), of(null), of("completed")];
     """
-    seen = _probed("zenml_open_stack_explorer", {}, body, tmp_path)
+    seen = probed("zenml_open_stack_explorer", {}, body, tmp_path)
     assert seen == [
         ["stopped", "Cancelled"],
         ["stopped", "Stopped"],
@@ -829,7 +780,7 @@ def test_the_yaml_skeleton_keeps_a_space_after_a_long_key(
           {{ name: "token", type: "str", sensitive: true, required: true }},
         ]).map((l) => `${{l.key}}${{l.value}}${{l.comment}}`).join("\\n");
     """
-    text = _probed("zenml_open_stack_explorer", {}, body, tmp_path)
+    text = probed("zenml_open_stack_explorer", {}, body, tmp_path)
     assert f"{long_key}: 3" in text
     yaml = pytest.importorskip("yaml")
     assert yaml.safe_load(text) == {
@@ -860,7 +811,7 @@ def test_a_step_has_one_duration_and_short_offsets_read_in_ms(
           offsets: [fmtOffset(0), fmtOffset(0.2), fmtOffset(75)],
         };
     """
-    seen = _probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
+    seen = probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
     assert seen == {
         "duration": "56ms",
         "overview": True,
@@ -886,7 +837,7 @@ def test_a_listed_run_without_a_duration_gets_one_from_its_times(
           seconds: [runSeconds(runs[0]), runSeconds({ duration_seconds: 12 }), runSeconds({ start_time: "2026-12-01T10:00:00" })],
         };
     """
-    seen = _probed("zenml_open_stack_explorer", {}, body, tmp_path)
+    seen = probed("zenml_open_stack_explorer", {}, body, tmp_path)
     assert seen == {"shown": True, "seconds": [90, 12, None]}
 
 
@@ -902,7 +853,7 @@ def test_the_log_count_matches_the_lines_shown(tmp_path: Path) -> None:
           trailing: logCount("a\\nb\\n", ""), filtered: logCount("INFO a\\nERROR b", "error"),
           shown: logLinesHtml("", "") };
     """
-    seen = _probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
+    seen = probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
     assert seen["empty"] == "0 lines"
     assert seen["none"] == "0 lines"
     assert seen["one"] == "1 line"
@@ -928,7 +879,7 @@ def test_a_failed_refresh_keeps_the_stacks_and_says_so(
         return {{ notice: noticeHtml(), hidden: $("notice").hidden, pane: componentsPane(),
           drawer: componentDrawer(state.drawer), runs: recentRuns(selectedStack()) }};
     """
-    seen = _probed("zenml_open_stack_explorer", {}, body, tmp_path)
+    seen = probed("zenml_open_stack_explorer", {}, body, tmp_path)
     assert "gateway down" in seen["notice"] and seen["hidden"] is False
     for part in ("pane", "drawer", "runs"):
         assert "loading-row" not in seen[part], part
@@ -952,7 +903,7 @@ def test_a_stack_whose_name_reads_as_an_option_is_set_by_id(
         }
         return commands;
     """
-    commands = _probed("zenml_open_stack_explorer", {}, body, tmp_path)
+    commands = probed("zenml_open_stack_explorer", {}, body, tmp_path)
     assert commands == [f"zenml stack set {STACK}", "zenml stack set prod"]
 
 
@@ -978,7 +929,7 @@ def test_an_unreadable_connector_is_not_called_absent(tmp_path: Path) -> None:
         }}
         return shown;
     """
-    shown = _probed("zenml_open_stack_explorer", {}, body, tmp_path)
+    shown = probed("zenml_open_stack_explorer", {}, body, tmp_path)
     assert "load this component." in shown[0]
     assert "details could not be read" in shown[1]
     for drawer in shown[:2]:
@@ -1006,7 +957,7 @@ def test_the_stack_menu_lists_searches_and_opens_stacks(
         await selectStack("two");
         return { all, found, none, picked: state.stackId, after: stackOptions() };
     """
-    seen = _probed("zenml_open_stack_explorer", {}, body, tmp_path)
+    seen = probed("zenml_open_stack_explorer", {}, body, tmp_path)
     assert seen["all"].count('role="option"') == 2
     assert f'data-id="{STACK}" aria-selected="true"' in seen["all"]
     assert seen["found"].count('role="option"') == 1
@@ -1035,6 +986,325 @@ def test_copying_twice_gives_the_button_its_label_back(
         await new Promise((resolve) => setTimeout(resolve, 1700));
         return { during, after: button.innerHTML };
     """
-    seen = _probed(view, {}, body, tmp_path)
+    seen = probed(view, {}, body, tmp_path)
     assert seen["during"].endswith("Copied")
     assert seen["after"] == "Copy"
+
+
+@needs_node
+def test_both_views_forward_project_only_to_project_scoped_tools(
+    tmp_path: Path,
+) -> None:
+    """Opening either view with `project` scopes project tools without breaking strict schemas.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    dag_probe = (
+        "await (async () => {"
+        ' await selectStep("train");'
+        ' await openDagArtifact(state.graph.nodes.find((n) => n.name === "raw"));'
+        " return true; })()"
+    )
+    dag_seen = hosted(
+        views.DAG_INSPECTOR_UI_URI,
+        {"workspace": "research", "run": RUN, "project": "ml-proj"},
+        dag_probe,
+        tmp_path,
+    )
+    _check_calls(dag_seen["calls"], "run", project="ml-proj")
+    dag_with_project = {
+        c["name"]
+        for c in dag_seen["calls"][1:]
+        if c["arguments"].get("project") == "ml-proj"
+    }
+    assert dag_with_project == {
+        "zenml_list_pipeline_runs",
+        "zenml_get_pipeline_run",
+        "zenml_list_artifact_versions",
+    }
+
+    stack_probe = (
+        "await (async () => {"
+        ' await showView("components"); await showView("connectors");'
+        f' await openComponent("{COMPONENT}");'
+        " return true; })()"
+    )
+    stack_seen = hosted(
+        views.STACK_EXPLORER_UI_URI,
+        {"workspace": "research", "stack": "prod", "project": "ml-proj"},
+        stack_probe,
+        tmp_path,
+    )
+    _check_calls(stack_seen["calls"], "stack", project="ml-proj")
+    stack_with_project = {
+        c["name"]
+        for c in stack_seen["calls"][1:]
+        if c["arguments"].get("project") == "ml-proj"
+    }
+    assert stack_with_project == {"zenml_list_pipeline_runs"}
+
+
+@needs_node
+def test_the_dag_run_picker_reports_truncation_and_loads_more_pages(
+    tmp_path: Path,
+) -> None:
+    """When more than 50 runs exist, the picker says how many are loaded and loads more.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        const asked = [];
+        answers.zenml_list_pipeline_runs = ({ page = 1, size = 50 }) => {
+          asked.push([page, size]);
+          const start = (page - 1) * size;
+          const items = Array.from({ length: size }, (_, i) => ({
+            id: `run-${start + i + 1}`, name: `train-${start + i + 1}`,
+            status: "completed", pipeline: { name: "p" }, stack: { name: "s" },
+          }));
+          return { items, page, total_pages: 4, total: 200 };
+        };
+        await refresh({ hard: true });
+        state.pickerOpen = true;
+        state.pickerQuery = "train-51";
+        const beforeEmpty = pickerItems();
+        const beforeFoot = pickerFooter();
+        await loadMoreRuns();
+        const afterFound = filteredRuns().map((r) => r.name);
+        const afterFoot = pickerFooter();
+        return { asked, beforeEmpty, beforeFoot, afterFound, afterFoot };
+    """
+    seen = probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
+    assert seen["asked"] == [[1, 50], [2, 50]]
+    assert "No match in the 50 loaded runs (200 total)." in seen["beforeEmpty"]
+    assert "Loaded 50 of 200 newest runs" in seen["beforeFoot"]
+    assert "Load more" in seen["beforeFoot"]
+    assert seen["afterFound"] == ["train-51"]
+    assert "Loaded 100 of 200 newest runs" in seen["afterFoot"]
+
+
+@needs_node
+def test_large_runs_read_all_consumers_and_mark_unread_edges_lazy(
+    tmp_path: Path,
+) -> None:
+    """More than 40 consumers all load; unread edges are marked lazy until confirmed.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        const consumers = Array.from({ length: 45 }, (_, i) => ({
+          name: `eval_${i}`, step_run_id: `step-eval-${i}`, status: "completed",
+          upstream_steps: ["split"], output_artifacts: [],
+        }));
+        const bigRun = {
+          id: "run-big", name: "big-run", status: "completed",
+          steps: [
+            { name: "split", step_run_id: "step-split", status: "completed",
+              upstream_steps: [], output_artifacts: ["test_set", "train_set"] },
+            ...consumers,
+          ],
+        };
+        answers.zenml_get_pipeline_run = () => bigRun;
+        answers.zenml_list_artifact_versions = () => ({
+          items: [
+            { id: "av-train", artifact: "train_set", type: "DataArtifact", producer_step_run_id: "step-split" },
+            { id: "av-test", artifact: "test_set", type: "DataArtifact", producer_step_run_id: "step-split" },
+          ],
+          page: 1, total_pages: 1, total: 2,
+        });
+        answers.zenml_get_step_run = ({ step_run_id }) => ({
+          id: step_run_id, name: step_run_id, status: "completed",
+          inputs: { data: [{ artifact_version_id: "av-train", artifact: "train_set", type: "DataArtifact" }] },
+          outputs: {},
+        });
+        clearCaches();
+        state.run = bigRun;
+        state.runId = bigRun.id;
+        const beforeGraph = buildGraph(bigRun);
+        const beforeLazy = beforeGraph.edges.filter((e) => e.to === "s|eval_44").map((e) => [e.from, Boolean(e.lazy)]);
+        const toRead = stepsToRead();
+        await loadDetails(toRead, loadSeq);
+        const afterGraph = buildGraph(bigRun);
+        const afterLast = afterGraph.edges.filter((e) => e.to === "s|eval_44").map((e) => [e.from, Boolean(e.lazy)]);
+        return { beforeLazy, readCount: toRead.length, afterLast };
+    """
+    seen = probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
+    assert seen["readCount"] == 45
+    assert set(map(tuple, seen["beforeLazy"])) == {
+        ("a|split|test_set|0", True),
+        ("a|split|train_set|0", True),
+    }
+    assert seen["afterLast"] == [["a|split|train_set|0", False]]
+
+
+@needs_node
+def test_html_artifact_preview_notes_that_scripts_are_off(
+    tmp_path: Path,
+) -> None:
+    """Sandboxed HTML artifact previews tell the user that interactive reports need the dashboard.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        return visualization({
+          visualization_types: ["html"],
+          visualization: { type: "html", value: "<div id='root'></div><script>run()</script>" },
+        });
+    """
+    html = probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
+    assert 'sandbox=""' in html
+    assert "Scripts are turned off in this preview" in html
+    assert "ZenML dashboard" in html
+
+
+@needs_node
+def test_late_project_input_replaces_an_already_loaded_default_project_run(
+    tmp_path: Path,
+) -> None:
+    """When `project` arrives after an unscoped load succeeded, the new project's run loads.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        const byProject = {
+          default: { id: "run-a", name: "proj-a-run", status: "completed", steps: [] },
+          "proj-b": { id: "run-b", name: "proj-b-run", status: "completed", steps: [] },
+        };
+        answers.zenml_list_pipeline_runs = ({ project }) => {
+          const run = byProject[project ?? "default"];
+          return { items: [run], page: 1, total_pages: 1, total: 1 };
+        };
+        answers.zenml_get_pipeline_run = ({ run }) =>
+          Object.values(byProject).find((r) => r.id === run || r.name === run);
+        state.userPicked = false;
+        state.runId = null;
+        state.run = null;
+        openedIn = { workspace: "research" };
+        await refresh({ hard: true });
+        const before = state.run?.id;
+        hostNotify("ui/notifications/tool-input", { arguments: { workspace: "research", project: "proj-b" } });
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        await refresh();
+        return { before, after: state.run?.id, runs: state.runs.map((r) => r.id) };
+    """
+    seen = probed("zenml_open_dag_inspector", {}, body, tmp_path)
+    assert seen == {
+        "before": "run-a",
+        "after": "run-b",
+        "runs": ["run-b"],
+    }
+
+
+@needs_node
+def test_load_more_skips_duplicate_pages_and_waits_for_refresh(
+    tmp_path: Path,
+) -> None:
+    """Duplicate-only pages advance to the next page, and refresh invalidates stale pages.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        const pages = {
+          1: [{ id: "r1", name: "run-1", status: "completed" }],
+          2: [{ id: "r1", name: "run-1", status: "completed" }],
+          3: [{ id: "r2", name: "run-2", status: "completed" }],
+        };
+        const asked = [];
+        answers.zenml_list_pipeline_runs = ({ page = 1 }) => {
+          asked.push(page);
+          return { items: pages[page] ?? [], page, total_pages: 3, total: 3 };
+        };
+        await refresh({ hard: true });
+        await loadMoreRuns();
+        const afterDup = { ids: state.runs.map((r) => r.id), asked: [...asked] };
+
+        // While a refresh is in flight, loadMoreRuns must not issue a stale page call.
+        asked.length = 0;
+        let finishRefresh;
+        answers.zenml_list_pipeline_runs = ({ page = 1 }) => new Promise((resolve) => {
+          asked.push(page);
+          if (page === 1) finishRefresh = () => resolve({ items: pages[1], page: 1, total_pages: 3, total: 3 });
+          else resolve({ items: pages[page], page, total_pages: 3, total: 3 });
+        });
+        const pending = refresh();
+        const nextDuringRefresh = state.runsNext;
+        await loadMoreRuns();
+        finishRefresh();
+        await pending;
+        return { afterDup, nextDuringRefresh, duringRefreshAsked: asked };
+    """
+    seen = probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
+    assert seen["afterDup"] == {"ids": ["r1", "r2"], "asked": [1, 2, 3]}
+    assert seen["nextDuringRefresh"] is None
+    assert seen["duringRefreshAsked"] == [1]
+
+
+@needs_node
+def test_a_newer_detail_queue_stops_the_older_queue_after_its_current_batch(
+    tmp_path: Path,
+) -> None:
+    """Starting a newer `loadDetails` run cancels remaining batches of an older one.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        const make = (n) => ({
+          name: `s_${n}`, step_run_id: `id-${n}`, status: "running",
+          upstream_steps: [], output_artifacts: [],
+        });
+        const firstList = Array.from({ length: 8 }, (_, i) => make(i));
+        const secondList = Array.from({ length: 4 }, (_, i) => make(8 + i));
+        const fetched = [];
+        answers.zenml_get_step_run = ({ step_run_id }) => new Promise((resolve) => {
+          fetched.push(step_run_id);
+          setTimeout(() => {
+            resolve({ id: step_run_id, name: step_run_id, status: "running", inputs: {}, outputs: {} });
+          }, 15);
+        });
+        clearCaches();
+        const first = loadDetails(firstList, loadSeq);
+        const second = loadDetails(secondList, loadSeq);
+        await Promise.all([first, second]);
+        return fetched.sort();
+    """
+    fetched = probed("zenml_open_dag_inspector", {"run": RUN}, body, tmp_path)
+    assert fetched == [
+        "id-0",
+        "id-1",
+        "id-10",
+        "id-11",
+        "id-2",
+        "id-3",
+        "id-8",
+        "id-9",
+    ]
+
+
+def test_pyproject_wheel_includes_runtime_mcp_kit_assets() -> None:
+    """`pyproject.toml` must not exclude `mcp-kit.css` or `mcp-kit.js` from the wheel."""
+    import fnmatch
+
+    try:
+        import tomllib
+    except ModuleNotFoundError:
+        tomllib = pytest.importorskip("tomli")
+
+    pyproject = tomllib.loads(
+        (Path(__file__).resolve().parents[3] / "pyproject.toml").read_text(
+            "utf-8"
+        )
+    )
+    excludes = pyproject["tool"]["uv"]["build-backend"]["wheel-exclude"]
+    for asset in (
+        "zenml_mcp/ui/mcp-kit/mcp-kit.css",
+        "zenml_mcp/ui/mcp-kit/mcp-kit.js",
+    ):
+        assert not any(fnmatch.fnmatch(asset, pat) for pat in excludes), (
+            f"{asset} is excluded by wheel-exclude: {excludes}"
+        )
