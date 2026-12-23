@@ -29,6 +29,8 @@ trigger-update semantics. Keep those copies aligned when ZenML core changes;
   - `client.py` — per-call async REST client (`ZenMLRestClient`) and auth.
   - `call.py` — `ZenMLCall`, `Asked`, `SecretPage`, `Sensitive`, and
     `ask_if_sensitive`.
+  - `capabilities.py` — `ServerCapabilities`, `safe_http_url`, and the shared
+    MCP App `context` envelope (`context_envelope`, `unknown_context_envelope`).
   - `registry.py` — `ToolSpec`, `ContentSpec`, `Tools`, and `error_result`.
   - `tools.py` — ordered `TOOL_SPECS` and `CONTENT_SPECS` registered by hosts
     and the local server.
@@ -57,11 +59,14 @@ trigger-update semantics. Keep those copies aligned when ZenML core changes;
 ## Invariants to Preserve
 
 - **Host-imported symbols**: External hosting servers import `TOOL_SPECS` and
-  `CONTENT_SPECS` (`tools.py`), `ZenMLCall` and `Asked` (`call.py`), `ToolSpec`
-  and `ContentSpec` (`registry.py`), and `ZenMLRestClient`, `ZenMLAuth`,
-  `ZenMLAuthError`, `ZenMLRestError`, and `ZenMLUnavailable` (`client.py`).
-  Renaming or breaking these passes CI here and breaks hosts on their next
-  `zenml` upgrade; treat them as a stable host-facing API.
+  `CONTENT_SPECS` (`tools.py`), `ZenMLCall` and `Asked` (`call.py`),
+  `ServerCapabilities` (`capabilities.py`, constructed with `is_pro`,
+  `server_version`, `features`, `features_known`, `dashboard_url`, and
+  `brand_url`), `ToolSpec` and `ContentSpec` (`registry.py`), and
+  `ZenMLRestClient`, `ZenMLAuth`, `ZenMLAuthError`, `ZenMLRestError`, and
+  `ZenMLUnavailable` (`client.py`). Renaming or breaking these passes CI here
+  and breaks hosts on their next `zenml` upgrade; treat them as a stable
+  host-facing API.
 - **Tool listing order (`tools.py`)**: Registration order in `tools.py` is the
   exact `tools/list` order clients see. Place new tools deliberately; modules
   whose tools sit in multiple positions split registration into separate

@@ -341,7 +341,9 @@
 .mcp-app .mcp-brand-mark { flex: none; }
 .mcp-app button.mcp-brand-mark { margin: 0; padding: 0; border: 0; background: none; font: inherit; }
 .mcp-app .mcp-brand-mark[data-variant="lockup"],
-.mcp-app .mcp-brand-mark:not([data-variant]) { display: flex; align-items: center; height: 20px; border-radius: 4px; color: var(--foreground); cursor: pointer; }
+.mcp-app .mcp-brand-mark:not([data-variant]) { display: flex; align-items: center; height: 20px; border-radius: 4px; color: var(--foreground); }
+.mcp-app a.mcp-brand-mark[href],
+.mcp-app button.mcp-brand-mark { cursor: pointer; }
 .mcp-app .mcp-brand-mark[data-variant="lockup"] svg,
 .mcp-app .mcp-brand-mark:not([data-variant]) svg { display: block; height: 20px; width: auto; fill: currentColor; }
 .mcp-app .mcp-brand-mark[data-variant="mark"] {

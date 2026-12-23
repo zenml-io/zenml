@@ -18,6 +18,7 @@ copy feedback behave as in a browser. jsdom is found through NODE_PATH or
 JSDOM_PATH; without it these tests are skipped.
 """
 
+import json
 import os
 import shutil
 import subprocess
@@ -74,20 +75,29 @@ _SETTLE = (
 )
 
 
-def _dom_probed(view: str, body: str, folder: Path) -> Any:
+def _dom_probed(
+    view: str,
+    body: str,
+    folder: Path,
+    *,
+    context: dict[str, Any] | None = None,
+) -> Any:
     """What `body`, run in a view on a real DOM, returns.
 
     Args:
         view: The tool that opens the view.
         body: The JavaScript to run once the view has loaded.
         folder: Where the served view is written.
+        context: Optional `structuredContent.context` delivered on tool-result.
 
     Returns:
         The value the body returned.
     """
     probe = f"await (async () => {{ {_SETTLE} {body} }})()"
+    folder.mkdir(parents=True, exist_ok=True)
+    extra = ["--context", json.dumps(context)] if context is not None else []
     return _hosted(
-        VIEWS[view], {"workspace": "research"}, probe, folder, "--dom"
+        VIEWS[view], {"workspace": "research"}, probe, folder, "--dom", *extra
     )["probed"]
 
 
@@ -241,12 +251,17 @@ def test_a_view_answers_the_host_teardown_and_links_its_logo_alike(
         const teardown = await hostRequest("ui/resource-teardown", {});
         return { teardown, tag: logo.tagName, label: logo.getAttribute("aria-label"), href: logo.getAttribute("href") };
     """
-    seen = _dom_probed(view, body, tmp_path)
+    seen = _dom_probed(
+        view,
+        body,
+        tmp_path,
+        context={"is_pro": True, "brand_url": "https://cloud.zenml.io"},
+    )
     assert seen == {
         "teardown": {"result": {}},
         "tag": "A",
         "label": "ZenML Cloud",
-        "href": "https://cloud.zenml.io",
+        "href": "https://cloud.zenml.io/",
     }
 
 
@@ -609,3 +624,195 @@ def test_switching_tabs_does_not_stack_listbox_listeners(
     assert seen["added"] == 0
     assert seen["count"] == 3
     assert seen["after"] == seen["before"] + 1
+
+
+@needs_jsdom
+@pytest.mark.parametrize(
+    ("view", "brand_id"),
+    [
+        ("zenml_open_dag_inspector", "brand"),
+        ("zenml_open_stack_explorer", "lockup"),
+    ],
+)
+def test_brand_lockup_unlinked_on_oss_and_linked_on_pro(
+    view: str, brand_id: str, tmp_path: Path
+) -> None:
+    """Brand lockup links out only with a valid http(s) brand_url from context."""
+    body = f"""
+        const el = document.getElementById({brand_id!r});
+        el.click();
+        await settle();
+        return {{
+            href: el.getAttribute("href"),
+            role: el.getAttribute("role"),
+            label: el.getAttribute("aria-label"),
+            links: openedLinks,
+        }};
+    """
+    oss = _dom_probed(
+        view,
+        body,
+        tmp_path / "oss",
+        context={
+            "is_pro": False,
+            "server_version": "0.100.0",
+            "features": [],
+            "access_level": "full",
+            "can_write": True,
+            "hosted": False,
+            "multi_workspace": False,
+            "dashboard_url": "http://localhost:8237",
+            "brand_url": None,
+        },
+    )
+    assert oss == {
+        "href": None,
+        "role": "img",
+        "label": "ZenML",
+        "links": [],
+    }
+
+    bad = _dom_probed(
+        view,
+        body,
+        tmp_path / "bad",
+        context={
+            "is_pro": True,
+            "brand_url": "javascript:alert(1)",
+        },
+    )
+    assert bad["href"] is None
+    assert bad["role"] == "img"
+    assert bad["links"] == []
+
+    pro = _dom_probed(
+        view,
+        body,
+        tmp_path / "pro",
+        context={
+            "is_pro": True,
+            "server_version": "0.100.0",
+            "features": ["model_lineage"],
+            "access_level": "read",
+            "can_write": False,
+            "hosted": True,
+            "multi_workspace": True,
+            "dashboard_url": "https://cloud.zenml.io/workspaces/ws-1",
+            "brand_url": "https://cloud.zenml.io",
+        },
+    )
+    assert pro == {
+        "href": "https://cloud.zenml.io/",
+        "role": None,
+        "label": "ZenML Cloud",
+        "links": ["https://cloud.zenml.io/"],
+    }
+
+
+@needs_jsdom
+@pytest.mark.parametrize(
+    "view", ["zenml_open_dag_inspector", "zenml_open_stack_explorer"]
+)
+def test_context_result_loads_data_with_zero_js_errors(
+    view: str, tmp_path: Path
+) -> None:
+    """Delivering `structuredContent.context` refreshes data cleanly without JS errors."""
+    body = """
+        return {
+            errors: hostErrors,
+            calls: hostCalls.filter((c) => !c.refused).map((c) => c.name),
+            loaded: Boolean(state.run || state.stacks?.length),
+            kitDirect: K.readContext({ hosted: true, is_pro: true, brand_url: "https://pro.example.com" }),
+            credUrl: K.httpUrl("https://user:pass@cloud.zenml.io"),
+            hasFeatureProUnknown: K.hasFeature(K.readContext({ is_pro: true, features: null }), "model_lineage"),
+            hasFeatureProKnownYes: K.hasFeature(K.readContext({ is_pro: true, features: ["model_lineage"] }), "model_lineage"),
+            hasFeatureProKnownNo: K.hasFeature(K.readContext({ is_pro: true, features: [] }), "model_lineage"),
+            hasFeatureOss: K.hasFeature(K.readContext({ is_pro: false, features: [] }), "model_lineage"),
+            hasFeatureUnknownServer: K.hasFeature(K.readContext({ is_pro: null, features: null }), "model_lineage"),
+        };
+    """
+    seen = _dom_probed(
+        view,
+        body,
+        tmp_path,
+        context={
+            "is_pro": True,
+            "server_version": "0.100.0",
+            "features": ["model_lineage"],
+            "access_level": "read",
+            "can_write": False,
+            "hosted": True,
+            "multi_workspace": True,
+            "dashboard_url": "https://cloud.zenml.io/workspaces/ws-1",
+            "brand_url": "https://cloud.zenml.io",
+        },
+    )
+    assert seen["errors"] == []
+    assert seen["loaded"] is True
+    assert len(seen["calls"]) >= 1
+    assert seen["credUrl"] is None
+    assert seen["kitDirect"]["brand_url"] == "https://pro.example.com/"
+    assert seen["kitDirect"]["hosted"] is True
+    assert seen["hasFeatureProUnknown"] is True
+    assert seen["hasFeatureProKnownYes"] is True
+    assert seen["hasFeatureProKnownNo"] is False
+    assert seen["hasFeatureOss"] is False
+    assert seen["hasFeatureUnknownServer"] is False
+
+
+@needs_jsdom
+@pytest.mark.parametrize(
+    ("view", "brand_id"),
+    [
+        ("zenml_open_dag_inspector", "brand"),
+        ("zenml_open_stack_explorer", "lockup"),
+    ],
+)
+def test_workspace_switch_clears_stale_context_caches_and_omitted_workspace(
+    view: str, brand_id: str, tmp_path: Path
+) -> None:
+    """Switching workspaces (including omitting `workspace`) clears stale state and links."""
+    body = f"""
+        const el = document.getElementById({brand_id!r});
+        const initialHref = el.getAttribute("href");
+        // Switch from `research` to `staging` without context in the next result.
+        hostNotify("ui/notifications/tool-input", {{ arguments: {{ workspace: "staging" }} }});
+        await settle();
+        const clearedHref = el.getAttribute("href");
+        const clearedCtx = state.context;
+        hostNotify("ui/notifications/tool-result", {{ content: [{{ type: "text", text: "opened" }}] }});
+        await settle();
+        const stagingCalls = hostCalls.filter((c) => c.arguments.workspace === "staging").length;
+
+        // Now switch to an omitted-workspace open ({{}}); obsolete `staging` must not keep forwarding.
+        const beforeOmit = hostCalls.length;
+        hostNotify("ui/notifications/tool-input", {{ arguments: {{}} }});
+        await settle();
+        hostNotify("ui/notifications/tool-result", {{ content: [{{ type: "text", text: "opened" }}] }});
+        await settle();
+        const afterOmit = hostCalls.slice(beforeOmit);
+        return {{
+            errors: hostErrors,
+            initialHref,
+            clearedHref,
+            clearedCtx,
+            stagingCalls,
+            omittedForwardedWorkspace: afterOmit.some((c) => "workspace" in c.arguments),
+        }};
+    """
+    seen = _dom_probed(
+        view,
+        body,
+        tmp_path,
+        context={
+            "is_pro": True,
+            "brand_url": "https://cloud.zenml.io",
+            "dashboard_url": "https://cloud.zenml.io/workspaces/ws-1",
+        },
+    )
+    assert seen["errors"] == []
+    assert seen["initialHref"] == "https://cloud.zenml.io/"
+    assert seen["clearedHref"] is None
+    assert seen["clearedCtx"] is None
+    assert seen["stagingCalls"] >= 1
+    assert seen["omittedForwardedWorkspace"] is False

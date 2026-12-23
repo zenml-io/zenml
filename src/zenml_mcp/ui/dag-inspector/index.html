@@ -350,7 +350,9 @@
 .mcp-app .mcp-brand-mark { flex: none; }
 .mcp-app button.mcp-brand-mark { margin: 0; padding: 0; border: 0; background: none; font: inherit; }
 .mcp-app .mcp-brand-mark[data-variant="lockup"],
-.mcp-app .mcp-brand-mark:not([data-variant]) { display: flex; align-items: center; height: 20px; border-radius: 4px; color: var(--foreground); cursor: pointer; }
+.mcp-app .mcp-brand-mark:not([data-variant]) { display: flex; align-items: center; height: 20px; border-radius: 4px; color: var(--foreground); }
+.mcp-app a.mcp-brand-mark[href],
+.mcp-app button.mcp-brand-mark { cursor: pointer; }
 .mcp-app .mcp-brand-mark[data-variant="lockup"] svg,
 .mcp-app .mcp-brand-mark:not([data-variant]) svg { display: block; height: 20px; width: auto; fill: currentColor; }
 .mcp-app .mcp-brand-mark[data-variant="mark"] {
@@ -1414,7 +1416,7 @@ html, body { margin: 0; background: transparent; }
   <div class="mcp-host-frame" id="frame" data-size="inline">
     <div class="mcp-host-frame__app">
       <header class="mcp-host-frame__top-bar">
-        <a class="mcp-brand-mark" data-variant="lockup" data-brand="zenml" data-act="open-brand" id="brand" aria-label="ZenML Cloud"></a>
+        <a class="mcp-brand-mark" data-variant="lockup" data-brand="zenml" data-act="open-brand" id="brand" role="img" aria-label="ZenML"></a>
         <div class="mcp-host-frame__actions">
           <button type="button" class="mcp-icon-button" id="open-dash" data-act="open-dashboard" aria-label="Open in the ZenML dashboard" hidden></button>
           <button type="button" class="mcp-icon-button" id="refresh" data-role="refresh" data-act="refresh" aria-label="Refresh"></button>
@@ -1628,7 +1630,7 @@ html, body { margin: 0; background: transparent; }
   /* ── Theme and host context ── */
 
   let hostTheme = null;
-  const media = window.matchMedia ? matchMedia("(prefers-color-scheme: dark)") : null;
+  const media = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: dark)") : null;
 
   /** Set data-theme on <html> and every .mcp-app. Unknown values fall back to the OS preference. */
   function applyTheme(theme) {
@@ -1678,12 +1680,14 @@ html, body { margin: 0; background: transparent; }
 
   /* ── Host links ── */
 
-  /** `url` as an absolute http(s) URL, or null for anything else (relative, javascript:, data:). */
+  /** `url` as an absolute http(s) URL, or null for anything else (relative, javascript:, data:, or credentials). */
   function httpUrl(url) {
     if (typeof url !== "string" || !url) return null;
     try {
       const u = new URL(url);
-      return u.protocol === "https:" || u.protocol === "http:" ? u.href : null;
+      if (u.protocol !== "https:" && u.protocol !== "http:") return null;
+      if (u.username || u.password) return null;
+      return u.href;
     } catch { return null; }
   }
   /** Open a URL through the host (`ui/open-link`); never window.open in an app frame.
@@ -1704,6 +1708,84 @@ html, body { margin: 0; background: transparent; }
       e.preventDefault();
       openLink(a.href, opener);
     });
+  }
+
+  /* ── Shared capability context envelope ── */
+
+  const CONTEXT_KEYS = [
+    "is_pro", "server_version", "features", "access_level", "can_write",
+    "hosted", "multi_workspace", "dashboard_url", "brand_url", "server_read_only",
+  ];
+  /** Read and normalize the shared `context` object from a tool result (`structuredContent.context`),
+   *  an envelope (`{ context }`), or a direct context object. Returns null when none is present. */
+  function readContext(source) {
+    let raw = source?.structuredContent?.context ?? source?.context ?? null;
+    if (
+      raw == null &&
+      source &&
+      typeof source === "object" &&
+      !Array.isArray(source) &&
+      CONTEXT_KEYS.some((key) => Object.prototype.hasOwnProperty.call(source, key))
+    ) {
+      raw = source;
+    }
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    const features = Array.isArray(raw.features)
+      ? raw.features.filter((f) => typeof f === "string" && f)
+      : raw.features === null
+        ? null
+        : [];
+    const accessLevel =
+      raw.access_level === "read" || raw.access_level === "write" || raw.access_level === "full"
+        ? raw.access_level
+        : null;
+    const canWrite =
+      typeof raw.can_write === "boolean"
+        ? raw.can_write
+        : accessLevel != null
+          ? accessLevel !== "read"
+          : null;
+    const normalized = {
+      is_pro: typeof raw.is_pro === "boolean" ? raw.is_pro : null,
+      server_version: typeof raw.server_version === "string" && raw.server_version ? raw.server_version : null,
+      features,
+      access_level: accessLevel,
+      can_write: canWrite,
+      hosted: typeof raw.hosted === "boolean" ? raw.hosted : null,
+      multi_workspace: typeof raw.multi_workspace === "boolean" ? raw.multi_workspace : null,
+      dashboard_url: httpUrl(raw.dashboard_url),
+      brand_url: httpUrl(raw.brand_url),
+    };
+    if (raw.server_read_only === true) normalized.server_read_only = true;
+    return normalized;
+  }
+  /** True when the normalized context lists `feature`, or when a Pro server's features are unknown (`null`). */
+  function hasFeature(ctx, feature) {
+    if (!ctx || typeof feature !== "string" || !feature) return false;
+    if (ctx.features === null) return ctx.is_pro === true;
+    return Array.isArray(ctx.features) && ctx.features.includes(feature);
+  }
+  /** Bind or clear the link on a `.mcp-brand-mark` lockup from `context.brand_url` (or a URL string).
+   *  Links out only when a valid http(s) URL is provided; renders an unlinked brand mark otherwise. */
+  function applyBrand(node, ctx, { label, linkedLabel } = {}) {
+    if (!node) return null;
+    const url = httpUrl(typeof ctx === "string" ? ctx : ctx?.brand_url);
+    const brandName = node.dataset?.brand === "kitaru" ? "Kitaru" : "ZenML";
+    const baseLabel = label || brandName;
+    if (url) {
+      node.setAttribute("href", url);
+      node.removeAttribute("role");
+      let proLabel = baseLabel;
+      if (ctx?.is_pro && brandName === "ZenML") {
+        proLabel = new URL(url).hostname === "cloud.zenml.io" ? "ZenML Cloud" : "ZenML Pro";
+      }
+      node.setAttribute("aria-label", linkedLabel || proLabel);
+    } else {
+      node.removeAttribute("href");
+      node.setAttribute("role", "img");
+      node.setAttribute("aria-label", baseLabel);
+    }
+    return url;
   }
 
   /* ── Demo pages ── */
@@ -2259,7 +2341,7 @@ html, body { margin: 0; background: transparent; }
     icons: Object.keys(ICONS),
     icon, statusMark, artifactGlyph, brand, el, esc,
     applyTheme, applyHostContext,
-    reportSize, httpUrl, openLink, bindLinks, announce, demoControls,
+    reportSize, httpUrl, openLink, bindLinks, readContext, hasFeature, applyBrand, announce, demoControls,
     morph, reconcile, listbox, rovingTabs, toggle, bindDisclosure, copyText, copyButton, flavorLogo,
     setBusy, tooltips, exit, edgePath, timelineTicks,
   };
@@ -2280,7 +2362,6 @@ const DEMO = (() => {
   } catch { return false; }
 })();
 const DEMO_PARAMS = new URLSearchParams(DEMO ? SEARCH : "");
-const CLOUD_URL = "https://cloud.zenml.io";
 
 // ===================================================================
 // Small helpers
@@ -2522,6 +2603,7 @@ function openLink(url) {
 // State
 // ===================================================================
 const state = {
+  context: null,        // shared capability context from tool result
   runs: [], runsLoading: false, runsError: null, runsLoaded: false,
   run: null, runId: null, runLoading: false, runError: null, userPicked: false,
   pollError: null,      // why the last live update of `run` failed
@@ -2931,7 +3013,7 @@ function renderTopbar() {
     item.setAttribute("aria-checked", String(on));
     item.tabIndex = on ? 0 : -1;
   }
-  $("open-dash").hidden = !K.httpUrl(run?.dashboard_url);
+  $("open-dash").hidden = !(K.httpUrl(run?.dashboard_url) || state.context?.dashboard_url);
   const busy = state.runsLoading || state.runLoading;
   $("refresh").setAttribute("aria-busy", String(busy));
   $("content").setAttribute("aria-busy", String(Boolean(state.runsLoading && state.run)));
@@ -3956,8 +4038,8 @@ function onClick(e) {
   const act = el.dataset.act;
   const drawerStep = () => stepByName(state.drawer?.step);
   switch (act) {
-    case "open-brand": e.preventDefault(); openLink(CLOUD_URL); break;
-    case "open-dashboard": openLink(state.run?.dashboard_url); break;
+    case "open-brand": e.preventDefault(); if (state.context?.brand_url) openLink(state.context.brand_url); break;
+    case "open-dashboard": openLink(K.httpUrl(state.run?.dashboard_url) || state.context?.dashboard_url); break;
     case "picker": openPicker(!state.pickerOpen); break;
     case "pick-run": pickRun(el.dataset.id); break;
     case "refresh": refresh({ hard: true }); break;
@@ -4053,8 +4135,39 @@ function onKey(e) {
 // Wiring
 // ===================================================================
 const root = $("root");
-$("brand").href = CLOUD_URL;
+function applyContext(source) {
+  const ctx = K.readContext(source);
+  state.context = ctx;
+  K.applyBrand($("brand"), ctx);
+  renderTopbar();
+}
+function resetForTargetChange() {
+  clearTimeout(pollTimer);
+  pollTimer = null;
+  loadSeq += 1;
+  listSeq += 1;
+  clearCaches();
+  state.context = null;
+  K.applyBrand($("brand"), null);
+  state.runs = [];
+  state.runsLoading = false;
+  state.runsError = null;
+  state.runsLoaded = false;
+  state.run = null;
+  state.runId = null;
+  state.runLoading = false;
+  state.runError = null;
+  state.userPicked = false;
+  state.pollError = null;
+  state.sel = null;
+  state.drawer = null;
+  state.graph = null;
+  state.graphSig = "";
+  state.pickerOpen = false;
+  renderAll();
+}
 $("brand").innerHTML = K.brand("zenml", "lockup", 20);
+K.applyBrand($("brand"), state.context);
 $("open-dash").innerHTML = icon("external-link", 14);
 $("refresh").innerHTML = icon("refresh-cw", 14);
 $("picker-chevron").outerHTML = icon("chevron-down", 16);
@@ -4162,7 +4275,7 @@ function demoFixtures() {
       id: runId, name: `${pipeline}-${stamp}`, status, status_reason: null,
       pipeline: { id: uid(7000 + counter), name: pipeline }, stack: { id: uid(8000 + counter), name: stack },
       created: iso(t0), updated: iso(live ? now : runEnd), start_time: iso(t0), end_time: live ? null : iso(runEnd),
-      duration_seconds: live ? null : (runEnd - t0) / 1000, dashboard_url: "https://cloud.zenml.io", index: 40 + counter,
+      duration_seconds: live ? null : (runEnd - t0) / 1000, dashboard_url: DEMO_PARAMS.get("oss") === "1" ? "http://localhost:8237" : "https://cloud.zenml.io", index: 40 + counter,
       steps: stepList, failed_steps: failed.map((s) => s.name),
       exception: failedSpec?.exception ? { ...failedSpec.exception, step: failedSpec.name } : null,
       parameters: {}, metadata: {},
@@ -4365,6 +4478,12 @@ if (DEMO) {
   // ?demo=1&theme=dark&mode=fullscreen&run=customer_churn_retraining&view=timeline&step=train_xgboost&tab=code
   const params = DEMO_PARAMS;
   if (params.get("theme")) K.applyTheme(params.get("theme"));
+  const demoOss = params.get("oss") === "1";
+  applyContext({
+    context: demoOss
+      ? { is_pro: false, server_version: "0.100.0", features: [], access_level: "full", can_write: true, hosted: false, multi_workspace: false, dashboard_url: "http://localhost:8237", brand_url: null }
+      : { is_pro: true, server_version: "0.100.0", features: ["model_lineage", "schedule"], access_level: "full", can_write: true, hosted: true, multi_workspace: true, dashboard_url: "https://cloud.zenml.io", brand_url: "https://cloud.zenml.io" },
+  });
   K.demoControls(document.querySelector(".mcp-host-frame__actions"), "Sample data: this view is not connected to a ZenML server.");
   if (params.get("mode") === "fullscreen") { K.applyHostContext({ displayMode: "fullscreen" }); updateSize(); }
   if (params.get("view") === "timeline") setView("timeline");
@@ -4379,15 +4498,21 @@ if (DEMO) {
   });
 } else {
   app.ontoolinput = (input) => {
-    const opened = input?.arguments ?? {};
+    const opened = input?.arguments && typeof input.arguments === "object" ? input.arguments : {};
+    const prevWorkspace = openedIn.workspace;
+    const nextWorkspace = opened.workspace;
+    const changed = JSON.stringify(opened) !== JSON.stringify(openedIn);
     inputSeen = true;
-    if (Object.keys(opened).length && JSON.stringify(opened) !== JSON.stringify(openedIn)) {
-      openedIn = { ...opened };
+    openedIn = { ...opened };
+    if (prevWorkspace !== nextWorkspace) {
+      resetForTargetChange();
+    } else if (changed && opened.run != null && opened.run !== state.runId) {
+      state.userPicked = false;
     }
     markInputSeen();
   };
-  app.ontoolresult = () => {
-    // The opening tool answers with text only; the view reads its own data.
+  app.ontoolresult = (result) => {
+    applyContext(result);
     hasFetched = true;
     refresh();
   };

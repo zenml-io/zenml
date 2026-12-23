@@ -5,7 +5,7 @@ Shared UI kit for the MCP App views: the Kitaru experiment view, the ZenML DAG i
 | File | What it is |
 |---|---|
 | `mcp-kit.css` | Tokens (light, dark), base layer, every component and state, container breakpoints, motion, reduced motion. Every selector is scoped under `.mcp-app`. |
-| `mcp-kit.js` | `window.MCPKit`: theme, size reporting, icons, keyed list updates, listbox/tabs keyboard, disclosure, copy, links, tooltips. |
+| `mcp-kit.js` | `window.MCPKit`: theme, size reporting, icons, keyed list updates, listbox/tabs keyboard, disclosure, copy, links, shared context (`readContext`, `hasFeature`, `applyBrand`), tooltips. |
 | `kit.html` | Test page: every component in every state, light and dark side by side (K1/K2, K3/K4, then the gap boards). Serve the folder and open it. |
 | `sync-kit.mjs` | Copies the kit into a view's HTML between marker comments. |
 

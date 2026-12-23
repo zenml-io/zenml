@@ -25,6 +25,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from zenml_mcp.capabilities import ServerCapabilities
 from zenml_mcp.client import ZenMLRestClient
 
 
@@ -96,6 +97,13 @@ class ZenMLCall:
             server has. The optional reads after a run start that ZenML
             accepted end by then: the started run comes back without its
             dashboard link rather than as an unknown outcome.
+        capabilities: Capabilities of the target ZenML server, if already
+            known (from startup `/api/v1/info` or hosted workspace discovery).
+        access_level: Connection access level (`read`, `write`, or `full`).
+            Defaults to `read` when `read_only` is True and `full` otherwise.
+        hosted: Whether this call runs inside the hosted ZenML Labs MCP server.
+        multi_workspace: Whether the caller can reach multiple ZenML
+            workspaces in this host.
     """
 
     client: ZenMLRestClient
@@ -103,6 +111,21 @@ class ZenMLCall:
     sensitive_write: Callable[[str], None] = field(default=_allow)
     read_only: bool = False
     deadline: float | None = None
+    capabilities: ServerCapabilities | None = None
+    access_level: str | None = None
+    hosted: bool = False
+    multi_workspace: bool = False
+
+    @property
+    def effective_access_level(self) -> str:
+        """Resolved access level (`read`, `write`, or `full`).
+
+        Returns:
+            The connection's access level.
+        """
+        if self.read_only:
+            return "read"
+        return self.access_level or "full"
 
 
 @dataclass(frozen=True)

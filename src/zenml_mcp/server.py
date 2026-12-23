@@ -25,6 +25,8 @@ from typing import Any
 
 import httpx
 from mcp.server import MCPServer
+from mcp.server.apps import Apps
+from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 
 from zenml_mcp.call import ZenMLCall
 from zenml_mcp.client import (
@@ -155,6 +157,29 @@ def _listed(
     return run
 
 
+async def _advertise_apps_on_initialize(
+    ctx: ServerRequestContext[Any, Any], call_next: CallNext
+) -> HandlerResult:
+    """Restore Apps extension capability on legacy initialize responses.
+
+    MCP 2.3.0 drops `extensions` when serializing legacy `initialize` results;
+    restoring `io.modelcontextprotocol/ui` here matches `zenml-labs-mcp`.
+
+    Args:
+        ctx: Incoming MCP request context.
+        call_next: Next middleware handler.
+
+    Returns:
+        Handler result with Apps advertised on `initialize`.
+    """
+    result = await call_next(ctx)
+    if ctx.method == "initialize" and isinstance(result, dict):
+        caps = result.get("capabilities")
+        if isinstance(caps, dict):
+            caps.setdefault("extensions", {}).setdefault(Apps.identifier, {})
+    return result
+
+
 def build_server(call: ZenMLCall) -> MCPServer:
     """A server that runs every tool, resource and prompt with `call`.
 
@@ -166,7 +191,12 @@ def build_server(call: ZenMLCall) -> MCPServer:
     Returns:
         The server, ready to run.
     """
-    server = MCPServer(name="zenml", instructions=INSTRUCTIONS)
+    server = MCPServer(
+        name="zenml",
+        instructions=INSTRUCTIONS,
+        extensions=[Apps()],
+    )
+    server.middleware.append(_advertise_apps_on_initialize)
     for spec in TOOL_SPECS:
         if call.read_only and spec.annotations.read_only_hint is not True:
             continue

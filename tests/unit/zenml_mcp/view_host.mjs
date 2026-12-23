@@ -27,7 +27,17 @@ import { pathToFileURL } from "node:url";
 
 const args = process.argv.slice(2);
 const dom = args.includes("--dom");
-const [served, input, probe, empty] = args.filter((arg) => arg !== "--dom");
+let contextJson = null;
+const filtered = [];
+for (let i = 0; i < args.length; i += 1) {
+  if (args[i] === "--dom") continue;
+  if (args[i] === "--context") {
+    contextJson = args[++i];
+    continue;
+  }
+  filtered.push(args[i]);
+}
+const [served, input, probe, empty] = filtered;
 let script = readFileSync(served, "utf8").match(
   /<script type="module">([\s\S]*?)<\/script>/,
 )[1];
@@ -126,10 +136,16 @@ const anything = () =>
 
 const listeners = [];
 const calls = [];
+const openedLinks = [];
+const errors = [];
+globalThis.openedLinks = openedLinks;
+globalThis.hostCalls = calls;
+globalThis.hostErrors = errors;
 const host = {};
 const toView = (data) =>
   setImmediate(() => listeners.forEach((hear) => hear({ source: host, data })));
 const notify = (method, params) => toView({ jsonrpc: "2.0", method, params });
+globalThis.hostNotify = notify;
 
 // `hostRequest(method, params)` sends the view a request, as a host does
 // (`ui/resource-teardown`, say), and resolves with the view's answer.
@@ -156,9 +172,14 @@ host.postMessage = (message) => {
     });
   } else if (message.method === "ui/notifications/initialized") {
     notify("ui/notifications/tool-input", { arguments: JSON.parse(input) });
-    notify("ui/notifications/tool-result", {
-      content: [{ type: "text", text: "opened" }],
-    });
+    const toolResult = { content: [{ type: "text", text: "opened" }] };
+    if (contextJson !== null) {
+      toolResult.structuredContent = { context: JSON.parse(contextJson) };
+    }
+    notify("ui/notifications/tool-result", toolResult);
+  } else if (message.method === "ui/open-link") {
+    openedLinks.push(message.params?.url);
+    answer({});
   } else if (message.method === "tools/call") {
     const { name, arguments: args } = message.params;
     const refused = args.workspace == null;
@@ -219,6 +240,16 @@ globalThis.ResizeObserver = class {
 };
 globalThis.requestAnimationFrame = (callback) => setImmediate(callback);
 console.debug = console.info = console.log = console.warn = () => {};
+console.error = (...parts) => {
+  const msg = parts.map((p) => String(p?.stack ?? p)).join(" ");
+  if (
+    msg.includes("Not implemented: HTMLCanvasElement's getContext()") ||
+    msg.includes("Not implemented: HTMLCanvasElement.prototype.getContext")
+  ) return;
+  errors.push(msg);
+};
+process.on("uncaughtException", (err) => errors.push(String(err?.stack ?? err)));
+process.on("unhandledRejection", (err) => errors.push(String(err?.stack ?? err)));
 
 const folder = mkdtempSync(join(tmpdir(), "view-host-"));
 writeFileSync(join(folder, "view.mjs"), script);
@@ -237,4 +268,4 @@ const refused = dom
   ? document.body.textContent.includes(REFUSAL)
   : written.some((text) => text.includes(REFUSAL));
 // Exiting before the pipe has taken a long answer would cut it.
-process.stdout.write(`${JSON.stringify({ calls, refused, probed })}\n`, () => process.exit(0));
+process.stdout.write(`${JSON.stringify({ calls, openedLinks, errors, refused, probed })}\n`, () => process.exit(0));
