@@ -49,12 +49,12 @@ logger = logging.getLogger(__name__)
 
 
 def _isolate_api_key_credentials() -> None:
-    """Keep explicit MCP API keys in memory, separate from terminal logins.
+    """Keep explicit MCP API keys out of `credentials.yaml`.
 
     zenml-io/mcp-zenml#105: when `ZENML_STORE_API_KEY` is supplied in the MCP
     client's environment, disable disk credential caching before initializing
-    the ZenML client so the MCP server neither reuses nor overwrites the
-    terminal's saved `zenml login`.
+    the ZenML client so the MCP server neither reuses nor overwrites saved
+    login tokens in `credentials.yaml`.
     """
     if os.environ.get(f"{ENV_ZENML_STORE_PREFIX}API_KEY"):
         os.environ[ENV_ZENML_DISABLE_CREDENTIALS_DISK_CACHING] = "true"

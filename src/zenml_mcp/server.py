@@ -169,19 +169,18 @@ def _tool(
     call: ZenMLCall,
     on_tool_call: Callable[[ToolCallEvent], None] | None = None,
 ) -> Handler:
+    async def run(**arguments: Any) -> Any:
+        try:
+            return await spec.run(call, arguments)
+        except Exception as error:
+            logger.error(
+                "%s failed unexpectedly\n%s", spec.name, _frames(error)
+            )
+            return error_result(
+                "internal", f"{spec.name} failed unexpectedly."
+            )
+
     if on_tool_call is None:
-
-        async def run(**arguments: Any) -> Any:
-            try:
-                return await spec.run(call, arguments)
-            except Exception as error:
-                logger.error(
-                    "%s failed unexpectedly\n%s", spec.name, _frames(error)
-                )
-                return error_result(
-                    "internal", f"{spec.name} failed unexpectedly."
-                )
-
         return _listed(run, spec.handler, spec.signature, spec.name)
 
     signature = spec.signature.replace(
@@ -201,17 +200,9 @@ def _tool(
         started = time.perf_counter()
         error_kind: str | None = None
         try:
-            result = await spec.run(call, arguments)
+            result = await run(**arguments)
             error_kind = _error_kind(result)
             return result
-        except Exception as error:
-            error_kind = "internal"
-            logger.error(
-                "%s failed unexpectedly\n%s", spec.name, _frames(error)
-            )
-            return error_result(
-                "internal", f"{spec.name} failed unexpectedly."
-            )
         except BaseException:
             error_kind = "cancelled"
             raise
@@ -233,8 +224,8 @@ def _tool(
                         client_version=client_version,
                     )
                 )
-            except Exception:
-                logger.debug("Tool call observer failed", exc_info=True)
+            except Exception as error:
+                logger.debug("Tool call observer failed\n%s", _frames(error))
 
     return _listed(observed_run, spec.handler, signature, spec.name)
 

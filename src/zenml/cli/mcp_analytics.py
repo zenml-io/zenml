@@ -41,7 +41,6 @@ from typing import (
     Mapping,
     Optional,
     Set,
-    Tuple,
 )
 from uuid import UUID, uuid4
 
@@ -60,6 +59,7 @@ from zenml.constants import (
     handle_bool_env_var,
 )
 from zenml.enums import SourceContextTypes
+from zenml.models import UserResponse
 from zenml.zen_stores.rest_zen_store import RestZenStore
 
 if TYPE_CHECKING:
@@ -74,10 +74,8 @@ _MAX_BATCH_SIZE = 20
 _MAX_STRING_LENGTH = 128
 _POST_TIMEOUT_S = 2
 _SHUTDOWN_JOIN_TIMEOUT_S = 2.0
-_WORKER_POLL_INTERVAL_S = 0.05
 
 _TRUTHY = frozenset({"1", "true", "yes"})
-_FALSY = frozenset({"0", "false", "no"})
 
 
 def _is_mcp_analytics_opted_out_by_env() -> bool:
@@ -91,10 +89,10 @@ def _is_mcp_analytics_opted_out_by_env() -> bool:
     )
     if disable_value in _TRUTHY:
         return True
-    enabled_value = (
-        os.environ.get(ENV_ZENML_MCP_ANALYTICS_ENABLED, "").strip().lower()
-    )
-    return enabled_value in _FALSY
+    enabled_value = os.environ.get(ENV_ZENML_MCP_ANALYTICS_ENABLED)
+    if enabled_value is not None:
+        return enabled_value.strip().lower() not in _TRUTHY
+    return False
 
 
 def _bounded_str(value: Optional[str]) -> Optional[str]:
@@ -150,34 +148,6 @@ def _allowed_server_metadata(
         if value:
             allowed[key] = value
     return allowed
-
-
-def _parse_user_identity(
-    current_user: Mapping[str, Any],
-) -> Tuple[UUID, bool, Optional[UUID]]:
-    """Extract analytics identity fields from a `/current-user` JSON payload.
-
-    Args:
-        current_user: Raw JSON dictionary returned by `GET /current-user`.
-
-    Returns:
-        Tuple of ``(user_id, is_service_account, external_user_id)``.
-    """
-    user_id = UUID(str(current_user["id"]))
-    body = current_user.get("body")
-    is_service_account = (
-        bool(body.get("is_service_account", False))
-        if isinstance(body, Mapping)
-        else False
-    )
-    metadata = current_user.get("metadata")
-    raw_external = (
-        metadata.get("external_user_id")
-        if isinstance(metadata, Mapping)
-        else None
-    )
-    external_user_id = UUID(str(raw_external)) if raw_external else None
-    return user_id, is_service_account, external_user_id
 
 
 def _default_sender(batch: List[str]) -> None:
@@ -271,8 +241,8 @@ class MCPAnalyticsSession:
         store: RestZenStore,
         *,
         read_only: bool,
+        current_user: Mapping[str, Any],
         project: Optional[str] = None,
-        current_user: Optional[Mapping[str, Any]] = None,
         sender: Optional[Callable[[List[str]], None]] = None,
     ) -> "MCPAnalyticsSession":
         """Build a session from the connected REST store and global config.
@@ -283,9 +253,9 @@ class MCPAnalyticsSession:
         Args:
             store: Connected ZenML REST store.
             read_only: Whether `zenml mcp` runs with `--read-only`.
+            current_user: Raw `/current-user` response already fetched during
+                server startup, avoiding an extra request.
             project: Selected project ID or name for the session, if any.
-            current_user: Optional raw `/current-user` response already fetched
-                during server startup, avoiding an extra request.
             sender: Optional batch sender override for testing.
 
         Returns:
@@ -310,17 +280,14 @@ class MCPAnalyticsSession:
             if not (store_info.analytics_enabled or store_info.is_local()):
                 return cls.disabled()
 
-            if current_user is not None:
-                (
-                    user_id,
-                    is_service_account,
-                    external_user_id,
-                ) = _parse_user_identity(current_user)
-            else:
-                active_user = store.get_user()
-                user_id = active_user.id
-                is_service_account = active_user.is_service_account
-                external_user_id = active_user.external_user_id
+            user = UserResponse.model_validate(current_user)
+            user_id = user.id
+            is_service_account = user.is_service_account
+            external_user_id = (
+                user.metadata.external_user_id
+                if user.metadata is not None
+                else None
+            )
 
             properties = build_analytics_properties(
                 user_id=user_id,
@@ -500,10 +467,7 @@ class MCPAnalyticsSession:
                 except queue.Empty:
                     return
             else:
-                try:
-                    item = self._queue.get(timeout=_WORKER_POLL_INTERVAL_S)
-                except queue.Empty:
-                    continue
+                item = self._queue.get()
             if item is None:
                 return
             batch = [item]

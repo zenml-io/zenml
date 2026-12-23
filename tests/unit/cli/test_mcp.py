@@ -61,6 +61,7 @@ from zenml.models import (  # noqa: E402
     UserResponseBody,
     UserResponseMetadata,
 )
+from zenml.zen_stores.rest_zen_store import RestZenStore  # noqa: E402
 from zenml_mcp.client import (  # noqa: E402
     ZenMLAuthError,
     ZenMLRestClient,
@@ -803,13 +804,13 @@ def test_a_named_snapshot_starts_in_the_selected_project(
     ],
     ids=["workspace-key", "pro-key-overrides-false", "unset", "empty"],
 )
-def test_isolate_api_key_credentials_sets_disk_caching_flag(
+def test_mcp_command_sets_disk_caching_flag_before_store_init(
     monkeypatch: pytest.MonkeyPatch,
     api_key: Optional[str],
     initial_flag: Optional[str],
     expected_flag: Optional[str],
 ) -> None:
-    """Explicit API keys disable disk credential caching; absent keys do not."""
+    """Explicit API keys disable disk credential caching before store init."""
     key_var = f"{ENV_ZENML_STORE_PREFIX}API_KEY"
     if api_key is None:
         monkeypatch.delenv(key_var, raising=False)
@@ -824,11 +825,19 @@ def test_isolate_api_key_credentials_sets_disk_caching_flag(
             ENV_ZENML_DISABLE_CREDENTIALS_DISK_CACHING, initial_flag
         )
 
-    mcp_cli._isolate_api_key_credentials()
-    assert (
-        os.environ.get(ENV_ZENML_DISABLE_CREDENTIALS_DISK_CACHING)
-        == expected_flag
-    )
+    observed_flags: List[Optional[str]] = []
+
+    class ProbeClient:
+        @property
+        def zen_store(self) -> Any:
+            observed_flags.append(
+                os.environ.get(ENV_ZENML_DISABLE_CREDENTIALS_DISK_CACHING)
+            )
+            raise AuthorizationException("stop after probing")
+
+    monkeypatch.setattr(mcp_cli, "Client", ProbeClient)
+    CliRunner().invoke(cli, ["mcp"])
+    assert observed_flags == [expected_flag]
 
 
 @pytest.mark.parametrize(
@@ -839,7 +848,7 @@ def test_isolate_api_key_credentials_sets_disk_caching_flag(
 def test_api_key_credentials_stay_isolated_from_terminal_login_on_disk(
     tmp_path: Path, api_key: str
 ) -> None:
-    """zenml-io/mcp-zenml#105: API keys neither load nor overwrite CLI logins."""
+    """zenml-io/mcp-zenml#105: API keys neither load nor overwrite credentials.yaml."""
     server_url = "https://credential-isolation.example.invalid"
     base_env = {
         key: value
@@ -883,30 +892,42 @@ get_credentials_store().set_token(
     isolate_script = f"""
 import importlib
 from pathlib import Path
+from click.testing import CliRunner
+from zenml.cli.cli import cli
+from zenml.exceptions import AuthorizationException
 from zenml.login.credentials_store import get_credentials_store
 from zenml.login.pro.constants import ZENML_PRO_API_URL
 from zenml.models import OAuthTokenResponse
 from zenml.zen_stores.rest_zen_store import RestZenStoreConfiguration
 
 mcp_cli = importlib.import_module("zenml.cli.mcp")
-mcp_cli._isolate_api_key_credentials()
+verified = []
 
-credentials = get_credentials_store()
-assert credentials.get_token({server_url!r}) is None
+class ProbingClient:
+    @property
+    def zen_store(self):
+        credentials = get_credentials_store()
+        assert credentials.get_token({server_url!r}) is None
 
-RestZenStoreConfiguration(url={server_url!r}, api_key={api_key!r})
-key_url = ZENML_PRO_API_URL if {api_key!r}.startswith("ZENPROKEY_") else {server_url!r}
-assert credentials.get_api_key(key_url) == {api_key!r}
+        RestZenStoreConfiguration(url={server_url!r}, api_key={api_key!r})
+        key_url = ZENML_PRO_API_URL if {api_key!r}.startswith("ZENPROKEY_") else {server_url!r}
+        assert credentials.get_api_key(key_url) == {api_key!r}
 
-credentials.set_token(
-    {server_url!r},
-    OAuthTokenResponse(
-        access_token="service-account-token",
-        token_type="bearer",
-        expires_in=3600,
-    ),
-)
-assert Path({str(credentials_file)!r}).read_bytes() == {original_bytes!r}
+        credentials.set_token(
+            {server_url!r},
+            OAuthTokenResponse(
+                access_token="service-account-token",
+                token_type="bearer",
+                expires_in=3600,
+            ),
+        )
+        assert Path({str(credentials_file)!r}).read_bytes() == {original_bytes!r}
+        verified.append(True)
+        raise AuthorizationException("stop after verifying isolation")
+
+mcp_cli.Client = ProbingClient
+CliRunner().invoke(cli, ["mcp"])
+assert verified == [True]
 """
     iso_env = {
         **base_env,
@@ -925,18 +946,39 @@ assert Path({str(credentials_file)!r}).read_bytes() == {original_bytes!r}
     assert credentials_file.read_bytes() == original_bytes
 
 
+def _fake_current_user_payload(
+    *,
+    user_id: Optional[Any] = None,
+    external_user_id: Optional[Any] = None,
+    is_service_account: bool = False,
+    include_metadata: bool = True,
+) -> Dict[str, Any]:
+    now = datetime.now(timezone.utc)
+    return UserResponse(
+        id=user_id or uuid4(),
+        name="alice",
+        body=UserResponseBody(
+            created=now,
+            updated=now,
+            active=True,
+            is_service_account=is_service_account,
+            is_admin=False,
+        ),
+        metadata=(
+            UserResponseMetadata(external_user_id=external_user_id)
+            if include_metadata
+            else None
+        ),
+    ).model_dump(mode="json")
+
+
 def _fake_analytics_store(
     *,
     analytics_enabled: bool = True,
     local: bool = False,
-    user_id: Optional[Any] = None,
     server_id: Optional[Any] = None,
-    external_user_id: Optional[Any] = None,
-    is_service_account: bool = False,
     metadata: Optional[Dict[str, str]] = None,
-    user_calls: Optional[List[int]] = None,
 ) -> Any:
-    resolved_user_id = user_id or uuid4()
     resolved_server_id = server_id or uuid4()
     store_info = SimpleNamespace(
         id=resolved_server_id,
@@ -957,21 +999,7 @@ def _fake_analytics_store(
         ),
         is_local=lambda: local,
     )
-    active_user = SimpleNamespace(
-        id=resolved_user_id,
-        external_user_id=external_user_id,
-        is_service_account=is_service_account,
-    )
-
-    def get_user() -> Any:
-        if user_calls is not None:
-            user_calls.append(1)
-        return active_user
-
-    return SimpleNamespace(
-        get_store_info=lambda: store_info,
-        get_user=get_user,
-    )
+    return SimpleNamespace(get_store_info=lambda: store_info)
 
 
 def _enable_mcp_analytics_env(
@@ -997,6 +1025,121 @@ def _enable_mcp_analytics_env(
     return resolved_client_id
 
 
+def test_mcp_command_wires_analytics_lifecycle_tool_calls_and_isolation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`zenml mcp` wires credential isolation, lifecycle events, and tool calls."""
+    from mcp import Client as MCPClient
+    from mcp.server import MCPServer
+    from mcp.types import Implementation
+
+    user_id = uuid4()
+    server_id = uuid4()
+    _enable_mcp_analytics_env(monkeypatch)
+    monkeypatch.setenv(
+        f"{ENV_ZENML_STORE_PREFIX}API_KEY", "ZENKEY_wiring-test"
+    )
+    monkeypatch.setenv(ENV_ZENML_DISABLE_CREDENTIALS_DISK_CACHING, "false")
+    monkeypatch.delenv(ENV_ZENML_ACTIVE_PROJECT_ID, raising=False)
+    monkeypatch.delenv(ENV_ZENML_SERVER, raising=False)
+
+    fake_store_data = _fake_analytics_store(server_id=server_id)
+    user_payload = _fake_current_user_payload(
+        user_id=user_id, is_service_account=True
+    )
+
+    class FakeRestStore(RestZenStore):
+        def __init__(self) -> None:
+            pass
+
+        @property
+        def url(self) -> str:
+            return "https://zenml.example"
+
+        @property
+        def session(self) -> Any:
+            return SimpleNamespace(verify=True)
+
+        @property
+        def server_info(self) -> Any:
+            return SimpleNamespace(
+                auth_scheme=AuthScheme.OAUTH2_PASSWORD_BEARER
+            )
+
+        def get_store_info(self, force_refresh: bool = False) -> Any:
+            return fake_store_data.get_store_info()
+
+        def get_or_generate_api_token(self) -> str:
+            return "wiring-token"
+
+    fake_store = FakeRestStore()
+    flag_at_store_init: List[Optional[str]] = []
+
+    class WiringClient:
+        uses_local_configuration = False
+
+        @property
+        def zen_store(self) -> RestZenStore:
+            flag_at_store_init.append(
+                os.environ.get(ENV_ZENML_DISABLE_CREDENTIALS_DISK_CACHING)
+            )
+            return fake_store
+
+    sent_events: List[Dict[str, Any]] = []
+    seen_contexts: List[SourceContextTypes] = []
+
+    def fake_post(batch: List[str], timeout: int = 15) -> Any:
+        seen_contexts.append(source_context.get())
+        for payload in batch:
+            sent_events.append(json.loads(payload))
+        return SimpleNamespace(status_code=200)
+
+    async def fake_check_server(client: Any) -> Any:
+        return {"version": "0.99.0"}, user_payload
+
+    async def fake_run_stdio_async(self: MCPServer) -> None:
+        async with MCPClient(
+            self,
+            client_info=Implementation(name="claude-code", version="1.2.3"),
+        ) as mcp_client:
+            result = await mcp_client.call_tool(
+                "zenml_describe_resources",
+                {"resource_type": "webhook_trigger"},
+            )
+            assert not result.is_error
+
+    monkeypatch.setattr(mcp_cli, "Client", WiringClient)
+    monkeypatch.setattr(
+        mcp_cli,
+        "GlobalConfiguration",
+        lambda: SimpleNamespace(active_project_id=None),
+    )
+    monkeypatch.setattr(mcp_analytics, "post_analytics_batch", fake_post)
+    monkeypatch.setattr("zenml_mcp.server.check_server", fake_check_server)
+    monkeypatch.setattr(MCPServer, "run_stdio_async", fake_run_stdio_async)
+
+    result = CliRunner().invoke(cli, ["mcp", "--read-only"])
+    assert result.exit_code == 0, result.output
+    assert flag_at_store_init == ["true"]
+    assert seen_contexts and all(
+        ctx is SourceContextTypes.MCP for ctx in seen_contexts
+    )
+    assert [event["event"] for event in sent_events] == [
+        AnalyticsEvent.MCP_SERVER_STARTED.value,
+        AnalyticsEvent.MCP_TOOL_CALLED.value,
+        AnalyticsEvent.MCP_SERVER_SHUTDOWN.value,
+    ]
+    assert sent_events[0]["user_id"] == str(user_id)
+    assert sent_events[0]["properties"]["read_only"] is True
+    assert sent_events[1]["properties"]["tool_name"] == (
+        "zenml_describe_resources"
+    )
+    assert sent_events[1]["properties"]["mcp_client_name"] == "claude-code"
+    assert sent_events[1]["properties"]["mcp_client_version"] == "1.2.3"
+    assert sent_events[2]["properties"]["total_tool_calls"] == 1
+    assert sent_events[2]["properties"]["unique_tools_used"] == 1
+
+
 def test_mcp_analytics_emits_user_keyed_lifecycle_and_tool_events(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1010,9 +1153,9 @@ def test_mcp_analytics_emits_user_keyed_lifecycle_and_tool_events(
     project_id = str(uuid4())
     sent_events: List[Dict[str, Any]] = []
 
-    store = _fake_analytics_store(
+    store = _fake_analytics_store(server_id=server_id)
+    user_payload = _fake_current_user_payload(
         user_id=user_id,
-        server_id=server_id,
         external_user_id=external_user_id,
         is_service_account=True,
     )
@@ -1025,6 +1168,7 @@ def test_mcp_analytics_emits_user_keyed_lifecycle_and_tool_events(
         store,
         read_only=True,
         project=project_id,
+        current_user=user_payload,
         sender=capture,
     )
     assert session.enabled is True
@@ -1113,6 +1257,12 @@ def test_mcp_analytics_emits_user_keyed_lifecycle_and_tool_events(
         (True, True, False, {ENV_ZENML_DEBUG: "true"}, False),
         (True, True, False, {ENV_ZENML_MCP_DISABLE_ANALYTICS: "true"}, False),
         (True, True, False, {ENV_ZENML_MCP_ANALYTICS_ENABLED: "false"}, False),
+        (True, True, False, {ENV_ZENML_MCP_ANALYTICS_ENABLED: "off"}, False),
+        (True, True, False, {ENV_ZENML_MCP_ANALYTICS_ENABLED: "n"}, False),
+        (True, True, False, {ENV_ZENML_MCP_ANALYTICS_ENABLED: ""}, False),
+        (True, True, False, {ENV_ZENML_MCP_ANALYTICS_ENABLED: "true"}, True),
+        (True, True, False, {ENV_ZENML_MCP_ANALYTICS_ENABLED: "1"}, True),
+        (True, True, False, {ENV_ZENML_MCP_ANALYTICS_ENABLED: "yes"}, True),
     ],
     ids=[
         "local-opt-out",
@@ -1121,6 +1271,12 @@ def test_mcp_analytics_emits_user_keyed_lifecycle_and_tool_events(
         "debug-env",
         "legacy-disable-env",
         "legacy-enabled-false-env",
+        "legacy-enabled-off-env",
+        "legacy-enabled-n-env",
+        "legacy-enabled-empty-env",
+        "legacy-enabled-true-env",
+        "legacy-enabled-1-env",
+        "legacy-enabled-yes-env",
     ],
 )
 def test_mcp_analytics_respects_opt_in_server_gate_and_env_overrides(
@@ -1136,63 +1292,64 @@ def test_mcp_analytics_respects_opt_in_server_gate_and_env_overrides(
     for key, value in env_overrides.items():
         monkeypatch.setenv(key, value)
 
-    user_calls: List[int] = []
     store = _fake_analytics_store(
         analytics_enabled=server_enabled,
         local=local_server,
-        user_calls=user_calls,
     )
     session = mcp_analytics.MCPAnalyticsSession.from_store(
-        store, read_only=False, sender=lambda _: None
+        store,
+        read_only=False,
+        current_user=_fake_current_user_payload(),
+        sender=lambda _: None,
     )
     try:
         assert session.enabled is expected
-        assert bool(user_calls) is expected
     finally:
         session.close(timeout=1.0)
 
 
-def test_mcp_analytics_reuses_current_user_without_extra_store_call(
+def test_mcp_analytics_handles_missing_metadata_and_rejects_missing_body(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Passing the startup `/current-user` response avoids `store.get_user()`."""
+    """`UserResponse` validation avoids hydration and rejects missing `body`."""
     _enable_mcp_analytics_env(monkeypatch)
     user_id = uuid4()
-    external_user_id = uuid4()
-    now = datetime.now(timezone.utc)
-    user_payload = UserResponse(
-        id=user_id,
-        name="alice",
-        body=UserResponseBody(
-            created=now,
-            updated=now,
-            active=True,
-            is_service_account=True,
-            is_admin=False,
-        ),
-        metadata=UserResponseMetadata(external_user_id=external_user_id),
-    ).model_dump(mode="json")
-
-    user_calls: List[int] = []
     sent_events: List[Dict[str, Any]] = []
-    store = _fake_analytics_store(user_calls=user_calls)
+    store = _fake_analytics_store()
 
+    # Missing `metadata` must not trigger `UserResponse.get_hydrated_version()`.
+    def forbid_hydration(self: UserResponse) -> UserResponse:
+        raise AssertionError("should not hydrate user")
+
+    monkeypatch.setattr(UserResponse, "get_hydrated_version", forbid_hydration)
+
+    no_metadata_payload = _fake_current_user_payload(
+        user_id=user_id, is_service_account=True, include_metadata=False
+    )
     session = mcp_analytics.MCPAnalyticsSession.from_store(
         store,
         read_only=False,
-        current_user=user_payload,
+        current_user=no_metadata_payload,
         sender=lambda batch: sent_events.extend(json.loads(p) for p in batch),
     )
     session.record_server_started()
     session.close(timeout=2.0)
 
     assert session.enabled is True
-    assert user_calls == []
     assert sent_events[0]["user_id"] == str(user_id)
     props = sent_events[0]["properties"]
     assert props["is_service_account"] is True
-    assert props["executed_by_service_account"] is True
-    assert props["external_user_id"] == str(external_user_id)
+    assert "external_user_id" not in props
+
+    # Missing `body` must disable the session rather than guessing human identity.
+    missing_body_payload = {"id": str(user_id), "name": "alice"}
+    disabled = mcp_analytics.MCPAnalyticsSession.from_store(
+        store,
+        read_only=False,
+        current_user=missing_body_payload,
+        sender=lambda _: None,
+    )
+    assert disabled.enabled is False
 
 
 def test_mcp_analytics_omits_non_uuid_project_names_and_unallowed_metadata(
@@ -1202,7 +1359,6 @@ def test_mcp_analytics_omits_non_uuid_project_names_and_unallowed_metadata(
     _enable_mcp_analytics_env(monkeypatch)
     sent_events: List[Dict[str, Any]] = []
     store = _fake_analytics_store(
-        external_user_id=None,
         metadata={
             "organization_id": "org-1",
             "workspace_id": "ws-1",
@@ -1216,6 +1372,7 @@ def test_mcp_analytics_omits_non_uuid_project_names_and_unallowed_metadata(
         store,
         read_only=False,
         project="sensitive-project-name",
+        current_user=_fake_current_user_payload(external_user_id=None),
         sender=lambda batch: sent_events.extend(json.loads(p) for p in batch),
     )
     session.record_server_started()
@@ -1288,9 +1445,22 @@ def test_mcp_analytics_default_sender_sets_mcp_source_context(
 
     monkeypatch.setattr(mcp_analytics, "post_analytics_batch", fake_post)
     before = source_context.get()
-    mcp_analytics._default_sender(['{"event":"MCP Server Started"}'])
+    session = mcp_analytics.MCPAnalyticsSession(enabled=True, user_id=uuid4())
+    session.record_server_started()
+    session.close(timeout=2.0)
 
-    assert seen == [
-        (SourceContextTypes.MCP, ['{"event":"MCP Server Started"}'], 2)
+    assert seen
+    assert all(
+        ctx is SourceContextTypes.MCP and timeout == 2
+        for ctx, _, timeout in seen
+    )
+    events = [
+        json.loads(payload)["event"]
+        for _, batch, _ in seen
+        for payload in batch
+    ]
+    assert events == [
+        AnalyticsEvent.MCP_SERVER_STARTED.value,
+        AnalyticsEvent.MCP_SERVER_SHUTDOWN.value,
     ]
     assert source_context.get() == before

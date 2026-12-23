@@ -1147,9 +1147,9 @@ def test_a_project_name_is_resolved_once_per_run_start() -> None:
     assert posted == ["/pipeline_snapshots/snapshot-a/runs"]
 
 
-def test_build_server_on_tool_call_observes_metadata_without_leaking_inputs() -> (
-    None
-):
+def test_build_server_on_tool_call_observes_metadata_without_leaking_inputs(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     """`on_tool_call` reports safe metadata and never breaks tool results."""
     observed: list[server.ToolCallEvent] = []
 
@@ -1190,20 +1190,25 @@ def test_build_server_on_tool_call_observes_metadata_without_leaking_inputs() ->
             )
             assert getattr(missing, "is_error", False)
 
-            # An observer error must never break a tool response.
+            # An observer error must never break a tool response or log its message.
+            secret = "observer-secret-" + "payload"
+
             def boom(event: server.ToolCallEvent) -> None:
-                raise RuntimeError("observer failed")
+                raise RuntimeError(secret)
 
             resilient = server.build_server(
                 ZenMLCall(client), on_tool_call=boom
             )
-            still_ok = await resilient.call_tool(
-                "zenml_describe_resources",
-                {"resource_type": "webhook_trigger"},
-            )
+            with caplog.at_level("DEBUG", logger="zenml_mcp"):
+                still_ok = await resilient.call_tool(
+                    "zenml_describe_resources",
+                    {"resource_type": "webhook_trigger"},
+                )
             assert not getattr(still_ok, "is_error", False)
 
     asyncio.run(run())
+    assert "observer-secret-payload" not in caplog.text
+    assert "builtins.RuntimeError" in caplog.text
     assert [e.tool_name for e in observed] == [
         "zenml_describe_resources",
         "zenml_describe_resources",
