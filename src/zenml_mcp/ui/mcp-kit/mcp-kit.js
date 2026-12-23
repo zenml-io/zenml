@@ -278,9 +278,11 @@
     if (raw.server_read_only === true) normalized.server_read_only = true;
     return normalized;
   }
-  /** True when the normalized context lists `feature` in `features`. */
+  /** True when the normalized context lists `feature`, or when a Pro server's features are unknown (`null`). */
   function hasFeature(ctx, feature) {
-    return Boolean(ctx && Array.isArray(ctx.features) && ctx.features.includes(feature));
+    if (!ctx || typeof feature !== "string" || !feature) return false;
+    if (ctx.features === null) return ctx.is_pro === true;
+    return Array.isArray(ctx.features) && ctx.features.includes(feature);
   }
   /** Bind or clear the link on a `.mcp-brand-mark` lockup from `context.brand_url` (or a URL string).
    *  Links out only when a valid http(s) URL is provided; renders an unlinked brand mark otherwise. */

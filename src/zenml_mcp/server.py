@@ -16,7 +16,6 @@
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import functools
 import inspect
 import json
@@ -30,7 +29,6 @@ from mcp.server.apps import Apps
 from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 
 from zenml_mcp.call import ZenMLCall
-from zenml_mcp.capabilities import ServerCapabilities, is_supported
 from zenml_mcp.client import (
     ZenMLRestClient,
     ZenMLRestError,
@@ -182,34 +180,17 @@ async def _advertise_apps_on_initialize(
     return result
 
 
-def build_server(
-    call: ZenMLCall,
-    *,
-    capabilities: ServerCapabilities | None = None,
-) -> MCPServer:
-    """A server that runs every supported tool, resource and prompt with `call`.
+def build_server(call: ZenMLCall) -> MCPServer:
+    """A server that runs every tool, resource and prompt with `call`.
 
     With `call.read_only`, it offers only the tools that change nothing.
-    When `capabilities` (or `call.capabilities`) is provided, tools, resources,
-    `ui://` views, and `resource://zenml_server/apps` are filtered through the
-    same capability predicate so listings never drift.
 
     Args:
         call: The client every tool uses, and the server's decisions.
-        capabilities: Connected ZenML server capabilities, or None when
-            unknown.
 
     Returns:
         The server, ready to run.
     """
-    effective_capabilities = (
-        capabilities if capabilities is not None else call.capabilities
-    )
-    effective_call = (
-        dataclasses.replace(call, capabilities=effective_capabilities)
-        if effective_capabilities is not call.capabilities
-        else call
-    )
     server = MCPServer(
         name="zenml",
         instructions=INSTRUCTIONS,
@@ -217,15 +198,10 @@ def build_server(
     )
     server.middleware.append(_advertise_apps_on_initialize)
     for spec in TOOL_SPECS:
-        if (
-            effective_call.read_only
-            and spec.annotations.read_only_hint is not True
-        ):
-            continue
-        if not is_supported(spec.capability, effective_capabilities):
+        if call.read_only and spec.annotations.read_only_hint is not True:
             continue
         server.add_tool(
-            _tool(spec, effective_call),
+            _tool(spec, call),
             name=spec.name,
             description=spec.description,
             annotations=spec.annotations,
@@ -234,9 +210,7 @@ def build_server(
         )
     _refuse_unknown_arguments(server)
     for content in CONTENT_SPECS:
-        if not is_supported(content.capability, effective_capabilities):
-            continue
-        read = _content(content, effective_call)
+        read = _content(content, call)
         if content.kind == "prompt":
             server.prompt(**content.options)(read)
         else:

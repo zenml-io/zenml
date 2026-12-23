@@ -104,8 +104,6 @@ class ZenMLCall:
         hosted: Whether this call runs inside the hosted ZenML Labs MCP server.
         multi_workspace: Whether the caller can reach multiple ZenML
             workspaces in this host.
-        available_capabilities: Capabilities of all reachable ZenML workspaces
-            for multi-workspace listings such as `resource://zenml_server/apps`.
     """
 
     client: ZenMLRestClient
@@ -117,7 +115,6 @@ class ZenMLCall:
     access_level: str | None = None
     hosted: bool = False
     multi_workspace: bool = False
-    available_capabilities: tuple[ServerCapabilities, ...] = ()
 
     @property
     def effective_access_level(self) -> str:

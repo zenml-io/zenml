@@ -31,7 +31,6 @@ from mcp.types import CallToolResult, TextContent, ToolAnnotations
 
 from zenml_mcp.cache import SingleFlightCache
 from zenml_mcp.call import Sensitive
-from zenml_mcp.capabilities import parse_features, safe_http_url
 from zenml_mcp.client import (
     ZenMLBadRequest,
     ZenMLNotFound,
@@ -211,9 +210,6 @@ class ServerInfo:
     dashboard_url: str
     workspace: str | None
     organization: str | None
-    pro_dashboard_url: str | None = None
-    features: frozenset[str] = frozenset()
-    features_known: bool = True
 
 
 # Server facts are the same for every caller, so they key on the server URL.
@@ -249,28 +245,18 @@ async def server_info(client: ZenMLRestClient) -> ServerInfo:
     async def load() -> tuple[ServerInfo, float]:
         info = await client.get("/info", what="Reading ZenML server info")
         meta = info.get("metadata") or {}
-        is_pro = info.get("deployment_type") == "cloud"
         dashboard = (
             info.get("dashboard_url") or info.get("server_url") or url
         ).rstrip("/")
-        raw_features = info.get("enabled_features")
-        if raw_features is None:
-            raw_features = meta.get("enabled_features")
-        features, known = parse_features(raw_features)
-        if not is_pro:
-            features, known = frozenset(), True
         return ServerInfo(
             url=url,
             version=info.get("version"),
-            is_pro=is_pro,
+            is_pro=info.get("deployment_type") == "cloud",
             dashboard_url=dashboard,
             workspace=info.get("pro_workspace_name")
             or meta.get("workspace_name"),
             organization=info.get("pro_organization_name")
             or meta.get("organization_name"),
-            pro_dashboard_url=safe_http_url(info.get("pro_dashboard_url")),
-            features=features,
-            features_known=known,
         ), _CACHE_TTL_S
 
     return await _server_info.get(

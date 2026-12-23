@@ -1759,9 +1759,11 @@ html, body { margin: 0; background: transparent; }
     if (raw.server_read_only === true) normalized.server_read_only = true;
     return normalized;
   }
-  /** True when the normalized context lists `feature` in `features`. */
+  /** True when the normalized context lists `feature`, or when a Pro server's features are unknown (`null`). */
   function hasFeature(ctx, feature) {
-    return Boolean(ctx && Array.isArray(ctx.features) && ctx.features.includes(feature));
+    if (!ctx || typeof feature !== "string" || !feature) return false;
+    if (ctx.features === null) return ctx.is_pro === true;
+    return Array.isArray(ctx.features) && ctx.features.includes(feature);
   }
   /** Bind or clear the link on a `.mcp-brand-mark` lockup from `context.brand_url` (or a URL string).
    *  Links out only when a valid http(s) URL is provided; renders an unlinked brand mark otherwise. */
@@ -4273,7 +4275,7 @@ function demoFixtures() {
       id: runId, name: `${pipeline}-${stamp}`, status, status_reason: null,
       pipeline: { id: uid(7000 + counter), name: pipeline }, stack: { id: uid(8000 + counter), name: stack },
       created: iso(t0), updated: iso(live ? now : runEnd), start_time: iso(t0), end_time: live ? null : iso(runEnd),
-      duration_seconds: live ? null : (runEnd - t0) / 1000, dashboard_url: DEMO_PARAMS.get("oss") === "1" ? null : "https://cloud.zenml.io", index: 40 + counter,
+      duration_seconds: live ? null : (runEnd - t0) / 1000, dashboard_url: DEMO_PARAMS.get("oss") === "1" ? "http://localhost:8237" : "https://cloud.zenml.io", index: 40 + counter,
       steps: stepList, failed_steps: failed.map((s) => s.name),
       exception: failedSpec?.exception ? { ...failedSpec.exception, step: failedSpec.name } : null,
       parameters: {}, metadata: {},
@@ -4479,7 +4481,7 @@ if (DEMO) {
   const demoOss = params.get("oss") === "1";
   applyContext({
     context: demoOss
-      ? { is_pro: false, server_version: "0.100.0", features: [], access_level: "full", can_write: true, hosted: false, multi_workspace: false, dashboard_url: null, brand_url: null }
+      ? { is_pro: false, server_version: "0.100.0", features: [], access_level: "full", can_write: true, hosted: false, multi_workspace: false, dashboard_url: "http://localhost:8237", brand_url: null }
       : { is_pro: true, server_version: "0.100.0", features: ["model_lineage", "schedule"], access_level: "full", can_write: true, hosted: true, multi_workspace: true, dashboard_url: "https://cloud.zenml.io", brand_url: "https://cloud.zenml.io" },
   });
   K.demoControls(document.querySelector(".mcp-host-frame__actions"), "Sample data: this view is not connected to a ZenML server.");

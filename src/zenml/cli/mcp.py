@@ -312,8 +312,7 @@ async def _serve(
         # output still misses the protocol.
         sys.stdout = sys.__stdout__
         await build_server(
-            ZenMLCall(client, read_only=read_only),
-            capabilities=capabilities,
+            ZenMLCall(client, read_only=read_only, capabilities=capabilities)
         ).run_stdio_async()
 
 

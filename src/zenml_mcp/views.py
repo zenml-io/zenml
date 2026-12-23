@@ -41,18 +41,9 @@ from typing import Any
 from mcp.types import CallToolResult, TextContent
 
 from zenml_mcp.call import ZenMLCall
-from zenml_mcp.capabilities import (
-    CapabilityRequirement,
-    ServerCapabilities,
-    is_supported,
-    is_supported_for_any,
-)
-from zenml_mcp.client import ZenMLBadRequest, ZenMLRestError
-from zenml_mcp.common import (
-    ZENML_READ,
-    default_project_id,
-    server_info,
-)
+from zenml_mcp.capabilities import unknown_context_envelope
+from zenml_mcp.client import ZenMLBadRequest
+from zenml_mcp.common import ZENML_READ, default_project_id
 from zenml_mcp.registry import Handler, Tools
 from zenml_mcp.resources import catalog, projected
 
@@ -307,35 +298,9 @@ class _AppSpec:
     ui_handler: Handler
     opener: Handler
     meta: dict[str, Any]
-    capability: CapabilityRequirement | None = None
 
 
-def _capabilities_from_info(info: Any) -> ServerCapabilities:
-    """Convert `common.ServerInfo` into `ServerCapabilities`.
-
-    Args:
-        info: Cached server info returned by `server_info(...)`.
-
-    Returns:
-        Normalized server capabilities.
-    """
-    return ServerCapabilities.from_server_info(
-        {
-            "deployment_type": "cloud" if info.is_pro else "other",
-            "version": info.version,
-            "dashboard_url": info.dashboard_url,
-            "pro_dashboard_url": info.pro_dashboard_url,
-            **(
-                {"enabled_features": sorted(info.features)}
-                if info.features_known
-                else {}
-            ),
-        },
-        server_url=info.url,
-    )
-
-
-async def _app_context(call: ZenMLCall | None) -> dict[str, Any]:
+def _app_context(call: ZenMLCall | None) -> dict[str, Any]:
     """Build the shared `context` envelope for a ZenML MCP App opener call.
 
     Args:
@@ -345,17 +310,14 @@ async def _app_context(call: ZenMLCall | None) -> dict[str, Any]:
         JSON-serializable capability `context` dict.
     """
     if call is None:
-        return ServerCapabilities().context_envelope(access_level="full")
-    capabilities = call.capabilities
-    if capabilities is None and call.client is not None:
-        try:
-            capabilities = _capabilities_from_info(
-                await server_info(call.client)
-            )
-        except ZenMLRestError:
-            capabilities = ServerCapabilities()
-    capabilities = capabilities or ServerCapabilities()
-    return capabilities.context_envelope(
+        return unknown_context_envelope(access_level="full")
+    if call.capabilities is None:
+        return unknown_context_envelope(
+            access_level=call.effective_access_level,
+            hosted=call.hosted,
+            multi_workspace=call.multi_workspace,
+        )
+    return call.capabilities.context_envelope(
         access_level=call.effective_access_level,
         hosted=call.hosted,
         multi_workspace=call.multi_workspace,
@@ -378,36 +340,21 @@ def _open_result(text: str, context: dict[str, Any]) -> CallToolResult:
     )
 
 
-async def list_apps(call: ZenMLCall | None = None) -> str:
-    """List available MCP Apps provided by this server.
-
-    Args:
-        call: Current MCP call context carrying server capabilities, if any.
-
-    Returns:
-        JSON string listing the supported MCP Apps.
-    """
-    apps = []
-    for app in _APPS:
-        if call is not None and call.available_capabilities:
-            supported = is_supported_for_any(
-                app.capability, call.available_capabilities
-            )
-        else:
-            supported = is_supported(
-                app.capability, call.capabilities if call is not None else None
-            )
-        if not supported:
-            continue
-        apps.append(
-            {
-                "id": app.id,
-                "title": app.title,
-                "description": app.description,
-                "entry": app.uri,
-            }
-        )
-    return json.dumps({"apps": apps})
+async def list_apps() -> str:
+    """List available MCP Apps provided by this server."""  # noqa: DOC201
+    return json.dumps(
+        {
+            "apps": [
+                {
+                    "id": app.id,
+                    "title": app.title,
+                    "description": app.description,
+                    "entry": app.uri,
+                }
+                for app in _APPS
+            ]
+        }
+    )
 
 
 async def zenml_open_pipeline_run_dashboard(call: ZenMLCall) -> CallToolResult:
@@ -423,7 +370,7 @@ async def zenml_open_pipeline_run_dashboard(call: ZenMLCall) -> CallToolResult:
         "use zenml_list_resources for pipeline_run and run_step resources, then "
         "use zenml_get_step_log_entries for a selected step."
     )
-    return _open_result(text, await _app_context(call))
+    return _open_result(text, _app_context(call))
 
 
 async def zenml_open_run_activity_chart(call: ZenMLCall) -> CallToolResult:
@@ -438,7 +385,7 @@ async def zenml_open_run_activity_chart(call: ZenMLCall) -> CallToolResult:
         "use zenml_list_resources for pipeline_run resources with a descending "
         "created-time sort."
     )
-    return _open_result(text, await _app_context(call))
+    return _open_result(text, _app_context(call))
 
 
 async def zenml_open_dag_inspector(
@@ -461,7 +408,7 @@ async def zenml_open_dag_inspector(
         "zenml_get_step_code for a step, and zenml_get_artifact_version for "
         "an artifact."
     )
-    return _open_result(text, await _app_context(call))
+    return _open_result(text, _app_context(call))
 
 
 async def zenml_open_stack_explorer(
@@ -484,7 +431,7 @@ async def zenml_open_stack_explorer(
         "include_config for a flavor's configuration fields, and "
         "zenml_list_service_connectors for service connectors."
     )
-    return _open_result(text, await _app_context(call))
+    return _open_result(text, _app_context(call))
 
 
 _APPS: tuple[_AppSpec, ...] = (
@@ -591,7 +538,6 @@ def register(tools: Tools) -> None:
     for app in _APPS:
         tools.resource(
             app.uri,
-            capability=app.capability,
             mime_type=APP_MIME_TYPE,
             meta=app.meta,
         )(app.ui_handler)
@@ -605,5 +551,4 @@ def register(tools: Tools) -> None:
         tools.tool(
             annotations=ZENML_READ,
             meta={"ui": {"resourceUri": app.uri}},
-            capability=app.capability,
         )(app.opener)

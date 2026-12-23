@@ -724,6 +724,11 @@ def test_context_result_loads_data_with_zero_js_errors(
             loaded: Boolean(state.run || state.stacks?.length),
             kitDirect: K.readContext({ hosted: true, is_pro: true, brand_url: "https://pro.example.com" }),
             credUrl: K.httpUrl("https://user:pass@cloud.zenml.io"),
+            hasFeatureProUnknown: K.hasFeature(K.readContext({ is_pro: true, features: null }), "model_lineage"),
+            hasFeatureProKnownYes: K.hasFeature(K.readContext({ is_pro: true, features: ["model_lineage"] }), "model_lineage"),
+            hasFeatureProKnownNo: K.hasFeature(K.readContext({ is_pro: true, features: [] }), "model_lineage"),
+            hasFeatureOss: K.hasFeature(K.readContext({ is_pro: false, features: [] }), "model_lineage"),
+            hasFeatureUnknownServer: K.hasFeature(K.readContext({ is_pro: null, features: null }), "model_lineage"),
         };
     """
     seen = _dom_probed(
@@ -748,6 +753,11 @@ def test_context_result_loads_data_with_zero_js_errors(
     assert seen["credUrl"] is None
     assert seen["kitDirect"]["brand_url"] == "https://pro.example.com/"
     assert seen["kitDirect"]["hosted"] is True
+    assert seen["hasFeatureProUnknown"] is True
+    assert seen["hasFeatureProKnownYes"] is True
+    assert seen["hasFeatureProKnownNo"] is False
+    assert seen["hasFeatureOss"] is False
+    assert seen["hasFeatureUnknownServer"] is False
 
 
 @needs_jsdom

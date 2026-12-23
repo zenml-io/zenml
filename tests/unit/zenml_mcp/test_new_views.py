@@ -132,11 +132,11 @@ def test_a_view_inlines_its_library_and_loads_nothing_from_elsewhere(
     assert "{{EXT_APPS}}" not in html
     assert not re.search(r"\{\{\s*[A-Z_]+\s*\}\}", html)
     # The view's own source names no web address but ZenML's own (the brand
-    # lockup and flavor docs open through the host) and the font origin,
-    # sample data included.
+    # lockup and flavor docs open through the host), the OSS demo localhost
+    # dashboard URL, and the font origin, sample data included.
     source = html.replace(views._ext_apps(), "")
     assert not re.search(
-        r"https?://(?!(?:cloud|docs)\.zenml\.io\b|fonts\.gstatic\.com\b)",
+        r"https?://(?!(?:cloud|docs)\.zenml\.io\b|fonts\.gstatic\.com\b|localhost:8237\b)",
         source,
     )
     assert source.count('<script type="module">') == 1
@@ -1048,20 +1048,14 @@ def test_copying_twice_gives_the_button_its_label_back(
     assert seen["after"] == "Copy"
 
 
-def test_standalone_build_server_advertises_apps_and_gates_consistently(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Standalone server advertises Apps and keeps tools, views, and apps aligned."""
-    from dataclasses import replace
-
+def test_standalone_build_server_advertises_apps_and_context() -> None:
+    """Standalone server advertises Apps over initialize and returns context."""
+    from mcp import Client
     from mcp.server.apps import Apps
 
     from zenml_mcp import server as mcp_server
     from zenml_mcp.call import ZenMLCall
-    from zenml_mcp.capabilities import (
-        CapabilityRequirement,
-        ServerCapabilities,
-    )
+    from zenml_mcp.capabilities import ServerCapabilities
     from zenml_mcp.client import BearerToken, ZenMLRestClient
 
     async def run() -> None:
@@ -1080,34 +1074,27 @@ def test_standalone_build_server_advertises_apps_and_gates_consistently(
                     "server_url": "http://localhost:8237",
                 }
             )
-            pro_caps = ServerCapabilities.from_server_info(
-                {
-                    "deployment_type": "cloud",
-                    "version": "0.100.0",
-                    "dashboard_url": "https://cloud.zenml.io/workspaces/ws-1",
-                    "pro_dashboard_url": "https://cloud.zenml.io",
-                    "enabled_features": ["model_lineage"],
-                }
+            pro_caps = ServerCapabilities(
+                is_pro=True,
+                server_version="0.100.0",
+                features=frozenset({"model_lineage"}),
+                features_known=True,
+                dashboard_url="https://cloud.zenml.io/workspaces/ws-1",
+                brand_url="https://cloud.zenml.io",
             )
 
-            # Under Option 1 (capability-true gating), all 4 current apps show on OSS.
             oss_srv = mcp_server.build_server(
-                ZenMLCall(client, read_only=False), capabilities=oss_caps
+                ZenMLCall(client, read_only=False, capabilities=oss_caps)
             )
             assert any(isinstance(ext, Apps) for ext in oss_srv._extensions)
 
-            # Legacy initialize middleware restores Apps extension.
-            class _Ctx:
-                method = "initialize"
-
-            async def _next(_ctx: Any) -> dict[str, Any]:
-                return {"capabilities": {}}
-
-            init_res = await mcp_server._advertise_apps_on_initialize(
-                _Ctx(),
-                _next,  # type: ignore[arg-type]
-            )
-            assert Apps.identifier in init_res["capabilities"]["extensions"]
+            # Real in-memory MCP handshake proves the legacy initialize
+            # middleware is installed and advertises Apps to clients.
+            async with Client(oss_srv, mode="legacy") as session:
+                caps = session.server_capabilities
+                assert caps is not None
+                assert caps.extensions is not None
+                assert Apps.identifier in caps.extensions
 
             oss_tools = {t.name for t in await oss_srv.list_tools()}
             oss_resources = {
@@ -1158,86 +1145,24 @@ def test_standalone_build_server_advertises_apps_and_gates_consistently(
                 }
             }
 
-            # When an app requires a Pro feature, tools/list, resources/list, and
-            # resource://zenml_server/apps all gate it together using one predicate.
-            req = CapabilityRequirement(
-                pro_only=True,
-                required_features=frozenset({"model_lineage"}),
-                min_version="0.100.0",
+            # When capabilities were not provided, server fields stay None
+            # instead of pretending the server is healthy OSS.
+            unknown_res = await views.zenml_open_dag_inspector(
+                ZenMLCall(client)
             )
-            patched_tools = tuple(
-                replace(s, capability=req)
-                if s.name == "zenml_open_dag_inspector"
-                else s
-                for s in mcp_server.TOOL_SPECS
-            )
-            patched_contents = tuple(
-                replace(c, capability=req)
-                if c.name == views.DAG_INSPECTOR_UI_URI
-                else c
-                for c in mcp_server.CONTENT_SPECS
-            )
-            patched_apps = tuple(
-                replace(a, capability=req)
-                if a.uri == views.DAG_INSPECTOR_UI_URI
-                else a
-                for a in views._APPS
-            )
-            monkeypatch.setattr(mcp_server, "TOOL_SPECS", patched_tools)
-            monkeypatch.setattr(mcp_server, "CONTENT_SPECS", patched_contents)
-            monkeypatch.setattr(views, "_APPS", patched_apps)
-
-            gated_oss = mcp_server.build_server(
-                ZenMLCall(client), capabilities=oss_caps
-            )
-            assert "zenml_open_dag_inspector" not in {
-                t.name for t in await gated_oss.list_tools()
+            assert unknown_res.structured_content == {
+                "context": {
+                    "is_pro": None,
+                    "server_version": None,
+                    "features": None,
+                    "access_level": "full",
+                    "can_write": True,
+                    "hosted": False,
+                    "multi_workspace": False,
+                    "dashboard_url": None,
+                    "brand_url": None,
+                }
             }
-            assert views.DAG_INSPECTOR_UI_URI not in {
-                str(r.uri) for r in await gated_oss.list_resources()
-            }
-            oss_app_uris = {
-                a["entry"]
-                for a in json.loads(
-                    (
-                        await gated_oss.read_resource(
-                            "resource://zenml_server/apps"
-                        )
-                    )[0].content
-                )["apps"]
-            }
-            assert views.DAG_INSPECTOR_UI_URI not in oss_app_uris
-
-            # Old Pro version is gated out too.
-            old_pro = replace(pro_caps, server_version="0.99.0")
-            gated_old = mcp_server.build_server(
-                ZenMLCall(client), capabilities=old_pro
-            )
-            assert "zenml_open_dag_inspector" not in {
-                t.name for t in await gated_old.list_tools()
-            }
-
-            # Matching Pro server exposes tool, ui:// resource, and apps entry.
-            gated_pro = mcp_server.build_server(
-                ZenMLCall(client), capabilities=pro_caps
-            )
-            assert "zenml_open_dag_inspector" in {
-                t.name for t in await gated_pro.list_tools()
-            }
-            assert views.DAG_INSPECTOR_UI_URI in {
-                str(r.uri) for r in await gated_pro.list_resources()
-            }
-            pro_app_uris = {
-                a["entry"]
-                for a in json.loads(
-                    (
-                        await gated_pro.read_resource(
-                            "resource://zenml_server/apps"
-                        )
-                    )[0].content
-                )["apps"]
-            }
-            assert views.DAG_INSPECTOR_UI_URI in pro_app_uris
 
     asyncio.run(run())
 
@@ -1245,7 +1170,7 @@ def test_standalone_build_server_advertises_apps_and_gates_consistently(
 def test_cli_serve_passes_startup_info_capabilities_to_build_server(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`zenml.cli.mcp._serve` keeps `check_server` info and passes capabilities."""
+    """`zenml.cli.mcp._serve` keeps `check_server` info on `ZenMLCall`."""
     import importlib
     from types import SimpleNamespace
 
@@ -1260,18 +1185,14 @@ def test_cli_serve_passes_startup_info_capabilities_to_build_server(
             "version": "0.100.0",
             "dashboard_url": "https://cloud.zenml.io/workspaces/ws-42",
             "pro_dashboard_url": "https://cloud.zenml.io",
-            "enabled_features": ["schedule"],
         }
 
     class _DummyServer:
         async def run_stdio_async(self) -> None:
             captured["ran"] = True
 
-    def fake_build_server(
-        call: Any, *, capabilities: Any = None
-    ) -> _DummyServer:
+    def fake_build_server(call: Any) -> _DummyServer:
         captured["call"] = call
-        captured["capabilities"] = capabilities
         return _DummyServer()
 
     monkeypatch.setattr(mcp_server, "check_server", fake_check_server)
@@ -1283,18 +1204,18 @@ def test_cli_serve_passes_startup_info_capabilities_to_build_server(
     asyncio.run(cli_mcp._serve(store, read_only=True, project=None))  # type: ignore[arg-type]
 
     assert captured["ran"] is True
-    caps = captured["capabilities"]
+    caps = captured["call"].capabilities
     assert caps.is_pro is True
     assert caps.server_version == "0.100.0"
-    assert caps.features == frozenset({"schedule"})
+    assert caps.features == frozenset()
+    assert caps.features_known is False
     assert caps.brand_url == "https://cloud.zenml.io"
     assert caps.dashboard_url == "https://cloud.zenml.io/workspaces/ws-42"
 
 
-def test_capabilities_url_validation_and_prerelease_version_ordering() -> None:
-    """`safe_http_url` refuses malformed/credentialed URLs and version checks use PEP 440."""
+def test_capabilities_url_validation_and_context_envelope() -> None:
+    """`safe_http_url` refuses malformed/credentialed URLs and features match OSS/Pro."""
     from zenml_mcp.capabilities import (
-        CapabilityRequirement,
         ServerCapabilities,
         safe_http_url,
     )
@@ -1313,35 +1234,6 @@ def test_capabilities_url_validation_and_prerelease_version_ordering() -> None:
 
     assert safe_http_url("https://cloud.zenml.io/") == "https://cloud.zenml.io"
     assert safe_http_url("http://localhost:8237/") == "http://localhost:8237"
-
-    with pytest.raises(ValueError, match="Invalid min_version"):
-        CapabilityRequirement(min_version="not-a-version")
-
-    req_final = CapabilityRequirement(min_version="0.100.0")
-    assert (
-        ServerCapabilities(server_version="0.100.0rc1").supports(req_final)
-        is False
-    )
-    assert (
-        ServerCapabilities(server_version="0.100.0").supports(req_final)
-        is True
-    )
-
-    req_rc2 = CapabilityRequirement(min_version="0.100.0rc2")
-    assert (
-        ServerCapabilities(server_version="0.100.0rc1").supports(req_rc2)
-        is False
-    )
-    assert (
-        ServerCapabilities(server_version="0.100.0rc2").supports(req_rc2)
-        is True
-    )
-
-    req_rc1 = CapabilityRequirement(min_version="0.100.0rc1")
-    assert (
-        ServerCapabilities(server_version="0.100.0rc1.dev1").supports(req_rc1)
-        is False
-    )
 
     # Unknown features on Pro emit `features: None` in the context envelope while
     # OSS emits `features: []`.

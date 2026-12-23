@@ -242,7 +242,10 @@ globalThis.requestAnimationFrame = (callback) => setImmediate(callback);
 console.debug = console.info = console.log = console.warn = () => {};
 console.error = (...parts) => {
   const msg = parts.map((p) => String(p?.stack ?? p)).join(" ");
-  if (msg.includes("Not implemented: HTMLCanvasElement's getContext()")) return;
+  if (
+    msg.includes("Not implemented: HTMLCanvasElement's getContext()") ||
+    msg.includes("Not implemented: HTMLCanvasElement.prototype.getContext")
+  ) return;
   errors.push(msg);
 };
 process.on("uncaughtException", (err) => errors.push(String(err?.stack ?? err)));

@@ -36,7 +36,6 @@ from mcp.server.mcpserver.utilities.func_metadata import (
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 
 from zenml_mcp.call import Sensitive, ZenMLCall, ask_if_sensitive
-from zenml_mcp.capabilities import CapabilityRequirement
 from zenml_mcp.client import ZenMLPermissionDenied, ZenMLRestError
 
 
@@ -131,7 +130,6 @@ class ToolSpec:
         sensitive: Whether every call of the tool starts, resumes, stops or
             arms runs, or moves a model stage, so `run` asks the host first.
             The generic write tools declare it per resource type instead.
-        capability: Server capability required by this tool, if any.
     """
 
     name: str
@@ -143,7 +141,6 @@ class ToolSpec:
     secret_writes: SecretWrites | None = None
     needs_server: bool = True
     sensitive: Sensitive | None = None
-    capability: CapabilityRequirement | None = None
 
     @cached_property
     def signature(self) -> inspect.Signature:
@@ -213,14 +210,12 @@ class ContentSpec:
         name: The prompt's name, or the resource's URI.
         handler: Reads it; one that takes `call` first reads ZenML.
         options: Passed to the MCP SDK as it registers it.
-        capability: Server capability required by this resource or prompt.
     """
 
     kind: Literal["prompt", "resource"]
     name: str
     handler: Handler
     options: dict[str, Any] = field(default_factory=dict)
-    capability: CapabilityRequirement | None = None
 
     @property
     def needs_call(self) -> bool:
@@ -251,7 +246,6 @@ class Tools:
         secret_writes: SecretWrites | None = None,
         needs_server: bool = True,
         sensitive: Sensitive | None = None,
-        capability: CapabilityRequirement | None = None,
     ) -> Callable[[Handler], Handler]:
         """Register a tool under its handler's name.
 
@@ -264,7 +258,6 @@ class Tools:
             secret_writes: The writes a secret page may run.
             needs_server: Whether it reads ZenML.
             sensitive: What the host is asked before every call, if anything.
-            capability: Server capability required by this tool, if any.
 
         Returns:
             A decorator that registers the handler and returns it.
@@ -282,7 +275,6 @@ class Tools:
                     secret_writes=secret_writes,
                     needs_server=needs_server,
                     sensitive=sensitive,
-                    capability=capability,
                 )
             )
             return handler
@@ -290,59 +282,41 @@ class Tools:
         return decorate
 
     def prompt(
-        self,
-        name: str,
-        *,
-        capability: CapabilityRequirement | None = None,
-        **options: Any,
+        self, name: str, **options: Any
     ) -> Callable[[Handler], Handler]:
         """Register a prompt.
 
         Args:
             name: The prompt's name.
-            capability: Server capability required by this prompt, if any.
             **options: Passed to the MCP SDK.
 
         Returns:
             A decorator that registers the handler and returns it.
         """
-        return self._content(
-            "prompt", name, {"name": name, **options}, capability=capability
-        )
+        return self._content("prompt", name, {"name": name, **options})
 
     def resource(
-        self,
-        uri: str,
-        *,
-        capability: CapabilityRequirement | None = None,
-        **options: Any,
+        self, uri: str, **options: Any
     ) -> Callable[[Handler], Handler]:
         """Register a resource.
 
         Args:
             uri: Its URI or URI template.
-            capability: Server capability required by this resource, if any.
             **options: Passed to the MCP SDK.
 
         Returns:
             A decorator that registers the handler and returns it.
         """
-        return self._content("resource", uri, options, capability=capability)
+        return self._content("resource", uri, options)
 
     def _content(
         self,
         kind: Literal["prompt", "resource"],
         name: str,
         options: dict[str, Any],
-        *,
-        capability: CapabilityRequirement | None = None,
     ) -> Callable[[Handler], Handler]:
         def decorate(handler: Handler) -> Handler:
-            self.contents.append(
-                ContentSpec(
-                    kind, name, handler, options, capability=capability
-                )
-            )
+            self.contents.append(ContentSpec(kind, name, handler, options))
             return handler
 
         return decorate
