@@ -586,6 +586,8 @@ def register(tools: Tools) -> None:
             else None,
             in_progress=in_progress,
             sort_by="desc:created",
+            # Start and end times, and so each run's duration, are hydrated fields.
+            hydrate=True,
         )
 
     @read_tool(tools, "Get a pipeline run")

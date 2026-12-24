@@ -15,6 +15,11 @@ exclude-newer-package = { zenml = false }
 
 [tool.uv.build-backend]
 module-name = ["zenml", "zenml_cli", "zenml_mcp"]
+# The MCP views inline mcp-kit.css and mcp-kit.js at serve time; leave the demo page and docs out of the wheel.
+wheel-exclude = [
+    "zenml_mcp/ui/mcp-kit/kit.html",
+    "zenml_mcp/ui/mcp-kit/README.md",
+]
 
 [project]
 name = "zenml"

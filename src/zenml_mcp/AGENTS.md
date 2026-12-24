@@ -42,10 +42,24 @@ trigger-update semantics. Keep those copies aligned when ZenML core changes;
 - **Generic resource tools**: `generic_tools.py`, `resource_spec.py`,
   `resource_catalog.py`, `resources.py`, `resource_writes.py`,
   `resource_actions.py`.
-- **Views, prompts, resources, and UI assets**: `views.py` and `ui/`. HTML
-  views under `ui/` mirror upstream `mcp-zenml`; `views.py` inlines
-  `ui/ext-apps-1.0.1/app-with-deps.js` so views load nothing from external
-  origins, and rewrites upstream tool and error names to match `zenml_mcp`.
+- **Views, prompts, resources, and UI assets**: `views.py` and `ui/`. The
+  `pipeline-runs` and `run-activity-chart` views mirror upstream `mcp-zenml`;
+  `views.py` inlines `ui/ext-apps-1.0.1/app-with-deps.js` so those two views
+  load nothing from external origins (`resourceDomains: []`), and rewrites
+  upstream tool and error names to match `zenml_mcp`. The `dag-inspector` and
+  `stack-explorer` views are this package's own: they call `zenml_mcp` tools
+  by name, mark the library's place with `/* {{EXT_APPS}} */`, and link
+  `ui/mcp-kit/mcp-kit.css` and `ui/mcp-kit/mcp-kit.js` so local `?demo=1`
+  previews work directly while `_native_view()` inlines both at serve time.
+  Those two views declare `resourceDomains: ["https://fonts.gstatic.com"]` so
+  hosts allow the Hashi brand fonts (falling back to metric-matched local
+  fonts if refused) and make no other external requests. They forward
+  `workspace` to every tool call and `project` only to project-scoped tools,
+  because every tool refuses unknown arguments.
+  `tests/unit/zenml_mcp/test_native_views.py` and `test_view_dom.py` run them
+  in Node against a mock host (`view_host.mjs` / `view_host.py`) and check
+  each call's arguments against its tool's model. Each has a `?demo=1`
+  preview with sample data.
 
 ## Invariants to Preserve
 

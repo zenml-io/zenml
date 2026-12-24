@@ -1660,6 +1660,41 @@ def test_the_snapshot_search_stops_at_100_snapshots_or_20_builds(
     assert not [r for r in zenml.seen if r["path"].endswith("/runs")]
 
 
+def test_listed_runs_carry_their_times_and_duration() -> None:
+    """Runs are listed hydrated, so each has its start, end and duration."""
+    run = {
+        "id": "r1",
+        "name": "run-1",
+        "body": {"status": "completed"},
+        "metadata": {
+            "start_time": "2026-12-01T10:00:00",
+            "end_time": "2026-12-01T10:01:30",
+        },
+    }
+    page = {
+        "index": 1,
+        "max_size": 20,
+        "total_pages": 1,
+        "total": 1,
+        "items": [run],
+    }
+    zenml = _ZenML({"/api/v1/runs": lambda _: _json(page)})
+
+    async def run_list() -> Any:
+        async with connected(zenml) as mcp:
+            return await result_of(
+                mcp, "zenml_list_pipeline_runs", {}, resource=False
+            )
+
+    listed, is_error = asyncio.run(run_list())
+    assert not is_error
+    item = listed["items"][0]
+    assert item["duration_seconds"] == 90
+    assert item["start_time"] and item["end_time"]
+    asked = [r for r in zenml.seen if r["path"].endswith("/runs")]
+    assert asked[0]["params"]["hydrate"] == ["true"]
+
+
 def test_most_recent_runs_reads_at_most_100_runs() -> None:
     """A larger run count is read as one page of 100."""
     page = {
