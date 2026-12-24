@@ -39,7 +39,9 @@ from zenml.constants import (
     ENV_ZENML_LOCAL_STORES_PATH,
     ENV_ZENML_SECRETS_STORE_PREFIX,
     ENV_ZENML_SERVER,
+    ENV_ZENML_STORE_API_KEY,
     ENV_ZENML_STORE_PREFIX,
+    ENV_ZENML_STORE_URL,
     LOCAL_STORES_DIRECTORY_NAME,
 )
 from zenml.enums import ContainerEngineType, StoreType
@@ -326,6 +328,19 @@ class GlobalConfiguration(BaseModel, metaclass=GlobalConfigMetaClass):
             logger.info(
                 "Not writing the global configuration to disk in a ZenML "
                 "server environment."
+            )
+            return
+
+        # An explicitly env-configured store (e.g. `zenml mcp` started with
+        # ZENML_STORE_URL and ZENML_STORE_API_KEY) is scoped to this
+        # process. Persisting it would overwrite the terminal login's
+        # store URL and reset its active project and stack.
+        if os.environ.get(ENV_ZENML_STORE_URL) and os.environ.get(
+            ENV_ZENML_STORE_API_KEY
+        ):
+            logger.info(
+                "Not writing the global configuration to disk because the "
+                "store is configured via environment variables."
             )
             return
 
