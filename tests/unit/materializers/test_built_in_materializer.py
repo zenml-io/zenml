@@ -231,6 +231,21 @@ def test_set_materialization():
         assert result == example
 
 
+def test_nested_set_materialization():
+    """Test that sets inside serializable containers round-trip as sets."""
+    for type_, example in [
+        (list, [{1, 2}, "a"]),
+        (tuple, ({1, 2}, "a")),
+        (dict, {"a": {1, 2}, "b": 3}),
+    ]:
+        result = _test_materializer(
+            step_output_type=type_,
+            step_output=example,
+            expected_metadata_size=2,
+        )
+        assert result == example
+
+
 def test_mixture_of_all_builtin_types():
     """Test a mixture of built-in types as the ultimate stress test."""
     example = [
