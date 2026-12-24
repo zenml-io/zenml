@@ -27,6 +27,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from pydantic import ValidationError
+from sqlalchemy import event
 from sqlalchemy.exc import IntegrityError, OperationalError, ProgrammingError
 
 from tests.integration.functional.utils import sample_name
@@ -172,6 +173,21 @@ def _patched_initialize_database(self):
 
 
 SqlZenStore._initialize_database = _patched_initialize_database
+
+
+def _count_statements(store: SqlZenStore, call) -> int:
+    """Run `call` and return how many SQL statements it sent to the store."""
+    statements = []
+
+    def capture_statement(conn, cursor, statement, *args) -> None:
+        statements.append(statement)
+
+    event.listen(store.engine, "before_cursor_execute", capture_statement)
+    try:
+        call()
+    finally:
+        event.remove(store.engine, "before_cursor_execute", capture_statement)
+    return len(statements)
 
 
 def _restore_sql_zen_store_initialize_database() -> None:
@@ -5637,6 +5653,37 @@ class TestModelVersionArtifactLinks:
                 == mv.deployment_artifacts[artifacts[2].name]["1"]
             )
 
+    def test_link_list_query_count_does_not_grow_with_links(self):
+        """Listing links loads their artifact versions with the links."""
+        counts = []
+        for count in (1, 4):
+            with ModelContext(True, create_artifacts=count) as (
+                model_version,
+                artifacts,
+            ):
+                zs = Client().zen_store
+                if not isinstance(zs, SqlZenStore):
+                    pytest.skip("Counts statements of the local SQL store.")
+                for artifact in artifacts:
+                    zs.create_model_version_artifact_link(
+                        ModelVersionArtifactRequest(
+                            model_version=model_version.id,
+                            artifact_version=artifact.id,
+                        )
+                    )
+                filter_model = ModelVersionArtifactFilter(
+                    model_version_id=model_version.id
+                )
+                counts.append(
+                    _count_statements(
+                        zs,
+                        lambda: zs.list_model_version_artifact_links(
+                            filter_model
+                        ),
+                    )
+                )
+        assert counts[0] == counts[1]
+
 
 class TestModelVersionPipelineRunLinks:
     def test_link_create_pass(self):
@@ -5788,6 +5835,34 @@ class TestModelVersionPipelineRunLinks:
 
             assert mv.pipeline_runs[prs[0].name].id == prs[0].id
             assert mv.pipeline_runs[prs[1].name].id == prs[1].id
+
+    def test_link_list_query_count_does_not_grow_with_links(self):
+        """Listing links loads their pipeline runs with the links."""
+        counts = []
+        for count in (1, 4):
+            with ModelContext(True, create_prs=count) as (model_version, prs):
+                zs = Client().zen_store
+                if not isinstance(zs, SqlZenStore):
+                    pytest.skip("Counts statements of the local SQL store.")
+                for pr in prs:
+                    zs.create_model_version_pipeline_run_link(
+                        ModelVersionPipelineRunRequest(
+                            model_version=model_version.id,
+                            pipeline_run=pr.id,
+                        )
+                    )
+                filter_model = ModelVersionPipelineRunFilter(
+                    model_version_id=model_version.id
+                )
+                counts.append(
+                    _count_statements(
+                        zs,
+                        lambda: zs.list_model_version_pipeline_run_links(
+                            filter_model
+                        ),
+                    )
+                )
+        assert counts[0] == counts[1]
 
 
 class TestTag:
