@@ -45,6 +45,11 @@ const TEST_SET = "4b1f2c3d-0000-4000-8000-000000000023";
 const STACK = "4b1f2c3d-0000-4000-8000-000000000031";
 const ORCH = "4b1f2c3d-0000-4000-8000-000000000032";
 const STORE = "4b1f2c3d-0000-4000-8000-000000000033";
+const MODEL = "4b1f2c3d-0000-4000-8000-000000000041";
+const MV_STAGING = "4b1f2c3d-0000-4000-8000-000000000042";
+const MV_PROD = "4b1f2c3d-0000-4000-8000-000000000043";
+const DEPLOYMENT = "4b1f2c3d-0000-4000-8000-000000000044";
+const PREV_DEPLOYMENT = "4b1f2c3d-0000-4000-8000-000000000045";
 const version = (id, artifact, type) => ({ artifact_version_id: id, artifact, version: "1", type });
 const page = (items) => ({ items, page: 1, total_pages: 1, total: items.length });
 const summary = { id: RUN, name: "training-1", status: "failed", pipeline: { id: "p", name: "training" }, stack: { id: STACK, name: "prod" }, created: "2026-12-15T09:00:00" };
@@ -96,11 +101,139 @@ const ANSWERS = {
     item: { id: resource_id, name: "k8s", body: { type: "orchestrator", flavor_name: "kubernetes" }, metadata: { labels: {} }, resources: {} },
     resource_type: "stack_component",
   }),
+  zenml_mcp_model_control_plane_data: ({ version, deployment_id } = {}) => {
+    const ctx = {
+      is_pro: true,
+      server_version: "0.100.0",
+      features: {
+        model_lineage: true,
+        stage_transitions: true,
+        grouped_artifacts: true,
+        deployment_lineage: true,
+        deployment_config_diff: true,
+      },
+      access_level: "read_write",
+      can_write: true,
+      hosted: true,
+      multi_workspace: true,
+      dashboard_url: "https://pro.zenml.example",
+      brand_url: "https://pro.zenml.example",
+    };
+    const depSummary = {
+      id: DEPLOYMENT,
+      name: "churn-bentoml-live",
+      state: "active",
+      flavor: "bentoml",
+      service_type: "model-deployment",
+      prediction_url: "https://serving.zenml.example/predict",
+      healthcheck_url: "https://serving.zenml.example/healthz",
+      artifact_version_id: RAW,
+      model_deployer_id: ORCH,
+      previous_service_id: PREV_DEPLOYMENT,
+      pipeline_run: { id: RUN, name: "training-1", index: 1, status: "completed", created: "2026-12-15T09:00:00" },
+      created: "2026-12-15T10:00:00",
+      updated: "2026-12-15T10:05:00",
+      labels: { env: "staging" },
+      dashboard_url: `https://pro.zenml.example/projects/default/model-deployments/${DEPLOYMENT}`,
+    };
+    if (deployment_id) {
+      return {
+        context: ctx,
+        deployment: {
+          ...depSummary,
+          id: deployment_id,
+          config: [{ key: "workers", value: "4" }, { key: "api_token", value: "***" }],
+          lineage: {
+            producer_run: { id: RUN, name: "training-1", index: 1, status: "completed", created: "2026-12-15T09:00:00", commit: "a91f4c2" },
+            artifact_version: { id: RAW, artifact: "churn_xgb", version: "12", type: "ModelArtifact", data_type: "XGBClassifier" },
+            deploying_run: { id: RUN, name: "deploy-2", index: 2, status: "completed", created: "2026-12-15T09:55:00", commit: "a91f4c2" },
+            service: { id: deployment_id, name: "churn-bentoml-live", state: "active", flavor: "bentoml" },
+          },
+          changes: {
+            previous: { id: PREV_DEPLOYMENT, name: "churn-bentoml-prev", created: "2026-12-10T09:00:00" },
+            current: { id: deployment_id, name: "churn-bentoml-live", created: "2026-12-15T10:00:00" },
+            changed: [{ key: "workers", previous: "2", current: "4" }],
+            unchanged: [{ key: "timeout", previous: "30", current: "30" }],
+          },
+        },
+      };
+    }
+    const isProd = version === "production" || version === MV_PROD || version === "v9";
+    return {
+      context: ctx,
+      project: "default",
+      models: [{ id: MODEL, name: "churn_model", latest_version: "v12", latest_version_id: MV_STAGING, tags: ["tabular"] }],
+      models_total: 1,
+      model: {
+        id: MODEL, name: "churn_model", description: "Predicts churn.", audience: "CS team",
+        use_cases: "Weekly scoring", limitations: "14d min", trade_offs: "Precision first",
+        ethics: "No PII", license: "Apache-2.0", tags: ["tabular"], created: "2026-12-01T09:00:00", updated: "2026-12-15T10:00:00",
+      },
+      versions: [
+        { id: MV_STAGING, name: "v12", number: 12, stage: "staging", created: "2026-12-15T09:00:00", updated: "2026-12-15T10:00:00", tags: ["rc"] },
+        { id: MV_PROD, name: "v9", number: 9, stage: "production", created: "2026-12-10T09:00:00", updated: "2026-12-10T10:00:00", tags: ["ga"] },
+      ],
+      versions_total: 2,
+      version: {
+        id: isProd ? MV_PROD : MV_STAGING,
+        name: isProd ? "v9" : "v12",
+        number: isProd ? 9 : 12,
+        stage: isProd ? "production" : "staging",
+        description: "Version notes",
+        author: { id: "u1", name: "alex", display_name: "Alex Rivera" },
+        created: "2026-12-15T09:00:00",
+        updated: "2026-12-15T10:00:00",
+        tags: [isProd ? "ga" : "rc"],
+        producer_run_id: RUN,
+        dashboard_url: `https://pro.zenml.example/projects/default/model-versions/${isProd ? MV_PROD : MV_STAGING}`,
+      },
+      production_version: { id: MV_PROD, name: "v9", number: 9, stage: "production" },
+      is_production: isProd,
+      metrics: [{ key: "auc", value: isProd ? 0.892 : 0.916, production_value: isProd ? null : 0.892, delta: isProd ? null : 0.024 }],
+      total_metadata_keys: 2,
+      history: [
+        { kind: "deployed", key: "dep-1", time: "2026-12-15T10:00:00", deployment: { id: DEPLOYMENT, name: "churn-bentoml-live", state: "active", flavor: "bentoml" }, run: { id: RUN, name: "deploy-2" } },
+        { kind: "stage", key: "st-1", time: "2026-12-15T09:30:00", from_stage: null, to_stage: "staging", actor: { display_name: "Alex Rivera" }, replaced_version: null, replaced_by_version: null },
+        { kind: "created", key: "created", time: "2026-12-15T09:00:00", run_id: RUN, run: { id: RUN, name: "training-1", commit: "a91f4c2" } },
+      ],
+      artifacts: {
+        mode: "grouped",
+        groups: [{ id: "a1", name: "churn_xgb", type: "ModelArtifact", has_custom_name: true, latest_version: "12", version_count: 1, versions: [{ id: RAW, artifact: "churn_xgb", version: "12", type: "ModelArtifact", data_type: "XGBClassifier", uri: "s3://bucket/model.ubj", deployed_to: [{ id: DEPLOYMENT, name: "churn-bentoml-live", state: "active" }] }] }],
+        items: [{ id: RAW, artifact: "churn_xgb", version: "12", type: "ModelArtifact", data_type: "XGBClassifier", uri: "s3://bucket/model.ubj", deployed_to: [{ id: DEPLOYMENT, name: "churn-bentoml-live", state: "active" }] }],
+        total: 1,
+      },
+      runs: [{ id: RUN, name: "training-1", index: 1, status: "completed", pipeline: { id: "p", name: "training" }, created: "2026-12-15T09:00:00", duration_seconds: 42, commit: "a91f4c2", dashboard_url: `https://pro.zenml.example/projects/default/runs/${RUN}` }],
+      deployments: [depSummary],
+      metadata: { auc: isProd ? 0.892 : 0.916, api_token: "***" },
+      metadata_diff: isProd ? null : { production_name: "v9", changed_count: 1, total_count: 2, rows: [{ key: "auc", status: "changed", current: 0.916, production: 0.892, delta: 0.024 }, { key: "api_token", status: "unchanged", current: "***", production: "***", delta: null }] },
+    };
+  },
+  zenml_set_model_version_stage: ({ model, version, stage, force }) => ({
+    outcome: "stage_changed",
+    id: MV_STAGING,
+    model,
+    version,
+    stage,
+    previous_stage: "staging",
+    archived: force ? { id: MV_PROD, version: "v9" } : null,
+    dashboard_url: null,
+  }),
 };
 globalThis.answers = ANSWERS;
 const answered = (name, args) => {
   try {
-    return (empty === "--empty" ? null : ANSWERS[name])?.(args) ?? page([]);
+    if (empty === "--empty") {
+      if (name === "zenml_mcp_model_control_plane_data") {
+        return {
+          context: { is_pro: false, server_version: "0.100.0", features: {}, access_level: "read_only", can_write: false, hosted: false, multi_workspace: false, dashboard_url: null, brand_url: null },
+          models: [], models_total: 0, model: null, versions: [], versions_total: 0, version: null,
+          production_version: null, is_production: false, metrics: [], total_metadata_keys: 0,
+          history: [], artifacts: { mode: "flat", groups: [], items: [], total: 0 }, runs: [], deployments: [], metadata: {}, metadata_diff: null,
+        };
+      }
+      return page([]);
+    }
+    return ANSWERS[name]?.(args) ?? page([]);
   } catch (error) {
     return { error: { kind: "unavailable", message: error.message } };
   }
@@ -127,6 +260,8 @@ const anything = () =>
 
 const listeners = [];
 const calls = [];
+const messages = [];
+globalThis.messages = messages;
 const host = {};
 const toView = (data) =>
   setImmediate(() => listeners.forEach((hear) => hear({ source: host, data })));
@@ -156,9 +291,12 @@ host.postMessage = (message) => {
     answer({
       protocolVersion: message.params.protocolVersion,
       hostInfo: { name: "view_host", version: "0" },
-      hostCapabilities: { serverTools: {} },
+      hostCapabilities: { serverTools: {}, message: {} },
       hostContext: {},
     });
+  } else if (message.method === "ui/message") {
+    messages.push(message.params);
+    answer({});
   } else if (message.method === "ui/notifications/initialized") {
     notify("ui/notifications/tool-input", { arguments: JSON.parse(input) });
     notify("ui/notifications/tool-result", {
