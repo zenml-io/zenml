@@ -26,7 +26,7 @@ from pydantic import ValidationError
 pytest.importorskip("mcp")
 
 from tests.unit.zenml_mcp.replay import connected  # noqa: E402
-from zenml_mcp import common, models, views  # noqa: E402
+from zenml_mcp import common, models  # noqa: E402
 from zenml_mcp.call import ZenMLCall  # noqa: E402
 from zenml_mcp.client import ZenMLAuth, ZenMLRestClient  # noqa: E402
 from zenml_mcp.tools import TOOL_SPECS  # noqa: E402
@@ -941,3 +941,238 @@ def test_archive_replacement_pairing_within_five_seconds() -> None:
     ]
     paired = models._pair_archive_replacements(MV_PROD_ID, transitions)
     assert paired == {"tr-archive": MV_STAGING_ID}
+
+
+def test_list_model_deployments_local_state_filter_scans_all_pages() -> None:
+    """Local state filtering scans beyond page 1 and preserves pagination."""
+    base = _mock_zenml_handler(server_version="0.98.0", is_pro=False)
+    pages_requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/services":
+            page_num = request.url.params.get("page", "1")
+            pages_requested.append(page_num)
+            if page_num == "1":
+                items = [
+                    {
+                        "id": f"44444444-4444-4444-8444-44444444440{i}",
+                        "name": f"inactive-{i}",
+                        "body": {
+                            "state": "inactive",
+                            "service_type": {
+                                "type": "model-deployment",
+                                "flavor": "bentoml",
+                            },
+                            "created": f"2026-12-20T0{i}:00:00",
+                        },
+                        "metadata": {},
+                        "resources": {},
+                    }
+                    for i in (1, 2)
+                ]
+            else:
+                items = [
+                    {
+                        "id": SVC_ACTIVE_ID,
+                        "name": "older-active",
+                        "body": {
+                            "state": "active",
+                            "service_type": {
+                                "type": "model-deployment",
+                                "flavor": "bentoml",
+                            },
+                            "created": "2026-12-19T00:00:00",
+                        },
+                        "metadata": {},
+                        "resources": {},
+                    }
+                ]
+            return httpx.Response(
+                200,
+                json={
+                    "items": items,
+                    "index": int(page_num),
+                    "max_size": 2,
+                    "total_pages": 2,
+                    "total": 3,
+                },
+            )
+        return base(request)
+
+    async def run() -> dict[str, Any]:
+        async with connected(handler) as mcp:
+            res = await mcp.call_tool(
+                "zenml_list_model_deployments",
+                {"state": "active", "page": 1, "size": 2},
+            )
+            return res.structured_content  # type: ignore[return-value]
+
+    out = asyncio.run(run())
+    assert pages_requested == ["1", "2"]
+    assert [item["id"] for item in out["items"]] == [SVC_ACTIVE_ID]
+    assert out["total"] == 1
+    assert out["total_pages"] == 1
+
+
+def test_model_control_plane_preserves_artifact_groups_across_pages_and_ungrouped() -> (
+    None
+):
+    """Grouped mode fetches subsequent `/artifacts` pages and supplements missing items."""
+    base = _mock_zenml_handler()
+    art_pages: list[str] = []
+    art_a = "66666666-6666-4666-8666-666666666611"
+    art_b = "66666666-6666-4666-8666-666666666612"
+    art_c = "66666666-6666-4666-8666-666666666613"
+
+    def _av_link(av_id: str, art_id: str, name: str) -> dict[str, Any]:
+        return {
+            "id": f"link-{av_id}",
+            "body": {
+                "artifact_version": {
+                    "id": av_id,
+                    "name": "1",
+                    "body": {
+                        "version": "1",
+                        "type": "ModelArtifact",
+                        "uri": f"s3://bucket/{name}",
+                        "data_type": {"attribute": "XGBClassifier"},
+                        "artifact": {"id": art_id, "name": name},
+                    },
+                    "metadata": {},
+                    "resources": {},
+                }
+            },
+        }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/artifacts":
+            page_num = request.url.params.get("page", "1")
+            art_pages.append(page_num)
+            item = (
+                {
+                    "id": art_a,
+                    "name": "artifact_a",
+                    "body": {"type": "ModelArtifact"},
+                    "metadata": {"has_custom_name": True},
+                    "resources": {"latest_version_name": "1"},
+                }
+                if page_num == "1"
+                else {
+                    "id": art_b,
+                    "name": "artifact_b",
+                    "body": {"type": "ModelArtifact"},
+                    "metadata": {"has_custom_name": True},
+                    "resources": {"latest_version_name": "1"},
+                }
+            )
+            return httpx.Response(
+                200,
+                json={
+                    "items": [item],
+                    "index": int(page_num),
+                    "max_size": 1,
+                    "total_pages": 2,
+                    "total": 2,
+                },
+            )
+        if request.url.path == "/api/v1/model_version_artifacts":
+            return httpx.Response(
+                200,
+                json=_page(
+                    [
+                        _av_link(
+                            "55555555-5555-4555-8555-555555555511",
+                            art_a,
+                            "artifact_a",
+                        ),
+                        _av_link(
+                            "55555555-5555-4555-8555-555555555512",
+                            art_b,
+                            "artifact_b",
+                        ),
+                        _av_link(
+                            "55555555-5555-4555-8555-555555555513",
+                            art_c,
+                            "artifact_c",
+                        ),
+                    ]
+                ),
+            )
+        return base(request)
+
+    async def run() -> dict[str, Any]:
+        async with connected(handler) as mcp:
+            res = await mcp.call_tool("zenml_mcp_model_control_plane_data", {})
+            return res.structured_content  # type: ignore[return-value]
+
+    out = asyncio.run(run())
+    assert art_pages == ["1", "2"]
+    assert out["artifacts"]["mode"] == "grouped"
+    group_names = [g["name"] for g in out["artifacts"]["groups"]]
+    assert group_names == ["artifact_a", "artifact_b", "artifact_c"]
+
+
+def test_model_control_plane_resolves_exact_version_name_before_numeric_alias() -> (
+    None
+):
+    """Exact version name `v4` beats a newer version whose number happens to be 4."""
+    base = _mock_zenml_handler()
+    mv_num4_id = "22222222-2222-4222-8222-222222222204"
+    mv_named_v4_id = "22222222-2222-4222-8222-222222222202"
+    mv_num4 = {
+        "id": mv_num4_id,
+        "name": "4",
+        "body": {
+            "number": 4,
+            "stage": None,
+            "created": "2026-12-22T10:00:00",
+            "updated": "2026-12-22T10:00:00",
+        },
+        "metadata": {},
+        "resources": {"model": {"id": MODEL_ID, "name": "churn_model"}},
+    }
+    mv_named_v4 = {
+        "id": mv_named_v4_id,
+        "name": "v4",
+        "body": {
+            "number": 2,
+            "stage": "staging",
+            "created": "2026-12-20T10:00:00",
+            "updated": "2026-12-20T10:00:00",
+        },
+        "metadata": {},
+        "resources": {"model": {"id": MODEL_ID, "name": "churn_model"}},
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/model_versions":
+            stage = request.url.params.get("stage")
+            if stage == "production":
+                return httpx.Response(200, json=_page([]))
+            if stage == "staging":
+                return httpx.Response(200, json=_page([mv_named_v4]))
+            return httpx.Response(200, json=_page([mv_num4, mv_named_v4]))
+        if request.url.path == f"/api/v1/model_versions/{mv_named_v4_id}":
+            return httpx.Response(200, json=mv_named_v4)
+        if request.url.path == f"/api/v1/model_versions/{mv_num4_id}":
+            return httpx.Response(200, json=mv_num4)
+        return base(request)
+
+    async def run() -> tuple[dict[str, Any], dict[str, Any]]:
+        async with connected(handler) as mcp:
+            exact = await mcp.call_tool(
+                "zenml_mcp_model_control_plane_data",
+                {"model": "churn_model", "version": "v4"},
+            )
+            numeric = await mcp.call_tool(
+                "zenml_mcp_model_control_plane_data",
+                {"model": "churn_model", "version": "4"},
+            )
+            return exact.structured_content, numeric.structured_content  # type: ignore[return-value]
+
+    exact_data, numeric_data = asyncio.run(run())
+    assert exact_data["version"]["id"] == mv_named_v4_id
+    assert exact_data["version"]["name"] == "v4"
+    assert exact_data["version"]["number"] == 2
+    assert numeric_data["version"]["id"] == mv_num4_id
+    assert numeric_data["version"]["number"] == 4

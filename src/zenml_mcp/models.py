@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from typing import Any, Literal, TypeGuard
 from urllib.parse import urlsplit, urlunsplit
@@ -54,6 +55,10 @@ _MODEL_LINEAGE_MIN_VERSION = (0, 100, 0)
 _SAME_CHANGE_SECONDS = 5.0
 _OVERVIEW_METRIC_LIMIT = 8
 _BATCH_SIZE = 50
+_STATE_FILTER_SCAN_SIZE = 100
+_STATE_FILTER_MAX_PAGES = 10
+_ARTIFACT_GROUP_PAGE_SIZE = 50
+_ARTIFACT_GROUP_MAX_PAGES = 5
 _DEPLOYMENT_HIDDEN_KEYS = frozenset(
     {
         "type",
@@ -1839,30 +1844,28 @@ def register(tools: Tools) -> None:
                 "Pass `model` alongside `version` to filter deployments."
             )
         server_filtered_state = state is not None and has_lineage
-        if server_filtered_state:
-            params["state"] = state
-        try:
-            data = await client.get(
-                "/services",
-                params=params,
-                what="Listing model deployments",
+        data: dict[str, Any] | None = None
+        if state is None or server_filtered_state:
+            request_params = (
+                {**params, "state": state} if server_filtered_state else params
             )
-        except ZenMLBadRequest:
-            # Older servers may reject `state` or `hydrate`; retry cleanly.
-            server_filtered_state = False
-            fallback = {k: v for k, v in params.items() if k != "state"}
             try:
                 data = await client.get(
                     "/services",
-                    params=fallback,
+                    params=request_params,
                     what="Listing model deployments",
                 )
             except ZenMLBadRequest:
-                data = await client.get(
-                    "/services",
-                    params={**fallback, "hydrate": False},
-                    what="Listing model deployments",
-                )
+                if state is not None:
+                    # Older servers may reject `state`; fall through to local scan.
+                    server_filtered_state = False
+                else:
+                    data = await client.get(
+                        "/services",
+                        params={**params, "hydrate": False},
+                        what="Listing model deployments",
+                    )
+
         ctx = common.app_context(call, info)
         dash = ctx["dashboard_url"]
         run_proj_seg = await _run_url_project(
@@ -1871,6 +1874,93 @@ def register(tools: Tools) -> None:
             is_pro=info.is_pro,
             has_dashboard=bool(dash),
         )
+
+        if state is not None and not server_filtered_state:
+            scan_base = {
+                k: v
+                for k, v in params.items()
+                if k not in {"state", "page", "size"}
+            }
+            scan_base["size"] = _STATE_FILTER_SCAN_SIZE
+            use_hydrate = True
+            raw_services: list[dict[str, Any]] = []
+            scan_truncated = False
+            for scan_page in range(1, _STATE_FILTER_MAX_PAGES + 1):
+                scan_params = {
+                    **scan_base,
+                    "page": scan_page,
+                    "hydrate": use_hydrate,
+                }
+                try:
+                    scan_data = await client.get(
+                        "/services",
+                        params=scan_params,
+                        what="Listing model deployments",
+                    )
+                except ZenMLBadRequest:
+                    if not use_hydrate:
+                        raise
+                    use_hydrate = False
+                    scan_data = await client.get(
+                        "/services",
+                        params={**scan_params, "hydrate": False},
+                        what="Listing model deployments",
+                    )
+                page_entries = scan_data.get("items")
+                if isinstance(page_entries, list):
+                    raw_services.extend(page_entries)
+                total_scan_pages = scan_data.get("total_pages")
+                if isinstance(total_scan_pages, int):
+                    if scan_page >= total_scan_pages:
+                        break
+                    if scan_page == _STATE_FILTER_MAX_PAGES:
+                        scan_truncated = True
+                        break
+                elif (
+                    not page_entries
+                    or len(page_entries) < _STATE_FILTER_SCAN_SIZE
+                ):
+                    break
+            matched = [
+                item
+                for svc in raw_services
+                if (
+                    item := _service_summary(
+                        svc,
+                        dashboard_url=dash,
+                        project_id=project_id,
+                        run_project_segment=run_proj_seg,
+                        is_pro=info.is_pro,
+                    )
+                ).get("state")
+                == state
+            ]
+            matched = _active_deployments_first(matched)
+            total = len(matched)
+            total_pages = math.ceil(total / size) if total else 0
+            start = (page - 1) * size
+            page_items = matched[start : start + size]
+            result = common.fit_page(
+                common.page_of(
+                    {
+                        "index": page,
+                        "total": total,
+                        "total_pages": total_pages,
+                    },
+                    page_items,
+                ),
+                page=page,
+                size=size,
+            )
+            if scan_truncated and not result.get("truncated"):
+                result["truncated"] = True
+                result["note"] = (
+                    "State filtering scanned the newest "
+                    f"{len(raw_services)} deployments; older matches may exist."
+                )
+            return result
+
+        assert data is not None
         items = [
             _service_summary(
                 svc,
@@ -1881,13 +1971,6 @@ def register(tools: Tools) -> None:
             )
             for svc in data.get("items") or []
         ]
-        if state is not None and not server_filtered_state:
-            items = [item for item in items if item.get("state") == state]
-            data = {
-                **data,
-                "total": len(items),
-                "total_pages": 1 if items else 0,
-            }
         items = _active_deployments_first(items)
         return common.fit_page(
             common.page_of(data, items), page=page, size=size
@@ -2133,6 +2216,13 @@ def register(tools: Tools) -> None:
                 "truncated": {},
             }
 
+        rail_page_count = len(versions_page.get("items") or [])
+        versions_total = versions_page.get("total")
+        rail_complete = (
+            isinstance(versions_total, int)
+            and versions_total <= rail_page_count
+        ) or (versions_total is None and rail_page_count < 30)
+
         chosen_mv: dict[str, Any] | None = None
         if version:
             wanted_v = version.strip()
@@ -2143,28 +2233,46 @@ def register(tools: Tools) -> None:
                 chosen_mv = prod_raw
             elif lowered_v == "staging":
                 chosen_mv = staging_raw
-            else:
+            elif lowered_v == "archived":
                 chosen_mv = next(
                     (
                         v
                         for v in rail_raw
-                        if v.get("id") == wanted_v
-                        or v.get("name") == wanted_v
-                        or (
-                            wanted_v.isdigit()
-                            and body_of(v).get("number") == int(wanted_v)
-                        )
-                        or (
-                            re.fullmatch(r"[vV]\d+", wanted_v)
-                            and body_of(v).get("number") == int(wanted_v[1:])
-                        )
-                        or (
-                            lowered_v == "archived"
-                            and body_of(v).get("stage") == "archived"
-                        )
+                        if body_of(v).get("stage") == "archived"
                     ),
                     None,
                 )
+            elif is_uuid(wanted_v):
+                chosen_mv = next(
+                    (v for v in rail_raw if v.get("id") == wanted_v), None
+                )
+            elif wanted_v.isdigit():
+                chosen_mv = next(
+                    (
+                        v
+                        for v in rail_raw
+                        if body_of(v).get("number") == int(wanted_v)
+                    ),
+                    None,
+                )
+            else:
+                chosen_mv = next(
+                    (v for v in rail_raw if v.get("name") == wanted_v), None
+                )
+                if (
+                    chosen_mv is None
+                    and rail_complete
+                    and re.fullmatch(r"[vV]\d+", wanted_v)
+                ):
+                    target_number = int(wanted_v[1:])
+                    chosen_mv = next(
+                        (
+                            v
+                            for v in rail_raw
+                            if body_of(v).get("number") == target_number
+                        ),
+                        None,
+                    )
             if chosen_mv is None:
                 chosen_mv = await _find_model_version(
                     client, model_id, wanted_v, project_id
@@ -2310,24 +2418,52 @@ def register(tools: Tools) -> None:
         async def _get_artifact_groups() -> tuple[list[dict[str, Any]], bool]:
             if not has_lineage:
                 return [], False
-            try:
-                resp = await client.get(
-                    "/artifacts",
-                    params={
-                        "project": mv_project_id,
-                        "model_version_id": mv_id,
-                        "sort_by": "desc:latest_version",
-                        "size": 50,
-                        "hydrate": True,
-                    },
-                    what="Listing grouped artifacts",
-                )
-            except (ZenMLNotFound, ZenMLUnsupported, ZenMLBadRequest):
-                return [], False
-            except ZenMLRestError:
-                return [], True
-            items = resp.get("items")
-            return (items if isinstance(items, list) else []), True
+            collected: list[dict[str, Any]] = []
+            for group_page in range(1, _ARTIFACT_GROUP_MAX_PAGES + 1):
+                params: dict[str, Any] = {
+                    "project": mv_project_id,
+                    "model_version_id": mv_id,
+                    "sort_by": "desc:latest_version",
+                    "size": _ARTIFACT_GROUP_PAGE_SIZE,
+                    "hydrate": True,
+                }
+                if group_page > 1:
+                    params["page"] = group_page
+                try:
+                    resp = await client.get(
+                        "/artifacts",
+                        params=params,
+                        what="Listing grouped artifacts",
+                    )
+                except (ZenMLNotFound, ZenMLUnsupported, ZenMLBadRequest):
+                    if group_page == 1:
+                        return [], False
+                    truncated["artifacts"] = True
+                    break
+                except ZenMLRestError:
+                    if group_page > 1:
+                        truncated["artifacts"] = True
+                    return collected, True
+                items = resp.get("items")
+                page_items = items if isinstance(items, list) else []
+                collected.extend(page_items)
+                total_pages = resp.get("total_pages")
+                total_groups = resp.get("total")
+                if isinstance(total_pages, int):
+                    if group_page >= total_pages:
+                        break
+                    if group_page == _ARTIFACT_GROUP_MAX_PAGES:
+                        truncated["artifacts"] = True
+                        break
+                elif isinstance(total_groups, int):
+                    if len(collected) >= total_groups or not page_items:
+                        break
+                    if group_page == _ARTIFACT_GROUP_MAX_PAGES:
+                        truncated["artifacts"] = True
+                        break
+                elif len(page_items) < _ARTIFACT_GROUP_PAGE_SIZE:
+                    break
+            return collected, True
 
         async def _get_run_links() -> list[dict[str, Any]]:
             try:
@@ -2532,6 +2668,7 @@ def register(tools: Tools) -> None:
                     by_artifact_name.setdefault(
                         str(item["artifact"]), []
                     ).append(item)
+            grouped_av_ids: set[str] = set()
             for grp in artifact_groups_raw:
                 gid = str(grp.get("id") or "")
                 gname = grp.get("name")
@@ -2541,6 +2678,9 @@ def register(tools: Tools) -> None:
                 versions_in_group = by_artifact_id.get(
                     gid
                 ) or by_artifact_name.get(str(gname or ""), [])
+                for v_item in versions_in_group:
+                    if v_item.get("id"):
+                        grouped_av_ids.add(str(v_item["id"]))
                 has_custom = gmeta.get("has_custom_name")
                 if has_custom is None:
                     has_custom = gbody.get("has_custom_name", True)
@@ -2560,16 +2700,26 @@ def register(tools: Tools) -> None:
                         "versions": versions_in_group,
                     }
                 )
-            if not artifact_groups and flat_artifacts:
+            ungrouped_artifacts = [
+                item
+                for item in flat_artifacts
+                if str(item.get("id") or "") not in grouped_av_ids
+            ]
+            if ungrouped_artifacts:
                 grouped_fallback: dict[str, list[dict[str, Any]]] = {}
-                for item in flat_artifacts:
-                    key = str(item.get("artifact") or item.get("id"))
+                for item in ungrouped_artifacts:
+                    key = str(
+                        item.get("artifact_id")
+                        or item.get("artifact")
+                        or item.get("id")
+                    )
                     grouped_fallback.setdefault(key, []).append(item)
-                for gname, gversions in grouped_fallback.items():
+                for gversions in grouped_fallback.values():
                     artifact_groups.append(
                         {
                             "id": gversions[0].get("artifact_id"),
-                            "name": gname,
+                            "name": gversions[0].get("artifact")
+                            or gversions[0].get("id"),
                             "type": gversions[0].get("type"),
                             "has_custom_name": bool(
                                 gversions[0].get("has_custom_name", True)
