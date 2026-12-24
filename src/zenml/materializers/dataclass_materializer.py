@@ -24,7 +24,7 @@ from pydantic import TypeAdapter
 
 from zenml.enums import ArtifactType, VisualizationType
 from zenml.materializers.base_materializer import BaseMaterializer
-from zenml.utils import yaml_utils
+from zenml.utils import pydantic_utils, yaml_utils
 
 if TYPE_CHECKING:
     from zenml.metadata.metadata_types import MetadataType
@@ -98,7 +98,10 @@ class DataclassMaterializer(BaseMaterializer):
         """
         data_path = os.path.join(self.uri, DEFAULT_FILENAME)
         contents = yaml_utils.read_json(data_path)
-        return TypeAdapter(data_type).validate_python(contents)
+        validate = TypeAdapter(data_type).validate_python
+        return validate(
+            contents, **pydantic_utils.get_by_name_validation_kwargs(validate)
+        )
 
     def save(self, data: Any) -> None:
         """Serializes a dataclass instance to JSON.
