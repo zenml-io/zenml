@@ -231,6 +231,11 @@ class BoolFilter(Filter):
         return column == self.value
 
 
+# How zero is written when a number is JSON-encoded, e.g. as a run metadata
+# value.
+NUMERIC_ZERO_LITERALS = ("0", "-0", "0.0", "-0.0")
+
+
 class StrFilter(Filter):
     """Filter for all string fields."""
 
@@ -352,28 +357,29 @@ class StrFilter(Filter):
         Raises:
             ValueError: If the comparison fails.
         """
-        from sqlalchemy import Float, and_, cast
+        from sqlalchemy import Float, and_, cast, or_
 
         try:
             numeric_column = cast(column, Float)
             assert self.value is not None
 
+            # Text that is not a number casts to 0, so a value that casts to
+            # 0 only counts as a number if its text is a zero.
+            is_number = or_(
+                numeric_column != 0, column.in_(NUMERIC_ZERO_LITERALS)
+            )
+
             operations = {
-                GenericFilterOps.GT: lambda col, val: and_(
-                    col, col > float(val)
-                ),
-                GenericFilterOps.LT: lambda col, val: and_(
-                    col, col < float(val)
-                ),
-                GenericFilterOps.GTE: lambda col, val: and_(
-                    col, col >= float(val)
-                ),
-                GenericFilterOps.LTE: lambda col, val: and_(
-                    col, col <= float(val)
-                ),
+                GenericFilterOps.GT: lambda col, val: col > float(val),
+                GenericFilterOps.LT: lambda col, val: col < float(val),
+                GenericFilterOps.GTE: lambda col, val: col >= float(val),
+                GenericFilterOps.LTE: lambda col, val: col <= float(val),
             }
 
-            return operations[self.operation](numeric_column, self.value)
+            return and_(
+                is_number,
+                operations[self.operation](numeric_column, self.value),
+            )
         except Exception as e:
             raise ValueError(
                 f"Failed to compare the column '{column}' to the "
