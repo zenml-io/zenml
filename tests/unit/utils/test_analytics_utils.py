@@ -12,12 +12,15 @@
 #  or implied. See the License for the specific language governing
 #  permissions and limitations under the License.
 from types import TracebackType
-from typing import Any, Dict, Optional, Tuple, Type
+from typing import Any, Callable, Dict, Optional, Tuple, Type
 from unittest.mock import patch
-from uuid import UUID
+from uuid import UUID, uuid4
 
+import pytest
 from pytest_mock import MockFixture
 
+from zenml.analytics import alias, group, identify, track
+from zenml.analytics.context import AnalyticsContext
 from zenml.analytics.enums import AnalyticsEvent
 from zenml.enums import StackComponentType, StoreType
 
@@ -177,3 +180,69 @@ def test_analytics_event(
 
     # Test pipeline run
     one_step_pipeline(empty_step).with_options(unlisted=True)()
+
+
+@pytest.mark.parametrize(
+    "method_name, call",
+    [
+        ("identify", lambda: identify(metadata={"email": "a@example.com"})),
+        ("alias", lambda: alias(user_id=uuid4(), previous_id=uuid4())),
+        (
+            "group",
+            lambda: group(group_id=uuid4(), group_metadata={"plan": "oss"}),
+        ),
+        (
+            "track",
+            lambda: track(
+                event=AnalyticsEvent.RUN_PIPELINE, metadata={"k": "v"}
+            ),
+        ),
+    ],
+)
+def test_analytics_functions_return_false_when_context_suppresses_error(
+    mocker: MockFixture,
+    method_name: str,
+    call: Callable[[], bool],
+) -> None:
+    """Tests that analytics helpers return False rather than None on errors.
+
+    Args:
+        mocker: Pytest mocker fixture.
+        method_name: Name of the AnalyticsContext method to patch.
+        call: Callable invoking the corresponding analytics helper.
+    """
+    mocker.patch.object(
+        AnalyticsContext, method_name, side_effect=RuntimeError("boom")
+    )
+
+    result = call()
+
+    assert result is False
+
+
+@pytest.mark.parametrize(
+    "method_name, call",
+    [
+        ("identify", lambda: identify(metadata={"email": "a@example.com"})),
+        ("alias", lambda: alias(user_id=uuid4(), previous_id=uuid4())),
+        ("group", lambda: group(group_id=uuid4())),
+        ("track", lambda: track(event=AnalyticsEvent.RUN_PIPELINE)),
+    ],
+)
+def test_analytics_functions_propagate_true_result(
+    mocker: MockFixture,
+    method_name: str,
+    call: Callable[[], bool],
+) -> None:
+    """Tests that analytics helpers return True when the context succeeds.
+
+    Args:
+        mocker: Pytest mocker fixture.
+        method_name: Name of the AnalyticsContext method to patch.
+        call: Callable invoking the corresponding analytics helper.
+    """
+    mocker.patch.object(AnalyticsContext, method_name, return_value=True)
+
+    result = call()
+
+    assert result is True
