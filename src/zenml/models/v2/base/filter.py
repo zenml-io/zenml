@@ -987,16 +987,19 @@ class BaseFilter(BaseModel):
     ) -> "ColumnElement[bool]":
         """Generate filter conditions for name or id of a table.
 
+        Positive operators match if any of the columns matches. Negative
+        operators only match if none of the columns matches.
+
         Args:
             value: The filter value.
             table: The table to filter.
             additional_columns: Additional table columns that should also
-                filter for the given value as part of the or condition.
+                filter for the given value.
 
         Returns:
             The query conditions.
         """
-        from sqlmodel import or_
+        from sqlmodel import and_, or_
 
         value, operator = BaseFilter._resolve_operator(value)
         # For the `oneof` operator, the return value here will be a list which
@@ -1021,6 +1024,13 @@ class BaseFilter(BaseModel):
                 column=column, value=value, operator=operator
             )
             conditions.append(filter_.generate_query_conditions(table=table))
+
+        if operator in {
+            GenericFilterOps.NOT_EQUALS,
+            GenericFilterOps.NOT_CONTAINS,
+            GenericFilterOps.NOT_ONEOF,
+        }:
+            return and_(*conditions)
 
         return or_(*conditions)
 
