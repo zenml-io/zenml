@@ -37,3 +37,22 @@ def test_global_config_returns_value_from_environment_variable(
 
     os.environ["ZENML_ANALYTICS_OPT_IN"] = "false"
     assert config.analytics_opt_in is False
+
+
+def test_write_config_skipped_with_env_store_credentials(
+    mocker, monkeypatch, clean_client
+):
+    """Env-configured store must not rewrite the terminal config.yaml."""
+    config = GlobalConfiguration()
+    write_yaml = mocker.patch(
+        "zenml.config.global_config.yaml_utils.write_yaml"
+    )
+
+    monkeypatch.setenv("ZENML_STORE_URL", "https://server-b.example.com")
+    monkeypatch.setenv("ZENML_STORE_API_KEY", "test-api-key")
+    config._write_config()
+    write_yaml.assert_not_called()
+
+    monkeypatch.delenv("ZENML_STORE_API_KEY")
+    config._write_config()
+    write_yaml.assert_called_once()
