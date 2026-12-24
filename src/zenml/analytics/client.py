@@ -26,6 +26,32 @@ from zenml.constants import IS_DEBUG_ENV
 logger = logging.getLogger(__name__)
 
 
+def format_track_event(
+    user_id: UUID,
+    event: "Union[AnalyticsEvent, str]",
+    properties: Optional[Dict[Any, Any]] = None,
+) -> str:
+    """Serialize a track analytics event payload to JSON.
+
+    Args:
+        user_id: The user ID.
+        event: The type of the event. Can be an AnalyticsEvent enum member
+            or an arbitrary string.
+        properties: Dict of properties for the event.
+
+    Returns:
+        JSON-encoded event payload.
+    """
+    msg = {
+        "user_id": user_id,
+        "event": event,
+        "properties": properties or {},
+        "type": "track",
+        "debug": IS_DEBUG_ENV,
+    }
+    return json.dumps(msg, cls=AnalyticsEncoder)
+
+
 class Client(object):
     """The client class for ZenML analytics."""
 
@@ -94,14 +120,13 @@ class Client(object):
         Returns:
             Tuple (success flag, the original message).
         """
-        msg = {
-            "user_id": user_id,
-            "event": event,
-            "properties": properties or {},
-            "type": "track",
-            "debug": IS_DEBUG_ENV,
-        }
-        return self._enqueue(json.dumps(msg, cls=AnalyticsEncoder))
+        return self._enqueue(
+            format_track_event(
+                user_id=user_id,
+                event=event,
+                properties=properties,
+            )
+        )
 
     def group(
         self, user_id: UUID, group_id: UUID, traits: Optional[Dict[Any, Any]]
