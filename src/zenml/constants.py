@@ -26,6 +26,10 @@ T = TypeVar("T")
 # Default OTEL_SERVICE_NAME for non-Pro ZenML Workspace.
 DEFAULT_ZENML_SERVER_OTEL_SERVICE_NAME = "zenml-server"
 
+# How often a ZenML Pro server deployed without its organization reads the
+# identity that its telemetry names.
+OTEL_LEARNED_IDENTITY_REFRESH_INTERVAL_SECONDS = 60
+
 
 def handle_json_env_var(
     var: str,
