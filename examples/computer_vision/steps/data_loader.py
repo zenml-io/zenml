@@ -62,6 +62,7 @@ def load_coco_dataset(
         split=split,
         max_samples=max_samples,
         dataset_name=dataset_name,
+        seed=42,
     )
 
     # Export dataset to YOLO format for training

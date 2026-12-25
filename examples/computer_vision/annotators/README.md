@@ -66,22 +66,15 @@ session = annotator.launch(
 )
 ```
 
-### Real Example from Testing
+### Five-image example
 
-Here's what actually happened when we tested the annotator:
+The exporter assigns four images to training and one to validation. This small split is useful for checking the workflow. Use a larger sample for meaningful validation metrics.
 
 ```bash
-# Training with 5 samples, 1 epoch
 python run.py --train --samples 5 --epochs 1
 
-# Results achieved:
-# ✅ mAP@50: 0.799, mAP@50-95: 0.624
-# ✅ Precision: 0.885, Recall: 0.700
-# ✅ Successfully detected: 4 persons, 1 bus, 1 stop sign
-
-# Launch dashboard
+# Explore predictions on all five images
 python launch_fiftyone.py coco-2017-validation-5samples --port 8080
-# ✅ Dataset: 5 samples with 5 labeled (100% prediction coverage)
 ```
 
 ### Configuration

@@ -16,6 +16,7 @@
 
 """FiftyOne annotator implementation for computer vision workflows."""
 
+import random
 import re
 import shutil
 import uuid
@@ -720,8 +721,22 @@ class FiftyOneAnnotator:
 
         Returns:
             Path to the exported dataset directory
+
+        Raises:
+            ValueError: If there are fewer than two distinct image paths.
         """
         dataset = self.get_dataset(dataset_name)
+        # Keep repeated references to an image together, regardless of sample order.
+        paths = sorted(set(dataset.values("filepath")))
+        if len(paths) < 2:
+            raise ValueError(
+                "YOLO training requires at least two distinct images."
+            )
+
+        random.Random(42).shuffle(paths)
+        val_count = max(1, round(len(paths) * 0.2))
+        splits = {"train": paths[val_count:], "val": paths[:val_count]}
+
         export_dir = Path(export_dir)
         classes = classes or COCO_CLASSES
 
@@ -735,9 +750,8 @@ class FiftyOneAnnotator:
             shutil.rmtree(export_dir)
         export_dir.mkdir(parents=True, exist_ok=True)
 
-        # Export with correct class mapping
-        for split in ["train", "val"]:
-            dataset.export(
+        for split, image_paths in splits.items():
+            dataset.match(F("filepath").is_in(image_paths)).export(
                 export_dir=str(export_dir),
                 dataset_type=fo.types.YOLOv5Dataset,
                 split=split,
