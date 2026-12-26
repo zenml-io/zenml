@@ -13,7 +13,8 @@
 #  permissions and limitations under the License.
 
 import sys
-from typing import Tuple
+from string import ascii_lowercase
+from typing import Any, Tuple
 from unittest import mock
 from unittest.mock import ANY
 from uuid import uuid4
@@ -24,7 +25,7 @@ from typing_extensions import Annotated
 from zenml.config.compiler import Compiler
 from zenml.config.pipeline_configurations import PipelineConfiguration
 from zenml.config.source import Source
-from zenml.config.step_configurations import Step
+from zenml.config.step_configurations import Step, StepConfiguration
 from zenml.enums import ExecutionStatus, SorterOps
 from zenml.models import Page, PipelineRequest
 from zenml.orchestrators import cache_utils
@@ -142,6 +143,62 @@ def test_generate_cache_key_considers_step_parameters(
     generate_cache_key_kwargs["step"].config.parameters = {"new_param": 42}
     key_2 = cache_utils.generate_cache_key(**generate_cache_key_kwargs)
     assert key_1 != key_2
+
+
+@pytest.fixture(params=["static", "dynamic"])
+def cache_key_for_parameter(request, generate_cache_key_kwargs):
+    """Returns a function that generates the cache key for a parameter value.
+
+    Static pipelines compute the key from the stored step configuration,
+    dynamic pipelines from the one in memory.
+    """
+    step_ = generate_cache_key_kwargs["step"]
+
+    def _cache_key_for_parameter(value: Any) -> str:
+        config = step_.config.model_copy(
+            update={"parameters": {"param": value}}
+        )
+        if request.param == "static":
+            config = StepConfiguration.model_validate_json(
+                config.model_dump_json()
+            )
+        kwargs = {
+            **generate_cache_key_kwargs,
+            "step": step_.model_copy(update={"config": config}),
+        }
+        return cache_utils.generate_cache_key(**kwargs)
+
+    return _cache_key_for_parameter
+
+
+def test_generate_cache_key_does_not_depend_on_set_order(
+    cache_key_for_parameter,
+):
+    """Check that equal sets as step parameters lead to the same cache key."""
+    letters = set(ascii_lowercase)
+    # A set does not shrink, so this equal set iterates in another order
+    numbers = {str(i) for i in range(1000)}
+    reordered = letters | numbers
+    reordered -= numbers
+    assert reordered == letters and list(reordered) != list(letters)
+
+    key = cache_key_for_parameter({"nested": [letters]})
+    assert key == cache_key_for_parameter({"nested": [reordered]})
+    assert key != cache_key_for_parameter({"nested": [letters - {"a"}]})
+
+
+def test_generate_cache_key_is_unchanged_for_sets_of_numbers(
+    cache_key_for_parameter,
+):
+    """Check that sets of numbers keep the cache key of previous versions."""
+    years = {2023, 2024, 2025}
+    assert list(years) != sorted(years)
+
+    # Previous versions hashed the text of the set, or of the stored list
+    assert cache_key_for_parameter(years) in (
+        cache_key_for_parameter(str(years)),
+        cache_key_for_parameter(str(list(years))),
+    )
 
 
 def test_generate_cache_key_considers_input_artifact_ids(

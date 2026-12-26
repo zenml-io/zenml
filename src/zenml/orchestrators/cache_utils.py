@@ -23,7 +23,7 @@ from zenml.constants import CODE_HASH_PARAMETER_NAME
 from zenml.enums import ExecutionStatus, SorterOps
 from zenml.logger import get_logger
 from zenml.orchestrators import step_run_utils
-from zenml.utils import source_code_utils, source_utils
+from zenml.utils import set_utils, source_code_utils, source_utils
 
 if TYPE_CHECKING:
     from zenml.artifact_stores import BaseArtifactStore
@@ -102,7 +102,7 @@ def generate_cache_key(
     if cache_policy.include_step_parameters:
         for key, value in sorted(step.config.parameters.items()):
             hash_.update(key.encode())
-            hash_.update(str(value).encode())
+            hash_.update(str(set_utils.sort_sets(value)).encode())
 
     # Input artifacts
     for name, artifact_versions in input_artifacts.items():
