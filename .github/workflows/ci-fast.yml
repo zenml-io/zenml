@@ -65,7 +65,9 @@ jobs:
       os: ubuntu-latest
     secrets: inherit
   linting:
-    if: github.event.pull_request.draft == false
+    # The security mirror also lints draft PRs, for quick feedback while a fix
+    # is being worked on.
+    if: github.event.pull_request.draft == false || github.repository == 'zenml-io/zenml-security'
     strategy:
       matrix:
         os: [ubuntu-latest]
@@ -77,7 +79,8 @@ jobs:
       os: ${{ matrix.os }}
     secrets: inherit
   ubuntu-setup-and-unit-test:
-    if: github.event.pull_request.draft == false
+    # The security mirror also runs unit tests on draft PRs.
+    if: github.event.pull_request.draft == false || github.repository == 'zenml-io/zenml-security'
     strategy:
       matrix:
         # IMPORTANT: Since we are using the combination of `arc-runner-set`
@@ -106,7 +109,9 @@ jobs:
         # Dependabot-triggered runs read the (empty) Dependabot secrets store,
         # so the Docker Hub login this environment needs can never succeed.
         # Skip it there instead of burning six jobs per bot PR.
-        test_environment: ${{ github.actor == 'dependabot[bot]' && fromJSON('["default"]') || fromJSON('["default", "docker-server-docker-orchestrator-mysql"]') }}
+        # The security mirror runs only the server environment, where security
+        # fixes matter most; the public repo runs both.
+        test_environment: ${{ github.repository == 'zenml-io/zenml-security' && fromJSON('["docker-server-docker-orchestrator-mysql"]') || github.actor == 'dependabot[bot]' && fromJSON('["default"]') || fromJSON('["default", "docker-server-docker-orchestrator-mysql"]') }}
       fail-fast: false
     uses: $/.github/workflows/integration-test-fast.yml
     with:

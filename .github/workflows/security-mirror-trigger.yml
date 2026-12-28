@@ -1,0 +1,31 @@
+---
+# Asks the private security mirror (zenml-io/zenml-security) to sync when
+# something lands on develop or a tag is pushed. The sync itself runs in the
+# mirror. Needs the SECURITY_MIRROR_TOKEN secret (a fine-grained PAT with
+# access to the mirror); without it, this workflow does nothing.
+name: security-mirror-trigger
+on:
+  push:
+    branches: [develop]
+    tags: ['*']
+permissions: {}
+jobs:
+  trigger:
+    if: github.repository == 'zenml-io/zenml'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ask the security mirror to sync
+        env:
+          GH_TOKEN: ${{ secrets.SECURITY_MIRROR_TOKEN }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+        run: |-
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::SECURITY_MIRROR_TOKEN is not set; skipping the security mirror sync."
+            exit 0
+          fi
+          gh api --method POST repos/zenml-io/zenml-security/dispatches \
+            -f event_type=sync-from-public \
+            -f "client_payload[ref]=$REF" \
+            -f "client_payload[sha]=$SHA"

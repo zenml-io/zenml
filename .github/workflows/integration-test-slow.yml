@@ -272,6 +272,9 @@ jobs:
           SHARD_COUNT: ${{ strategy.job-total }}
           SHARD: ${{ matrix.shard }}
           TEST_LANES: ${{ inputs.lanes }}
+          # The security mirror skips the example pipelines: heavy, flaky, and
+          # rarely relevant to a security fix. The public repo runs them.
+          PYTEST_ADDOPTS: ${{ github.repository == 'zenml-io/zenml-security' && '--ignore=tests/integration/examples' || '' }}
           # PyTorch bundles a libomp that crashes XGBoost if it is loaded first.
           # Preload Homebrew's libomp so all native integrations use it instead.
           PYTEST_DYLD_INSERT_LIBRARIES: ${{ steps.install_libomp.outputs.library_path }}

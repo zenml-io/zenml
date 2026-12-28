@@ -19,8 +19,8 @@ env:
 jobs:
   check-staging-label:
     runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request' && github.event.pull_request.draft ==
-      false
+    if: github.repository == 'zenml-io/zenml' && github.event_name == 'pull_request'
+      && github.event.pull_request.draft == false
     outputs:
       should_deploy: ${{ steps.check-label.outputs.has_label }}
     steps:
@@ -52,8 +52,8 @@ jobs:
           fi
   set-branch-info:
     needs: check-staging-label
-    if: github.event_name == 'workflow_dispatch' || needs.check-staging-label.outputs.should_deploy
-      == 'true'
+    if: github.repository == 'zenml-io/zenml' && (github.event_name == 'workflow_dispatch'
+      || needs.check-staging-label.outputs.should_deploy == 'true')
     runs-on: ubuntu-latest
     outputs:
       branch_name: ${{ steps.slugify-branch.outputs.branch_slug }}  # Docker-compatible tag
@@ -137,8 +137,9 @@ jobs:
           fi
   build-images:
     needs: [set-branch-info, check-staging-label]
-    if: always() && (github.event_name == 'workflow_dispatch' || needs.check-staging-label.outputs.should_deploy
-      == 'true') && needs.set-branch-info.result == 'success'
+    if: always() && github.repository == 'zenml-io/zenml' && (github.event_name ==
+      'workflow_dispatch' || needs.check-staging-label.outputs.should_deploy == 'true')
+      && needs.set-branch-info.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -175,7 +176,8 @@ jobs:
           NEEDS_SET_BRANCH_INFO_OUTPUTS_BRANCH_NAME: ${{ needs.set-branch-info.outputs.branch_name }}
   manage-tenant:
     needs: [build-images, set-branch-info]
-    if: always() && needs.build-images.result == 'success'
+    if: always() && github.repository == 'zenml-io/zenml' && needs.build-images.result
+      == 'success'
     runs-on: ubuntu-latest
     env:
       ZENML_VERSION: ${{ needs.set-branch-info.outputs.zenml_version }}

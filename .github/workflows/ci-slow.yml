@@ -18,6 +18,12 @@ env:
   ZENML_LOGGING_VERBOSITY: debug
   ZENML_ANALYTICS_OPT_IN: false
 jobs:
+  # In zenml-io/zenml-security (the private security mirror) this workflow runs
+  # only on Linux and Python 3.11, the server image's Python: the jobs that
+  # cover other platforms, other Python versions or 3.11 runs already in
+  # ci-fast are skipped there. The DB migration tests stay on 3.10, because
+  # the older releases they install need it. The full matrix runs in the
+  # public repo.
   run-slow-ci-label-is-set:
     runs-on: ubuntu-latest
     if: github.event.pull_request.draft == false
@@ -155,7 +161,8 @@ jobs:
           bash scripts/check-alembic-branches.sh
   mypy-platforms:
     needs: run-slow-ci-label-is-set
-    if: github.event.pull_request.draft == false
+    if: github.repository == 'zenml-io/zenml' && github.event.pull_request.draft ==
+      false
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -176,7 +183,8 @@ jobs:
         run: mypy --platform darwin src/zenml tests/harness
   ubuntu-linting:
     needs: run-slow-ci-label-is-set
-    if: github.event.pull_request.draft == false
+    if: github.repository == 'zenml-io/zenml' && github.event.pull_request.draft ==
+      false
     strategy:
       matrix:
         os: [ubuntu-latest]
@@ -188,7 +196,8 @@ jobs:
       os: ${{ matrix.os }}
     secrets: inherit
   ubuntu-unit-test:
-    if: github.event.pull_request.draft == false
+    if: github.repository == 'zenml-io/zenml' && github.event.pull_request.draft ==
+      false
     needs: run-slow-ci-label-is-set
     strategy:
       matrix:
@@ -206,7 +215,8 @@ jobs:
   # on it: it only evaluates the `sys.platform` branch of its target platform,
   # which the job below covers.
   windows-unit-test:
-    if: github.event.pull_request.draft == false
+    if: github.repository == 'zenml-io/zenml' && github.event.pull_request.draft ==
+      false
     needs: run-slow-ci-label-is-set
     strategy:
       matrix:
@@ -221,7 +231,8 @@ jobs:
       lanes: '2'
     secrets: inherit
   macos-unit-test:
-    if: github.event.pull_request.draft == false
+    if: github.repository == 'zenml-io/zenml' && github.event.pull_request.draft ==
+      false
     needs: run-slow-ci-label-is-set
     strategy:
       matrix:
@@ -237,7 +248,8 @@ jobs:
       lanes: '2'
     secrets: inherit
   windows-integration-test:
-    if: github.event.pull_request.draft == false
+    if: github.repository == 'zenml-io/zenml' && github.event.pull_request.draft ==
+      false
     needs: run-slow-ci-label-is-set
     strategy:
       matrix:
@@ -254,7 +266,8 @@ jobs:
       lanes: '2'
     secrets: inherit
   macos-integration-test:
-    if: github.event.pull_request.draft == false
+    if: github.repository == 'zenml-io/zenml' && github.event.pull_request.draft ==
+      false
     needs: run-slow-ci-label-is-set
     strategy:
       matrix:
@@ -276,11 +289,12 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-latest]
-        python-version: ['3.10', '3.12', '3.13', '3.14']
-        test_environment:
-          - default
-          - docker-server-docker-orchestrator-mysql
-          - docker-server-docker-orchestrator-mariadb
+        # The security mirror only tests the server image's Python (3.11), where
+        # none of the excludes below apply, so the server environments run too.
+        python-version: ${{ github.repository == 'zenml-io/zenml-security' && fromJSON('["3.11"]') || fromJSON('["3.10", "3.12", "3.13", "3.14"]') }}
+        # The security mirror already runs default and MySQL on 3.11 in
+        # ci-fast, so only MariaDB is left for it here.
+        test_environment: ${{ github.repository == 'zenml-io/zenml-security' && fromJSON('["docker-server-docker-orchestrator-mariadb"]') || fromJSON('["default", "docker-server-docker-orchestrator-mysql", "docker-server-docker-orchestrator-mariadb"]') }}
         exclude:
           # docker is time-consuming to run, so we only run it on 3.11
           - test_environment: docker-server-docker-orchestrator-mysql
@@ -309,7 +323,8 @@ jobs:
       lanes: '2'
     secrets: inherit
   vscode-tutorial-pipelines-test:
-    if: github.event.pull_request.draft == false
+    if: github.repository == 'zenml-io/zenml' && github.event.pull_request.draft ==
+      false
     needs: run-slow-ci-label-is-set
     uses: $/.github/workflows/vscode-tutorial-pipelines-test.yml
     secrets: inherit

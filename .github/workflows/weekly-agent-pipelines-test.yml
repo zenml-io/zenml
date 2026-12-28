@@ -13,6 +13,7 @@ env:
   ZENML_ANALYTICS_OPT_IN: false
 jobs:
   test-agent-examples:
+    if: github.repository == 'zenml-io/zenml'
     runs-on: ubuntu-latest
     env:
       # Ensure examples run with OpenAI credentials and consistent env behaviour
@@ -72,7 +73,7 @@ jobs:
           STEPS_RUN_EXAMPLES_OUTPUTS_FAIL_LIST: ${{ steps.run_examples.outputs.fail_list }}
   notify-discord:
     needs: test-agent-examples
-    if: ${{ failure() }}
+    if: ${{ failure() && github.repository == 'zenml-io/zenml' }}
     runs-on: ubuntu-latest
     steps:
       - name: Download results artifact
