@@ -17,7 +17,7 @@ import asyncio
 import hashlib
 import hmac
 import json
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 from unittest.mock import AsyncMock, Mock
 from uuid import UUID, uuid4
 
@@ -72,6 +72,7 @@ class ProWorkspace:
         self.sign_in_answer: Optional[Dict[str, Any]] = None
         self.status_answer: Any = None
         self.calls: List[Tuple[str, str, Any]] = []
+        self._stores: List[SqlZenStore] = []
         self.store = self.new_process()
 
     def claim(
@@ -118,12 +119,21 @@ class ProWorkspace:
     def new_process(self) -> SqlZenStore:
         """Make a new server process on the database the active one."""
         store = SqlZenStore(
-            config=self.database, skip_default_registrations=True
+            config=self.database,
+            skip_migrations=True,
+            skip_default_registrations=True,
         )
+        self._stores.append(store)
         self.monkeypatch.setattr(zen_server_utils, "_zen_store", store)
         self.monkeypatch.setattr(zen_server_utils, "_server_config", None)
         self.monkeypatch.setattr(cloud_utils, "_cloud_connection", None)
         return store
+
+    def close(self) -> None:
+        """Dispose all SQLAlchemy engines opened for this workspace."""
+        for store in self._stores:
+            store.engine.dispose()
+        self._stores.clear()
 
     def start(self) -> SqlZenStore:
         """Run the real start-up of a new server process, until it serves."""
@@ -135,7 +145,7 @@ class ProWorkspace:
 @pytest.fixture
 def workspace(
     clean_client: Client, monkeypatch: pytest.MonkeyPatch
-) -> ProWorkspace:
+) -> Iterator[ProWorkspace]:
     """A Pro workspace whose server is deployed without an organization.
 
     Only the server's HTTP calls and its start-up steps unrelated to ZenML
@@ -160,7 +170,10 @@ def workspace(
         if name.startswith(("initialize_", "register_", "start_event_loop")):
             stub = AsyncMock() if asyncio.iscoroutinefunction(step) else Mock()
             monkeypatch.setattr(zen_server_api, name, stub)
-    return workspace
+    try:
+        yield workspace
+    finally:
+        workspace.close()
 
 
 def sign_in() -> None:

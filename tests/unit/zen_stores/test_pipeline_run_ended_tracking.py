@@ -23,7 +23,7 @@ from zenml import pipeline, step
 from zenml.analytics.enums import AnalyticsEvent
 from zenml.client import Client
 from zenml.enums import ExecutionStatus
-from zenml.models import PipelineRunUpdate, StepRunUpdate
+from zenml.models import PipelineRunResponse, PipelineRunUpdate, StepRunUpdate
 from zenml.utils.time_utils import utc_now
 from zenml.zen_stores import sql_zen_store
 from zenml.zen_stores.schemas import PipelineRunSchema
@@ -119,15 +119,28 @@ def _reset_run(
         session.commit()
 
 
+@pytest.fixture(scope="module")
+def single_step_run(module_clean_client: Client) -> PipelineRunResponse:
+    """Execute single_step_pipeline once per module for status transitions."""
+    return single_step_pipeline()
+
+
+@pytest.fixture(scope="module")
+def two_step_run(module_clean_client: Client) -> PipelineRunResponse:
+    """Execute two_step_pipeline once per module for cache and replay cases."""
+    return two_step_pipeline.with_options(enable_cache=True)()
+
+
 def test_run_ended_is_sent_only_when_the_run_ends(
-    clean_client: Client,
+    module_clean_client: Client,
+    single_step_run: PipelineRunResponse,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Updates of an already finished run don't send the event again."""
-    run = single_step_pipeline()
-    _reset_run(clean_client, run.id)
+    run = single_step_run
+    _reset_run(module_clean_client, run.id)
     events = _record_run_ended_events(monkeypatch)
-    store = clean_client.zen_store
+    store = module_clean_client.zen_store
 
     store.update_run(
         run.id, PipelineRunUpdate(status=ExecutionStatus.COMPLETED)
@@ -143,7 +156,7 @@ def test_run_ended_is_sent_only_when_the_run_ends(
     store.update_run(
         run.id, PipelineRunUpdate(status=ExecutionStatus.COMPLETED)
     )
-    step_run = clean_client.get_pipeline_run(run.id).steps["noop_step"]
+    step_run = module_clean_client.get_pipeline_run(run.id).steps["noop_step"]
     store.update_run_step(
         step_run_id=step_run.id,
         step_run_update=StepRunUpdate(end_time=utc_now()),
@@ -153,14 +166,15 @@ def test_run_ended_is_sent_only_when_the_run_ends(
 
 
 def test_run_ended_is_sent_once_when_the_run_fails(
-    clean_client: Client,
+    module_clean_client: Client,
+    single_step_run: PipelineRunResponse,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Publishing the failed status again doesn't send the event again."""
-    run = single_step_pipeline()
-    _reset_run(clean_client, run.id)
+    run = single_step_run
+    _reset_run(module_clean_client, run.id)
     events = _record_run_ended_events(monkeypatch)
-    store = clean_client.zen_store
+    store = module_clean_client.zen_store
 
     store.update_run(run.id, PipelineRunUpdate(status=ExecutionStatus.FAILED))
     store.update_run(run.id, PipelineRunUpdate(status=ExecutionStatus.FAILED))
@@ -170,14 +184,15 @@ def test_run_ended_is_sent_once_when_the_run_fails(
 
 
 def test_run_ended_is_sent_when_a_failed_run_stops_being_in_progress(
-    clean_client: Client,
+    module_clean_client: Client,
+    single_step_run: PipelineRunResponse,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A run that failed while other steps still ran ends once they stop."""
-    run = single_step_pipeline()
-    _reset_run(clean_client, run.id, status=ExecutionStatus.FAILED)
+    run = single_step_run
+    _reset_run(module_clean_client, run.id, status=ExecutionStatus.FAILED)
     events = _record_run_ended_events(monkeypatch)
-    store = clean_client.zen_store
+    store = module_clean_client.zen_store
 
     store.update_run(run.id, PipelineRunUpdate(status=ExecutionStatus.FAILED))
     store.update_run(run.id, PipelineRunUpdate(status=ExecutionStatus.FAILED))
@@ -191,24 +206,24 @@ def test_run_ended_is_sent_when_a_failed_run_stops_being_in_progress(
     "step_status", [ExecutionStatus.CACHED, ExecutionStatus.SKIPPED]
 )
 def test_run_ended_is_sent_once_for_runs_without_executed_steps(
-    clean_client: Client,
+    module_clean_client: Client,
+    two_step_run: PipelineRunResponse,
     monkeypatch: pytest.MonkeyPatch,
     step_status: ExecutionStatus,
 ) -> None:
     """A run whose steps are all cached or skipped sends the event once."""
     cached = step_status == ExecutionStatus.CACHED
     run_pipeline = two_step_pipeline.with_options(enable_cache=cached)
-    original_run = run_pipeline()
     events = _record_run_ended_events(monkeypatch)
 
     if cached:
         run = run_pipeline()
     else:
         run = run_pipeline.replay(
-            pipeline_run=original_run.id, skip_successful_steps=True
+            pipeline_run=two_step_run.id, skip_successful_steps=True
         )
 
-    run = clean_client.get_pipeline_run(run.id)
+    run = module_clean_client.get_pipeline_run(run.id)
     assert len(run.steps) == 2
     assert {step.status for step in run.steps.values()} == {step_status}
     assert run.status == ExecutionStatus.COMPLETED
@@ -216,7 +231,7 @@ def test_run_ended_is_sent_once_for_runs_without_executed_steps(
     assert events[0]["pipeline_run_id"] == run.id
     assert events[0]["status"] == ExecutionStatus.COMPLETED
 
-    clean_client.zen_store.update_run(
+    module_clean_client.zen_store.update_run(
         run.id, PipelineRunUpdate(status=ExecutionStatus.COMPLETED)
     )
 

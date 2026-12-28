@@ -15,11 +15,11 @@
 import contextlib
 import uuid
 from contextlib import ExitStack as does_not_raise
-from datetime import datetime
-from time import sleep
-from typing import Any, Dict, Generator
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, Generator, Optional
 
 import jwt
+import jwt.api_jwt
 import pytest
 
 from zenml.constants import DEFAULT_ZENML_JWT_TOKEN_LEEWAY
@@ -85,19 +85,31 @@ def test_encode_decode_works():
     assert decoded_token.claims["baz"] == "qux"
 
 
-def test_token_expiration():
+def test_token_expiration(monkeypatch: pytest.MonkeyPatch) -> None:
     """Test that tokens expire after the specified time."""
     token = JWTToken(
         user_id=uuid.uuid4(),
     )
 
-    expires = datetime.utcnow()
+    expires = datetime.now(timezone.utc)
     encoded_token = token.encode(expires=expires)
+    current_time = expires + timedelta(
+        seconds=DEFAULT_ZENML_JWT_TOKEN_LEEWAY - 1
+    )
+
+    class _FixedDateTime(datetime):
+        @classmethod
+        def now(cls, tz: Optional[Any] = None) -> datetime:
+            return current_time if tz else current_time.replace(tzinfo=None)
+
+    monkeypatch.setattr(jwt.api_jwt, "datetime", _FixedDateTime)
     with does_not_raise():
         JWTToken.decode_token(encoded_token)
 
-    # Wait for the token to expire, including the leeway
-    sleep(DEFAULT_ZENML_JWT_TOKEN_LEEWAY + 1)
+    # Advance past the token expiry, including the leeway
+    current_time = expires + timedelta(
+        seconds=DEFAULT_ZENML_JWT_TOKEN_LEEWAY + 1
+    )
 
     with pytest.raises(AuthorizationException):
         JWTToken.decode_token(encoded_token)
