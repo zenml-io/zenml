@@ -599,9 +599,15 @@ class StepRunner:
             )
 
         if data_type in (None, Any) or is_union(get_origin(data_type)):
-            # Entrypoint function does not define a specific type for the input,
-            # we use the datatype of the stored artifact
-            data_type = source_utils.load(artifact.data_type)
+            # Entrypoint function does not define a specific type for the input
+            if artifact.chunk_index is not None:
+                # The stored datatype is the one of the whole collection.
+                # Converting an item to it would change the item, for example
+                # `list("cat")`, so we accept items of any type.
+                data_type = object
+            else:
+                # We use the datatype of the stored artifact
+                data_type = source_utils.load(artifact.data_type)
 
         from zenml.orchestrators.utils import (
             register_artifact_store_filesystem,
