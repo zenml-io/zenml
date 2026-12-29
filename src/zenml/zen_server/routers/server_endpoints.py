@@ -206,9 +206,7 @@ if server_config().external_server_id is None:
         """
         if not server_config().rbac_enabled:
             will_update_admin_properties = bool(
-                settings_update.model_dump(
-                    exclude_none=True, exclude={"onboarding_state"}
-                )
+                settings_update.model_dump(exclude_none=True)
             )
 
             if not auth_context.user.is_admin and will_update_admin_properties:

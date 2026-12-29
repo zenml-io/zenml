@@ -12,8 +12,9 @@
 #  or implied. See the License for the specific language governing
 #  permissions and limitations under the License.
 """The 'analytics' module of ZenML."""
+
 from contextvars import ContextVar
-from typing import Any, Dict, Optional, TYPE_CHECKING, Union
+from typing import TYPE_CHECKING, Any, Dict, Optional, Union
 from uuid import UUID
 
 from zenml.enums import SourceContextTypes
@@ -26,9 +27,7 @@ source_context: ContextVar[SourceContextTypes] = ContextVar(
 )
 
 
-def identify(  # type: ignore[return]
-    metadata: Optional[Dict[str, Any]] = None
-) -> bool:
+def identify(metadata: Optional[Dict[str, Any]] = None) -> bool:
     """Attach metadata to user directly.
 
     Args:
@@ -45,8 +44,10 @@ def identify(  # type: ignore[return]
     with AnalyticsContext() as analytics:
         return analytics.identify(traits=metadata)
 
+    return False
 
-def alias(user_id: UUID, previous_id: UUID) -> bool:  # type: ignore[return]
+
+def alias(user_id: UUID, previous_id: UUID) -> bool:
     """Alias user IDs.
 
     Args:
@@ -61,8 +62,10 @@ def alias(user_id: UUID, previous_id: UUID) -> bool:  # type: ignore[return]
     with AnalyticsContext() as analytics:
         return analytics.alias(user_id=user_id, previous_id=previous_id)
 
+    return False
 
-def group(  # type: ignore[return]
+
+def group(
     group_id: UUID,
     group_metadata: Optional[Dict[str, Any]] = None,
 ) -> bool:
@@ -80,8 +83,10 @@ def group(  # type: ignore[return]
     with AnalyticsContext() as analytics:
         return analytics.group(group_id=group_id, traits=group_metadata)
 
+    return False
 
-def track(  # type: ignore[return]
+
+def track(
     event: "Union[AnalyticsEvent, str]",
     metadata: Optional[Dict[str, Any]] = None,
 ) -> bool:
@@ -105,3 +110,5 @@ def track(  # type: ignore[return]
 
     with AnalyticsContext() as analytics:
         return analytics.track(event=event, properties=metadata)
+
+    return False
