@@ -32,7 +32,8 @@ permissions:
   contents: read  # reading repo contents if needed
 jobs:
   create-snack-issue:
-    if: github.event.label.name == 'snack-it' || github.event_name == 'workflow_dispatch'
+    if: github.repository == 'zenml-io/zenml' && (github.event.label.name == 'snack-it'
+      || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     steps:
       - name: Check if snack-it label is present

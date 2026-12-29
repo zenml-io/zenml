@@ -13,8 +13,8 @@ jobs:
   notify:
     runs-on: ubuntu-latest
     # Only trigger for non-prerelease, non-draft releases (auto) or manual dispatch
-    if: github.event_name == 'workflow_dispatch' || (!github.event.release.prerelease
-      && !github.event.release.draft)
+    if: github.repository == 'zenml-io/zenml' && (github.event_name == 'workflow_dispatch'
+      || (!github.event.release.prerelease && !github.event.release.draft))
     steps:
       - name: Get release info
         id: release_info

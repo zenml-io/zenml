@@ -16,6 +16,7 @@ env:
   GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 jobs:
   create-release-branch:
+    if: github.repository == 'zenml-io/zenml'
     runs-on: ubuntu-latest
     steps:
       # Configure Git
@@ -38,6 +39,7 @@ jobs:
         env:
           GITHUB_EVENT_INPUTS_NEW_VERSION: ${{ github.event.inputs.new_version }}
   add-docs-warning-header:
+    if: github.repository == 'zenml-io/zenml'
     runs-on: ubuntu-latest
     steps:
       # Configure Git
@@ -60,6 +62,7 @@ jobs:
         env:
           GITHUB_EVENT_INPUTS_LATEST_VERSION: ${{ github.event.inputs.latest_version }}
   add-new-version-to-migration-tests:
+    if: github.repository == 'zenml-io/zenml'
     runs-on: ubuntu-latest
     steps:
       # Configure Git
@@ -90,6 +93,7 @@ jobs:
           GITHUB_EVENT_INPUTS_LATEST_VERSION: ${{ github.event.inputs.latest_version }}
           GITHUB_EVENT_INPUTS_NEW_VERSION: ${{ github.event.inputs.new_version }}
   add-legacy-docs-version:
+    if: github.repository == 'zenml-io/zenml'
     runs-on: ubuntu-latest
     steps:
       # Configure Git

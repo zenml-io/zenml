@@ -301,6 +301,9 @@ jobs:
           SHARD_COUNT: ${{ strategy.job-total }}
           SHARD: ${{ matrix.shard }}
           TEST_LANES: ${{ inputs.lanes }}
+          # The security mirror skips the example pipelines: heavy, flaky, and
+          # rarely relevant to a security fix. The public repo runs them.
+          PYTEST_ADDOPTS: ${{ github.repository == 'zenml-io/zenml-security' && '--ignore=tests/integration/examples' || '' }}
       - name: Setup tmate session after tests
         if: ${{ inputs.enable_tmate == 'always' || (inputs.enable_tmate == 'on-failure' && failure()) }}
         uses: mxschmitt/action-tmate@35b54afac29c97fb54faba5b513f8fbd1882f113  # v3.24

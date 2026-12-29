@@ -41,6 +41,7 @@ jobs:
           OLD_VERSION=$(echo "$LATEST_RELEASE" | jq -r .tag)
           echo "old_version=$OLD_VERSION" >> $GITHUB_OUTPUT
   prepare-changes:
+    if: github.repository == 'zenml-io/zenml'
     needs: fetch-versions
     runs-on: ubuntu-latest
     steps:
@@ -130,6 +131,7 @@ jobs:
         env:
           NEEDS_FETCH_VERSIONS_OUTPUTS_NEW_VERSION: ${{ needs.fetch-versions.outputs.new_version }}
   build-test-images:
+    if: github.repository == 'zenml-io/zenml'
     runs-on: ubuntu-latest
     needs: [fetch-versions, prepare-changes]
     permissions:
@@ -164,6 +166,7 @@ jobs:
         env:
           NEEDS_FETCH_VERSIONS_OUTPUTS_NEW_VERSION: ${{ needs.fetch-versions.outputs.new_version }}
   setup-prep-release-tenant:
+    if: github.repository == 'zenml-io/zenml'
     needs: [fetch-versions, build-test-images]
     env:
       ZENML_STORE_URL: ${{ secrets.RELEASE_TENANT_URL }}
@@ -191,6 +194,7 @@ jobs:
           ZENML_NEW_VERSION: ${{ needs.fetch-versions.outputs.new_version }}
         run: python scripts/redeploy-release-prep-tenant.py
   run_quickstart_pipelines:
+    if: github.repository == 'zenml-io/zenml'
     needs: [fetch-versions, setup-prep-release-tenant]
     runs-on: ubuntu-latest
     env:
