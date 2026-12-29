@@ -19,7 +19,7 @@ import asyncio
 import inspect
 import re
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, TypeVar
@@ -30,7 +30,7 @@ import pydantic_core
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 
 from zenml_mcp.cache import SingleFlightCache
-from zenml_mcp.call import Sensitive
+from zenml_mcp.call import Sensitive, ZenMLCall
 from zenml_mcp.client import (
     ZenMLBadRequest,
     ZenMLNotFound,
@@ -139,6 +139,7 @@ def read_tool(
     title: str | None,
     *,
     description: str | None = None,
+    meta: dict[str, Any] | None = None,
     needs_server: bool = True,
 ) -> Callable[..., Any]:
     """Register a read tool.
@@ -149,6 +150,7 @@ def read_tool(
         tools: Where the tool is registered.
         title: Its title.
         description: Replaces its docstring.
+        meta: Optional tool `_meta`, such as app-only visibility.
         needs_server: Whether it reads ZenML.
 
     Returns:
@@ -158,6 +160,7 @@ def read_tool(
     return tools.tool(
         description=description,
         annotations=annotations,
+        meta=meta,
         needs_server=needs_server,
     )
 
@@ -210,6 +213,98 @@ class ServerInfo:
     dashboard_url: str
     workspace: str | None
     organization: str | None
+    explicit_dashboard_url: str | None = None
+
+
+_VERSION_PARTS_RE = re.compile(r"^v?(\d+(?:\.\d+)*)")
+
+
+def version_at_least(version: str | None, minimum: tuple[int, ...]) -> bool:
+    """Whether a ZenML server version string is at least `minimum`.
+
+    Args:
+        version: Version string from `/api/v1/info`, e.g. `"0.100.0"`.
+        minimum: Minimum required numeric version tuple, e.g. `(0, 100, 0)`.
+
+    Returns:
+        True when `version` parses to at least `minimum`, else False.
+    """
+    if not version or not isinstance(version, str):
+        return False
+    match = _VERSION_PARTS_RE.match(version.strip())
+    if not match:
+        return False
+    parts = tuple(int(part) for part in match.group(1).split("."))
+    width = max(len(parts), len(minimum))
+    padded = parts + (0,) * (width - len(parts))
+    required = minimum + (0,) * (width - len(minimum))
+    return padded >= required
+
+
+def _http_origin_url(value: str | None) -> str | None:
+    """Return `value` stripped when it is an http(s) URL, else None.
+
+    Args:
+        value: Candidate URL string.
+
+    Returns:
+        Normalized http(s) URL without a trailing slash, or None.
+    """
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip().rstrip("/")
+    if cleaned.startswith(("http://", "https://")) and len(cleaned) > 8:
+        return cleaned
+    return None
+
+
+def app_context(
+    call: ZenMLCall,
+    info: ServerInfo | None,
+    *,
+    features: Mapping[str, bool] | None = None,
+) -> dict[str, Any]:
+    """Build the shared MCP App capability context envelope.
+
+    Never hardcodes a cloud URL: `dashboard_url` and `brand_url` come only
+    from the connected server's `ServerInfo`, staying `None` on OSS servers
+    that do not expose a dashboard URL.
+
+    Args:
+        call: The active tool call, carrying host read-only and hosting flags.
+        info: Connected server info, or None if unavailable.
+        features: Feature capability flags for the view.
+
+    Returns:
+        Capability envelope dictionary for `structuredContent["context"]`.
+    """
+    is_pro = bool(info.is_pro) if info is not None else False
+    raw_dashboard: str | None = None
+    if info is not None:
+        raw_dashboard = (
+            info.explicit_dashboard_url or info.dashboard_url
+            if info.is_pro
+            else info.explicit_dashboard_url
+        )
+    dashboard_url = _http_origin_url(raw_dashboard)
+    can_write = not call.read_only
+    hosted = bool(
+        call.hosted
+        or call.secret_page is not None
+        or call.deadline is not None
+    )
+    multi_workspace = bool(call.multi_workspace or hosted)
+    return {
+        "is_pro": is_pro,
+        "server_version": info.version if info is not None else None,
+        "features": dict(features) if features is not None else {},
+        "access_level": "read_only" if call.read_only else "read_write",
+        "can_write": can_write,
+        "hosted": hosted,
+        "multi_workspace": multi_workspace,
+        "dashboard_url": dashboard_url,
+        "brand_url": dashboard_url,
+    }
 
 
 # Server facts are the same for every caller, so they key on the server URL.
@@ -245,8 +340,14 @@ async def server_info(client: ZenMLRestClient) -> ServerInfo:
     async def load() -> tuple[ServerInfo, float]:
         info = await client.get("/info", what="Reading ZenML server info")
         meta = info.get("metadata") or {}
+        explicit_dashboard = (
+            info.get("dashboard_url").strip().rstrip("/")
+            if isinstance(info.get("dashboard_url"), str)
+            and info.get("dashboard_url").strip()
+            else None
+        )
         dashboard = (
-            info.get("dashboard_url") or info.get("server_url") or url
+            explicit_dashboard or info.get("server_url") or url
         ).rstrip("/")
         return ServerInfo(
             url=url,
@@ -257,6 +358,7 @@ async def server_info(client: ZenMLRestClient) -> ServerInfo:
             or meta.get("workspace_name"),
             organization=info.get("pro_organization_name")
             or meta.get("organization_name"),
+            explicit_dashboard_url=explicit_dashboard,
         ), _CACHE_TTL_S
 
     return await _server_info.get(

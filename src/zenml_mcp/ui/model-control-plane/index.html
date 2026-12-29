@@ -1,0 +1,1949 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ZenML Model Control Plane</title>
+<link rel="stylesheet" href="../mcp-kit/mcp-kit.css">
+<style>
+/* ── Model Control Plane ── */
+html, body { margin: 0; }
+html[data-theme="dark"] { color-scheme: dark; }
+html[data-theme="light"] { color-scheme: light; }
+.mcp-app { background: transparent; }
+.mcp-app .mcp-brand-mark--static { cursor: default; }
+
+/* Frame & responsive version rail */
+.mcp-app .mc-shell { display: flex; flex: 1 1 auto; min-width: 0; min-height: 0; }
+.mcp-app .mc-rail { display: none; flex-direction: column; flex: none; width: 224px; border-right: 1px solid var(--border); background: var(--secondary); min-height: 0; overflow-y: auto; }
+.mcp-app .mc-rail__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 40px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--border); flex: none; }
+.mcp-app .mc-rail__title { font-size: var(--text-label); line-height: var(--leading-label); font-weight: 500; color: var(--muted-foreground-text); }
+.mcp-app .mc-rail__list { display: flex; flex-direction: column; gap: 2px; padding: 8px; }
+.mcp-app .mc-rail__item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; border: 0; border-radius: 6px; background: transparent; color: var(--foreground); text-align: left; cursor: pointer; transition: background-color var(--motion-feedback) ease-out; }
+@media (hover: hover) { .mcp-app .mc-rail__item:hover { background: var(--accent); } }
+.mcp-app .mc-rail__item[aria-current="true"] { background: var(--accent); box-shadow: inset 2px 0 0 var(--mcp-sel); }
+.mcp-app .mc-rail__item:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.mcp-app .mc-rail__text { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; }
+.mcp-app .mc-rail__name { font-family: var(--font-mono); font-size: var(--text-label-mono); line-height: var(--leading-label); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-app .mc-rail__sub { font-size: var(--text-micro); line-height: var(--leading-micro); color: var(--tertiary-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-app .mc-rail-toggle { display: none; }
+@container mcp (min-width: 1120px) {
+  .mcp-app .mc-rail[data-open="true"] { display: flex; }
+  .mcp-app .mc-rail-toggle { display: inline-flex; }
+}
+
+/* Main content container */
+.mcp-app .mc-view { container: mc-view / inline-size; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.mcp-app .mc-notices { display: flex; flex-direction: column; gap: 8px; }
+.mcp-app .mc-search { width: 200px; }
+.mcp-app .mcp-host-frame[data-size="fullscreen"] .mc-search { width: 240px; }
+
+/* Pickers bar: model + version + stage control */
+.mcp-app .mc-pickers { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; width: 100%; min-width: 0; }
+.mcp-app .mc-pickers__left { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; flex: 1 1 auto; min-width: 0; }
+.mcp-app .mc-pickers__right { display: flex; align-items: center; gap: 6px; flex: none; margin-left: auto; }
+.mcp-app .mc-model-menu { width: 280px; max-width: calc(100cqw - 32px); }
+.mcp-app .mc-version-menu { width: 260px; max-width: calc(100cqw - 32px); }
+.mcp-app .mc-stage-menu { width: 212px; }
+.mcp-app .mc-picker-model .mcp-select-trigger { max-width: 260px; }
+.mcp-app .mc-picker-version .mcp-select-trigger { max-width: 200px; }
+
+/* Stage & service status pills */
+.mcp-app .mc-stage-pill { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 22px; padding: 0 8px; border-radius: 999px; background: var(--muted); color: var(--keycap); font-size: var(--text-label); line-height: var(--leading-label); font-weight: 500; white-space: nowrap; }
+.mcp-app .mc-stage-pill__dot { width: 6px; height: 6px; border-radius: 999px; background: var(--tertiary-foreground); flex: none; }
+.mcp-app .mc-stage-pill[data-stage="production"] { background: var(--success-muted); color: var(--success-text); }
+.mcp-app .mc-stage-pill[data-stage="production"] .mc-stage-pill__dot { background: var(--status-mark-success); }
+.mcp-app .mc-stage-pill[data-stage="staging"] { background: var(--warning-muted); color: var(--warning-text); }
+.mcp-app .mc-stage-pill[data-stage="staging"] .mc-stage-pill__dot { background: var(--warning); }
+.mcp-app .mc-stage-pill[data-stage="archived"] { background: var(--muted); color: var(--muted-foreground-text); }
+
+.mcp-app .mc-svc-pill { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 22px; padding: 0 8px; border-radius: 999px; background: var(--muted); color: var(--muted-foreground-text); font-size: var(--text-label); line-height: var(--leading-label); font-weight: 500; white-space: nowrap; }
+.mcp-app .mc-svc-pill__dot { width: 6px; height: 6px; border-radius: 999px; background: var(--tertiary-foreground); flex: none; }
+.mcp-app .mc-svc-pill[data-state="active"] { background: var(--success-muted); color: var(--success-text); }
+.mcp-app .mc-svc-pill[data-state="active"] .mc-svc-pill__dot { background: var(--status-mark-success); }
+.mcp-app .mc-svc-pill[data-state="error"] { background: var(--destructive-muted); color: var(--destructive-text); }
+.mcp-app .mc-svc-pill[data-state="error"] .mc-svc-pill__dot { background: var(--status-mark-failed); }
+.mcp-app .mc-svc-pill[data-state="pending_startup"],
+.mcp-app .mc-svc-pill[data-state="pending_shutdown"] { background: var(--warning-muted); color: var(--warning-text); }
+.mcp-app .mc-svc-pill[data-state="pending_startup"] .mc-svc-pill__dot,
+.mcp-app .mc-svc-pill[data-state="pending_shutdown"] .mc-svc-pill__dot { background: var(--warning); }
+.mcp-app .mcp-table-cell > :is(.mc-stage-pill, .mc-svc-pill),
+.mcp-app .mcp-fact-row__value > :is(.mc-stage-pill, .mc-svc-pill) { flex: none; overflow: visible; text-overflow: clip; }
+
+/* Stage promotion confirmation panel */
+.mcp-app .mc-confirm { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--secondary); animation: mcp-fade-in var(--motion-feedback) ease-out; }
+.mcp-app .mc-confirm[data-replace="true"] { border-color: var(--warning-border); background: var(--warning-muted); }
+.mcp-app .mc-confirm__head { display: flex; align-items: flex-start; gap: 8px; }
+.mcp-app .mc-confirm__head > .mcp-icon { margin-top: 2px; color: var(--warning-text); }
+.mcp-app .mc-confirm__title { font-size: var(--text-body); line-height: var(--leading-body); font-weight: 500; color: var(--foreground); }
+.mcp-app .mc-confirm__desc { font-size: var(--text-label); line-height: var(--leading-label); color: var(--muted-foreground-text); }
+.mcp-app .mc-confirm__check { display: flex; align-items: center; gap: 8px; font-size: var(--text-label); line-height: var(--leading-label); color: var(--foreground); cursor: pointer; }
+.mcp-app .mc-confirm__check input { margin: 0; accent-color: var(--primary); }
+.mcp-app .mc-confirm__actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* Read-only pill */
+.mcp-app .mc-readonly-tag { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--secondary); color: var(--muted-foreground-text); font-size: var(--text-label); line-height: var(--leading-label); font-weight: 500; }
+.mcp-app .mc-readonly-tag > .mcp-icon { width: 12px; height: 12px; color: var(--tertiary-foreground); }
+
+/* Overview: description, facts, metric grid, history */
+.mcp-app .mc-description { color: var(--secondary-foreground); font-size: var(--text-body); line-height: var(--leading-body); white-space: pre-wrap; }
+.mcp-app .mc-card { border: 1px solid var(--border); border-radius: 8px; background: var(--card); padding: 14px 16px; }
+.mcp-app .mc-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.mcp-app .mc-inline-deps { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.mcp-app .mc-inline-dep { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.mcp-app .mc-fact-row-label-wide { --label-width: 136px; }
+
+/* Metric summary cards */
+.mcp-app .mc-metrics { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; }
+.mcp-app .mc-metric { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); min-width: 0; }
+.mcp-app .mc-metric__key { font-family: var(--font-mono); font-size: var(--text-label-mono); line-height: var(--leading-label); color: var(--tertiary-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-app .mc-metric__row { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.mcp-app .mc-metric__val { font-family: var(--font-mono); font-size: 15px; line-height: var(--leading-title); font-weight: 500; color: var(--foreground); font-variant-numeric: tabular-nums; font-size-adjust: none; font-variant-ligatures: none; }
+.mcp-app .mc-metric__delta { font-family: var(--font-mono); font-size: var(--text-label-mono); line-height: var(--leading-label); font-weight: 500; font-variant-numeric: tabular-nums; padding: 1px 5px; border-radius: 4px; background: var(--muted); color: var(--keycap); font-size-adjust: none; font-variant-ligatures: none; }
+.mcp-app .mc-metric__delta[data-sign="zero"] { color: var(--muted-foreground-text); }
+.mcp-app .mc-metric__note { font-size: var(--text-micro); line-height: var(--leading-micro); color: var(--tertiary-foreground); font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Unified Version History */
+.mcp-app .mc-history { border: 1px solid var(--border); border-radius: 8px; background: var(--card); overflow: clip; }
+.mcp-app .mc-history__list { list-style: none; margin: 0; padding: 0; }
+.mcp-app .mc-history__row { display: flex; align-items: center; gap: 12px; min-height: 40px; padding: 8px 14px; border-bottom: 1px solid var(--divider); font-size: var(--text-label); line-height: var(--leading-label); }
+.mcp-app .mc-history__row:last-child { border-bottom: 0; }
+.mcp-app .mc-history__time { flex: none; width: 96px; color: var(--tertiary-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mcp-app .mc-history__body { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; flex: 1 1 auto; min-width: 0; color: var(--foreground); }
+.mcp-app .mc-history__muted { color: var(--muted-foreground-text); }
+.mcp-app .mc-history__commit { font-family: var(--font-mono); font-size: var(--text-label-mono); color: var(--tertiary-foreground); }
+.mcp-app .mc-history__more { width: 100%; justify-content: flex-start; border-radius: 0; border-top: 1px solid var(--divider); height: 36px; padding: 0 14px; color: var(--primary-text); font-size: var(--text-label); }
+
+/* Tables */
+.mcp-app .mc-table[data-table="artifacts-grouped"] { --mcp-cols: 36px minmax(180px, 1fr) 110px 96px 80px; }
+.mcp-app .mc-table[data-table="artifacts-flat"] { --mcp-cols: minmax(160px, 1fr) 76px 104px minmax(140px, 1fr) 128px; }
+.mcp-app .mc-table[data-table="runs"] { --mcp-cols: 44px minmax(160px, 1fr) 92px 108px 80px 44px; }
+.mcp-app .mc-table[data-table="deployments"] { --mcp-cols: minmax(150px, 1fr) 136px 104px minmax(150px, 1fr) 88px; }
+.mcp-app .mc-table[data-table="metadata"] { --mcp-cols: minmax(140px, 220px) minmax(140px, 1fr); }
+.mcp-app .mc-table[data-table="metadata-diff"] { --mcp-cols: minmax(120px, 185px) 96px minmax(110px, 1fr) minmax(110px, 1fr); }
+.mcp-app .mc-table[data-table="config-diff"] { --mcp-cols: minmax(110px, 1.15fr) minmax(84px, 1fr) minmax(84px, 1fr); }
+.mcp-app .mc-table[data-table="config-diff"] .mcp-table-header { height: auto; min-height: 36px; }
+.mcp-app .mc-table[data-table="config-diff"] .mcp-table-row { grid-template-rows: minmax(40px, auto); }
+.mcp-app .mc-table[data-table="config-diff"] .mcp-table-cell { align-items: flex-start; padding-top: 8px; padding-bottom: 8px; }
+.mcp-app .mc-table[data-table="config-diff"] .mcp-table-cell > span { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+
+@container mc-view (max-width: 679px) {
+  .mcp-app .mc-table[data-table="artifacts-grouped"] [data-narrow-hide] { display: none; }
+  .mcp-app .mc-table[data-table="artifacts-grouped"] { --mcp-cols: 36px minmax(0, 1fr) 96px; }
+  .mcp-app .mc-table[data-table="artifacts-flat"] [data-narrow-hide] { display: none; }
+  .mcp-app .mc-table[data-table="artifacts-flat"] { --mcp-cols: minmax(0, 1fr) 72px 96px; }
+  .mcp-app .mc-table[data-table="runs"] [data-narrow-hide] { display: none; }
+  .mcp-app .mc-table[data-table="runs"] { --mcp-cols: 44px minmax(0, 1fr) 88px 44px; }
+  .mcp-app .mc-table[data-table="deployments"] [data-narrow-hide] { display: none; }
+  .mcp-app .mc-table[data-table="deployments"] { --mcp-cols: minmax(0, 1fr) 134px 76px; }
+  .mcp-app .mc-table[data-table="metadata-diff"] [data-narrow-hide] { display: none; }
+  .mcp-app .mc-table[data-table="metadata-diff"] { --mcp-cols: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); }
+}
+
+.mcp-app .mc-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.mcp-app .mc-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-label); line-height: var(--leading-label); color: var(--muted-foreground-text); cursor: pointer; }
+.mcp-app .mc-toggle input { margin: 0; accent-color: var(--primary); }
+.mcp-app .mc-muted { color: var(--muted-foreground-text); }
+.mcp-app .mc-sub-list { display: flex; flex-direction: column; gap: 8px; }
+.mcp-app .mc-sub-item { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--secondary); }
+.mcp-app .mc-sub-item__top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mcp-app .mc-sub-item__uri { display: flex; align-items: center; gap: 4px; min-width: 0; color: var(--tertiary-foreground); }
+
+/* Deployment Lineage chain in drawer */
+.mcp-app .mc-lineage { display: flex; flex-direction: column; gap: 8px; }
+.mcp-app .mc-lineage__step { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--secondary); min-width: 0; }
+.mcp-app .mc-lineage__label { font-size: var(--text-micro); line-height: var(--leading-micro); text-transform: uppercase; letter-spacing: 0.03em; color: var(--tertiary-foreground); }
+.mcp-app .mc-lineage__val { font-family: var(--font-mono); font-size: var(--text-label-mono); line-height: var(--leading-label); font-weight: 500; color: var(--foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-app .mc-lineage__meta { font-size: var(--text-label); line-height: var(--leading-label); color: var(--muted-foreground-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-app .mc-lineage__arrow { display: flex; justify-content: center; color: var(--faint-foreground); }
+.mcp-app .mc-lineage__arrow .mcp-icon { transform: rotate(90deg); }
+
+/* Config diff & metadata diff tints */
+.mcp-app .mc-diff-prev { color: var(--muted-foreground-text); background: var(--diff-del); padding: 1px 4px; border-radius: 3px; font-family: var(--font-mono); font-size: var(--text-label-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-app .mc-diff-curr { color: var(--foreground); background: var(--diff-add); padding: 1px 4px; border-radius: 3px; font-family: var(--font-mono); font-size: var(--text-label-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-app .mc-diff-same { color: var(--muted-foreground-text); font-family: var(--font-mono); font-size: var(--text-label-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-app .mc-meta-val { font-family: var(--font-mono); font-size: var(--text-label-mono); line-height: var(--leading-label); color: var(--foreground); white-space: pre-wrap; overflow-wrap: anywhere; }
+.mcp-app .mc-cell-url { display: flex; align-items: center; gap: 4px; min-width: 0; width: 100%; }
+
+/* State slots & skeleton */
+.mcp-app .mc-slot { display: flex; align-items: center; justify-content: center; min-height: 280px; }
+.mcp-app .mc-skeleton { display: flex; flex-direction: column; gap: 14px; }
+.mcp-app .mc-skeleton .mcp-skeleton[data-variant="block"] { width: 100%; }
+.mcp-app .mc-drawer-pad { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+</style>
+</head>
+<body>
+<div class="mcp-app" data-mcp-app data-brand="zenml" id="app">
+  <div class="mcp-host-frame" data-size="inline" id="frame">
+    <div class="mcp-host-frame__app">
+      <header class="mcp-host-frame__top-bar">
+        <span id="brand-slot"></span>
+        <div class="mcp-host-frame__actions" id="top-actions">
+          <button class="mcp-icon-button" type="button" data-act="open-dashboard" id="open-dash" aria-label="Open in dashboard" hidden></button>
+          <button class="mcp-icon-button" type="button" data-act="discuss" id="discuss-btn" aria-label="Discuss in chat" hidden></button>
+          <button class="mcp-icon-button" type="button" data-role="refresh" data-act="refresh" id="refresh" aria-label="Refresh"></button>
+          <button class="mcp-icon-button" type="button" data-act="display-mode" id="display-mode" aria-label="Fullscreen" hidden></button>
+        </div>
+      </header>
+      <nav class="mcp-tabs" data-variant="page" aria-label="Model Control Plane sections" id="tabs"></nav>
+      <div class="mcp-host-frame__body">
+        <div class="mc-shell">
+          <aside class="mc-rail" id="rail" aria-label="Model versions" data-open="true"></aside>
+          <main class="mcp-host-frame__content" id="main" role="tabpanel">
+            <div class="mc-notices" id="notice" hidden></div>
+            <div class="mc-view" id="view"></div>
+          </main>
+        </div>
+        <aside class="mcp-drawer" data-variant="panel" id="drawer" role="dialog" aria-labelledby="drawer-title" hidden></aside>
+      </div>
+    </div>
+  </div>
+  <div class="sr-only" role="status" aria-live="polite" data-mcp-live></div>
+</div>
+<script src="../mcp-kit/mcp-kit.js"></script>
+<script type="module">
+/* {{EXT_APPS}} */
+const K = window.MCPKit;
+const PARAMS = new URLSearchParams(globalThis.location?.search ?? "");
+const DEMO = window.parent === window && PARAMS.get("demo") === "1";
+
+const $ = (id) => document.getElementById(id);
+const esc = (v) => K.esc(v ?? "");
+const shortId = (id) => (id ? String(id).slice(0, 8) : "—");
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const validUuid = (v) => (typeof v === "string" && UUID_RE.test(v.trim()) ? v.trim() : null);
+
+function parseTime(value) {
+  if (!value) return null;
+  let text = String(value);
+  if (!/[zZ]$|[+-]\d\d:?\d\d$/.test(text)) text += "Z";
+  const t = Date.parse(text);
+  return Number.isFinite(t) ? t : null;
+}
+function fmtDate(value) {
+  const t = parseTime(value);
+  if (t == null) return "—";
+  return new Date(t).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).replace(",", "");
+}
+function fmtShortDate(value) {
+  const t = parseTime(value);
+  if (t == null) return "—";
+  return new Date(t).toLocaleString("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+}
+function timeAgo(value) {
+  const t = parseTime(value);
+  if (t == null) return "—";
+  const s = Math.round((Date.now() - t) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 86400)}d ago`;
+}
+function fmtDur(seconds) {
+  if (seconds == null || !Number.isFinite(Number(seconds))) return null;
+  const s = Math.max(0, Number(seconds));
+  if (s < 1) return `${Math.round(s * 1000)}ms`;
+  if (s < 10) return `${s.toFixed(1)}s`;
+  if (s < 60) return `${Math.floor(s)}s`;
+  const m = Math.floor(s / 60), r = Math.floor(s % 60);
+  if (m < 60) return r ? `${m}m ${r}s` : `${m}m`;
+  const h = Math.floor(m / 60), mm = m % 60;
+  return mm ? `${h}h ${mm}m` : `${h}h`;
+}
+function fmtNum(n) {
+  if (n == null || !Number.isFinite(Number(n))) return "—";
+  const num = Number(n);
+  if (Number.isInteger(num)) return String(num);
+  return String(Number(num.toFixed(4)));
+}
+function fmtDelta(d) {
+  if (d == null || !Number.isFinite(Number(d))) return null;
+  const num = Number(d);
+  if (Math.abs(num) < 1e-9) return { text: "0", sign: "zero" };
+  return { text: `${num > 0 ? "+" : ""}${fmtNum(num)}`, sign: num > 0 ? "pos" : "neg" };
+}
+function stageLabel(stage) {
+  return { production: "Production", staging: "Staging", archived: "Archived" }[stage] ?? "No stage";
+}
+function svcStateLabel(state) {
+  if (!state) return "Unknown";
+  const words = String(state).replace(/_/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+const STATUS_MARK = {
+  completed: "completed", failed: "failed", running: "running", resuming: "running",
+  initializing: "initializing", provisioning: "initializing", queued: "queued",
+  retrying: "paused", paused: "paused", stopped: "stopped", cancelled: "stopped",
+  skipped: "skipped", cached: "cached",
+};
+const statusMarkOf = (s) => STATUS_MARK[String(s ?? "").toLowerCase()] ?? "unknown";
+const statusLabel = (s) => (s ? String(s).replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase()) : "Unknown");
+function artifactKind(type) {
+  const t = String(type ?? "").toLowerCase();
+  if (t.includes("model")) return "model";
+  if (t.includes("data")) return "data";
+  if (t.includes("schema")) return "schema";
+  if (t.includes("analysis")) return "analysis";
+  if (t.includes("stat")) return "statistics";
+  if (t.includes("service")) return "service";
+  return t ? "other" : "unknown";
+}
+function artifactVerLabel(v) {
+  if (!v) return "";
+  return /^\d+$/.test(String(v)) ? `v${v}` : String(v);
+}
+function runDisplay(run) {
+  if (!run) return "A run";
+  if (run.permission_denied) return "Restricted run";
+  const pipe = run.pipeline?.name;
+  if (pipe && run.index != null) return `${pipe} #${String(run.index).padStart(4, "0")}`;
+  return run.name || shortId(run.id);
+}
+const matches = (q, ...vals) => !q || vals.some((v) => String(v ?? "").toLowerCase().includes(q));
+const missing = (text = "—") => `<span class="mcp-missing">${esc(text)}</span>`;
+const val = (text) => (text == null || text === "" || text === "—" ? missing() : esc(text));
+
+// ===================================================================
+// MCP Apps host bridge
+// ===================================================================
+class ToolError extends Error {
+  constructor(kind, message) { super(message); this.kind = kind; }
+}
+
+const app = DEMO ? null : new App({ name: "ZenML Model Control Plane", version: "1.0.0" }, { availableDisplayModes: ["inline", "fullscreen"] }, { autoResize: false });
+
+let openedIn = {};
+let inputSeen = false;
+let markInputSeen = () => {};
+const inputArrived = new Promise((resolve) => { markInputSeen = resolve; });
+function waitForInput(ms) {
+  let timer;
+  return Promise.race([inputArrived, new Promise((resolve) => { timer = setTimeout(resolve, ms); })])
+    .finally(() => clearTimeout(timer));
+}
+/** Forward only `workspace` from the opening call into every subsequent tool call. */
+function withWorkspace(args) {
+  const payload = { ...args };
+  if (openedIn.workspace != null) payload.workspace = openedIn.workspace;
+  return payload;
+}
+async function callOpenedIn(name, args, { retryable = true } = {}) {
+  const sentWorkspace = openedIn.workspace;
+  const result = await app.callServerTool({ name, arguments: withWorkspace(args) });
+  // Only retry idempotent reads when refused before `workspace` arrived; never replay writes.
+  if (retryable && result?.isError && sentWorkspace == null) {
+    if (!inputSeen) await waitForInput(3000);
+    if (openedIn.workspace != null && sentWorkspace !== openedIn.workspace) {
+      return callOpenedIn(name, args, { retryable: false });
+    }
+  }
+  return result;
+}
+function parseToolResult(result) {
+  if (!result) return null;
+  const structured = result.structuredContent ?? result.structured_content;
+  if (structured != null) return structured;
+  if (Array.isArray(result.content)) {
+    for (const part of result.content) {
+      if (part?.type === "text") {
+        try { return JSON.parse(part.text); } catch { return part.text; }
+      }
+    }
+  }
+  return null;
+}
+async function callTool(name, args = {}, { retryable = true } = {}) {
+  if (DEMO) return demoCall(name, args);
+  let timer;
+  try {
+    const result = await Promise.race([
+      callOpenedIn(name, args, { retryable }),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new ToolError("timeout", "ZenML took too long to answer. Try Refresh.")), 45000);
+      }),
+    ]);
+    const data = parseToolResult(result);
+    if (data && typeof data === "object" && data.error && typeof data.error === "object") {
+      throw new ToolError(String(data.error.kind ?? "error"), String(data.error.message ?? "The tool call failed."));
+    }
+    if (result?.isError) {
+      throw new ToolError("error", typeof data === "string" && data ? data : "The tool call failed.");
+    }
+    return data;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function openLink(url) {
+  return K.openLink(url, DEMO ? null : (u) => app.openLink({ url: u }));
+}
+
+// ===================================================================
+// State
+// ===================================================================
+const DEFAULT_CONTEXT = {
+  is_pro: false, server_version: null,
+  features: { model_lineage: false, stage_transitions: false, grouped_artifacts: false, deployment_lineage: false, deployment_config_diff: false },
+  access_level: "read_only", can_write: false, hosted: false, multi_workspace: false,
+  dashboard_url: null, brand_url: null,
+};
+
+const state = {
+  tab: "overview",
+  query: "",
+  searchOpen: false,
+  loading: false,
+  loaded: false,
+  error: null,
+  context: { ...DEFAULT_CONTEXT },
+  data: null,
+  selectedModel: null,
+  selectedVersion: null,
+  userPicked: false,
+  railOpen: true,
+  historyExpanded: false,
+  showHiddenArtifacts: false,
+  openArtifactGroups: new Set(),
+  metaMode: "all",          // "all" | "diff"
+  drawer: null,             // { id, name, showUnchanged }
+  sections: new Map(),      // collapsible drawer sections
+  confirmStage: null,       // { targetStage, holder, checked, pending, error }
+  stageBanner: null,        // { tone, text }
+  displayMode: "inline",
+  fullscreenAvailable: DEMO,
+  canMessage: DEMO,
+};
+
+const deploymentCache = new Map(); // deployment_id -> { status, data, error }
+let loadSeq = 0;
+let drawerSeq = 0;
+let drawerClosing = false;
+let sizer = null;
+let busySaid = null;
+function sayBusy(text) { busySaid = text; K.announce(text); }
+function doneBusy(text) { if (busySaid === text) { busySaid = null; K.announce(""); } }
+
+const containerWidth = () => {
+  const w = $("app")?.clientWidth;
+  return w && w > 0 ? w : Number(window.innerWidth);
+};
+const isWide = () => containerWidth() >= 1120;
+const isFullscreen = () => state.displayMode === "fullscreen" || isWide();
+const { morph, copyText } = K;
+
+const LISTBOX_TRIGGER = 'data-morph-keep="role aria-expanded data-state aria-controls aria-haspopup aria-activedescendant"';
+const LISTBOX_MENU = 'data-morph-keep="hidden data-state style"';
+const SELECT_WRAP = 'data-morph-keep="data-side"';
+const OPTION = 'data-morph-keep="data-highlighted"';
+
+function copyBtn(value, label) {
+  return `<button class="mcp-icon-button mcp-copy-button" type="button" data-size="xs" data-act="copy" data-copy="${esc(value)}" aria-label="${esc(label)}" data-morph-keep="data-copied data-orig-html" data-morph-skip>${K.icon("copy", 12)}</button>`;
+}
+function banner(kind, title, { body = "", action = "", icon } = {}) {
+  const role = kind === "error" ? "alert" : "status";
+  const glyph = icon ?? (kind === "error" ? "circle-alert" : "box");
+  return `<div class="mcp-state-banner" data-state="${kind}" role="${role}"><div class="mcp-state-banner__media">${K.icon(glyph, 20)}</div><p class="mcp-state-banner__title">${esc(title)}</p>${body ? `<p class="mcp-state-banner__body">${body}</p>` : ""}${action ? `<div class="mcp-state-banner__action">${action}</div>` : ""}</div>`;
+}
+const tryAgain = (act) => `<button class="mcp-button" type="button" data-variant="outline" data-size="sm" data-act="${act}">${K.icon("refresh-cw", 12)}<span class="mcp-button__label">Try again</span></button>`;
+const fact = (label, value, { mono = false, wrap = false, wide = false } = {}) => `<div class="mcp-fact-row${wide ? " mc-fact-row-label-wide" : ""}"${wrap ? " data-wrap" : ""}><dt class="mcp-fact-row__label">${esc(label)}</dt><dd class="mcp-fact-row__value"${mono ? " data-mono" : ""}>${value}</dd></div>`;
+const stagePill = (stage) => `<span class="mc-stage-pill" data-stage="${esc(stage ?? "none")}" title="${esc(stageLabel(stage))}"><span class="mc-stage-pill__dot" aria-hidden="true"></span>${esc(stageLabel(stage))}</span>`;
+const svcPill = (st) => `<span class="mc-svc-pill" data-state="${esc(st ?? "unknown")}" title="${esc(svcStateLabel(st))}"><span class="mc-svc-pill__dot" aria-hidden="true"></span>${esc(svcStateLabel(st))}</span>`;
+/** Pin Production, then Staging, then remaining newest versions (shared by rail & picker). */
+function orderedVersions(versions) {
+  const list = Array.isArray(versions) ? versions : [];
+  const pinned = [];
+  const rest = [];
+  for (const v of list) {
+    if (v.stage === "production" || v.stage === "staging") pinned.push(v);
+    else rest.push(v);
+  }
+  pinned.sort((a, b) => (a.stage === "production" ? -1 : 1) - (b.stage === "production" ? -1 : 1));
+  return [...pinned, ...rest];
+}
+function newestVersionId(versions) {
+  const list = Array.isArray(versions) ? versions : [];
+  if (!list.length) return null;
+  let best = list[0];
+  for (const v of list) {
+    if ((v.number ?? -1) > (best.number ?? -1)) best = v;
+  }
+  return best?.id ?? null;
+}
+const cellAttrs = (col) => `${col.edge ? ` data-edge="${col.edge}"` : ""}${col.narrow ? " data-narrow-hide" : ""}`;
+const cell = (col, html, extra = "") => `<div class="mcp-table-cell" role="cell"${cellAttrs(col)}${extra}>${html}</div>`;
+const tableHead = (cols) => `<div class="mcp-table-header" role="row">${cols.map((c) => `<div class="mcp-table-cell" role="columnheader" data-header${cellAttrs(c)}>${c.h ? esc(c.h) : `<span class="sr-only">${esc(c.sr)}</span>`}</div>`).join("")}</div>`;
+const table = (kind, label, cols, rows, attrs = "") => `<div class="mcp-table mc-table" data-table="${kind}" role="table" aria-label="${esc(label)}"${attrs}>${tableHead(cols)}${rows}</div>`;
+const emptyTable = (text) => `<div class="mcp-table"><div class="mcp-table-empty">${esc(text)}</div></div>`;
+
+// ===================================================================
+// Rendering
+// ===================================================================
+const TABS = ["overview", "artifacts", "runs", "deployments", "metadata"];
+
+function render() {
+  const frame = $("frame");
+  $("app").dataset.displayMode = state.displayMode;
+  frame.setAttribute("data-size", isFullscreen() ? "fullscreen" : "inline");
+  frame.toggleAttribute("data-panel-open", Boolean(state.drawer) || drawerClosing);
+
+  renderBrandAndChrome();
+  const tabs = $("tabs");
+  tabs.toggleAttribute("data-search-open", state.searchOpen);
+  morph(tabs, tabsHtml());
+  $("main").setAttribute("aria-labelledby", `tab-${state.tab}`);
+
+  const rail = $("rail");
+  const hasVersions = Boolean(state.data?.versions?.length);
+  rail.setAttribute("data-open", String(state.railOpen && hasVersions));
+  morph(rail, hasVersions ? railHtml() : "");
+
+  const notice = noticeHtml();
+  $("notice").hidden = !notice;
+  morph($("notice"), notice);
+  morph($("view"), viewHtml());
+  if (!drawerClosing) renderDrawer();
+  bindPickers();
+  sizer?.report();
+}
+
+function renderBrandAndChrome() {
+  const ctx = state.context ?? DEFAULT_CONTEXT;
+  const brandUrl = K.httpUrl(ctx.brand_url);
+  const label = ctx.is_pro ? "ZenML Pro" : "ZenML";
+  const brandMarkup = brandUrl
+    ? `<a class="mcp-brand-mark" data-variant="lockup" data-brand="zenml" id="lockup" href="${esc(brandUrl)}" aria-label="${esc(label)}">${K.brand("zenml", "lockup")}</a>`
+    : `<span class="mcp-brand-mark mcp-brand-mark--static" data-variant="lockup" data-brand="zenml" id="lockup" aria-label="${esc(label)}">${K.brand("zenml", "lockup")}</span>`;
+  morph($("brand-slot"), brandMarkup);
+
+  const dashUrl = K.httpUrl(state.data?.version?.dashboard_url ?? null);
+  const openDash = $("open-dash");
+  openDash.hidden = !dashUrl;
+  if (dashUrl) {
+    openDash.dataset.url = dashUrl;
+    morph(openDash, K.icon("external-link", 14));
+  }
+
+  const discussBtn = $("discuss-btn");
+  const hasVersionId = Boolean(validUuid(state.data?.version?.id));
+  discussBtn.hidden = !(state.canMessage && hasVersionId);
+  if (!discussBtn.hidden) morph(discussBtn, K.icon("message-square", 14));
+
+  const busy = state.loading || [...deploymentCache.values()].some((e) => e.status === "loading");
+  $("refresh").setAttribute("aria-busy", String(busy));
+  $("main").setAttribute("aria-busy", String(state.loading && Boolean(state.data)));
+
+  const mode = $("display-mode");
+  mode.hidden = !state.fullscreenAvailable;
+  const full = state.displayMode === "fullscreen";
+  mode.setAttribute("aria-label", full ? "Exit fullscreen" : "Fullscreen");
+  morph(mode, K.icon(full ? "minimize-2" : "maximize-2", 14));
+}
+
+function tabsHtml() {
+  const d = state.data;
+  const artCount = d ? (d.artifacts?.mode === "grouped" ? d.artifacts.groups?.length : d.artifacts?.items?.length) : null;
+  const defs = [
+    ["overview", "Overview", null],
+    ["artifacts", "Artifacts", artCount],
+    ["runs", "Runs", d ? (d.runs?.length ?? 0) : null],
+    ["deployments", "Deployments", d ? (d.deployments?.length ?? 0) : null],
+    ["metadata", "Metadata", d ? (d.total_metadata_keys ?? 0) : null],
+  ];
+  const list = defs.map(([id, label, count]) => {
+    const on = state.tab === id;
+    return `<button class="mcp-tabs__tab" type="button" role="tab" id="tab-${id}" data-key="tab-${id}" aria-selected="${on}" aria-controls="main" tabindex="${on ? 0 : -1}" data-act="tab" data-tab="${id}">${label}${count == null ? "" : `<span class="mcp-count-badge">${count}</span>`}</button>`;
+  }).join("");
+  const placeholders = {
+    overview: "Filter history & card",
+    artifacts: "Search artifacts",
+    runs: "Search runs",
+    deployments: "Search deployments",
+    metadata: "Search metadata",
+  };
+  const ph = placeholders[state.tab] ?? "Search";
+  return `<div class="mcp-tabs__list" role="tablist" aria-label="Model Control Plane sections">${list}</div>
+    <div class="mcp-tabs__end"><label class="mcp-search-field mc-search">${K.icon("search", 14)}<input class="mcp-search-field__input" id="q" type="search" placeholder="${esc(ph)}" aria-label="${esc(ph)}" autocomplete="off" value="${esc(state.query)}" /><button class="mcp-search-field__clear" type="button" data-act="clear-search" aria-label="Clear search"${state.query ? "" : " hidden"}>${K.icon("x", 12)}</button></label><button class="mcp-icon-button" type="button" data-role="search" data-act="open-search" aria-label="${esc(ph)}">${K.icon("search", 14)}</button><button class="mcp-icon-button" type="button" data-role="search-close" data-act="close-search" aria-label="Close search">${K.icon("x", 14)}</button></div>`;
+}
+
+function railHtml() {
+  const versions = state.data?.versions ?? [];
+  const activeId = state.data?.version?.id;
+  const newestId = newestVersionId(versions);
+  const ordered = orderedVersions(versions);
+  const rows = ordered.map((v) => {
+    const label = v.name ?? `v${v.number}`;
+    const isLatest = v.id === newestId;
+    const badge = v.stage ? stagePill(v.stage) : (isLatest ? '<span class="mcp-tag">Latest</span>' : "");
+    return `<button type="button" class="mc-rail__item" data-key="rail-${esc(v.id)}" data-act="pick-version" data-id="${esc(v.id)}" title="${esc(label)}" aria-current="${v.id === activeId}">
+      <span class="mc-rail__text"><span class="mc-rail__name">${esc(label)}</span><span class="mc-rail__sub">${v.number != null ? `#${esc(v.number)}` : ""}${v.created ? ` · ${esc(timeAgo(v.created))}` : ""}</span></span>
+      ${badge}
+    </button>`;
+  }).join("");
+  return `<div class="mc-rail__head"><span class="mc-rail__title">Versions</span><span class="mcp-count-badge">${state.data?.versions_total ?? versions.length}</span></div><div class="mc-rail__list" role="list">${rows}</div>`;
+}
+
+function noticeHtml() {
+  const parts = [];
+  if (state.error && state.data) {
+    parts.push(`<div class="mcp-notice" data-tone="destructive" role="alert">${K.icon("circle-alert", 14)}<div class="mcp-notice__body">Couldn't refresh Model Control Plane: ${esc(state.error.message)} Previous data is still shown.</div><div class="mcp-notice__actions"><button class="mcp-button" type="button" data-variant="outline" data-size="xs" data-act="refresh">Try again</button></div></div>`);
+  }
+  if (state.stageBanner) {
+    const tone = state.stageBanner.tone === "error" ? "destructive" : "info";
+    const glyph = state.stageBanner.tone === "error" ? "circle-alert" : "circle-check";
+    parts.push(`<div class="mcp-notice" data-tone="${tone}" data-lines="one" role="${tone === "destructive" ? "alert" : "status"}">${K.icon(glyph, 14)}<div class="mcp-notice__body">${esc(state.stageBanner.text)}</div><div class="mcp-notice__actions"><button class="mcp-icon-button" type="button" data-size="xs" data-act="dismiss-banner" aria-label="Dismiss">${K.icon("x", 12)}</button></div></div>`);
+  }
+  const ctx = state.context;
+  if (state.data && ctx && ctx.server_version && !ctx.features?.model_lineage) {
+    parts.push(`<div class="mcp-notice" data-tone="info" data-lines="one" role="note" data-key="legacy-notice">${K.icon("info", 14)}<div class="mcp-notice__body">ZenML server ${esc(ctx.server_version)} (&lt; 0.100.0): Version History, Deployment Lineage, config diffs, and grouped artifacts are hidden until the server is upgraded.</div></div>`);
+  }
+  return parts.join("");
+}
+
+function skeletonHtml() {
+  const line = (w) => `<span class="mcp-skeleton" style="width:${w}px"></span>`;
+  const block = (h, w) => `<span class="mcp-skeleton" data-variant="block" style="--h:${h}px${w ? `;width:${w}px` : ""}"></span>`;
+  return `<div class="mc-skeleton" role="status" aria-busy="true" aria-label="Loading Model Control Plane">
+    <div class="mc-pickers">${block(32, 200)}${block(32, 150)}</div>
+    ${line(340)}${block(120)}${block(96)}
+  </div>`;
+}
+
+function viewHtml() {
+  if (!state.data) {
+    if (state.error && !state.loading) {
+      return `<div class="mc-slot">${banner("error", "Couldn't load the Model Control Plane.", { body: esc(state.error.message), action: tryAgain("refresh") })}</div>`;
+    }
+    return skeletonHtml();
+  }
+  if (!state.data.models?.length) {
+    return `<div class="mc-slot">${banner("empty", "No models registered yet", { body: 'Register a model in a pipeline with <code class="mcp-code-inline">Model(name="...")</code>, then press Refresh.', icon: "box" })}</div>`;
+  }
+  return `${pickersBarHtml()}${confirmStageHtml()}${tabBodyHtml()}`;
+}
+
+function pickersBarHtml() {
+  const d = state.data;
+  const m = d.model;
+  const v = d.version;
+  const models = d.models ?? [];
+  const versions = d.versions ?? [];
+
+  const modelOpts = models.map((item) => `<div class="mcp-select-option" role="option" data-lines="two" data-key="mo-${esc(item.id)}" id="model-opt-${esc(item.id)}" data-id="${esc(item.id)}" aria-selected="${item.id === m?.id}" ${OPTION}>
+    <span class="mcp-select-option__icon">${K.icon("box", 16)}</span>
+    <span class="mcp-select-option__text"><span class="mcp-select-option__label">${esc(item.name)}</span><span class="mcp-select-option__description">${item.latest_version ? `Latest ${esc(item.latest_version)}` : "No versions"}</span></span>
+    <span class="mcp-select-option__check">${K.icon("check", 16)}</span>
+  </div>`).join("");
+
+  const ordered = orderedVersions(versions);
+  const newestId = newestVersionId(versions);
+  const versionOpts = ordered.length ? ordered.map((item) => {
+    const label = item.name ?? `v${item.number}`;
+    const tag = item.stage ? stageLabel(item.stage) : (item.id === newestId ? "Latest" : "");
+    return `<div class="mcp-select-option" role="option" data-lines="two" data-key="vo-${esc(item.id)}" id="ver-opt-${esc(item.id)}" data-id="${esc(item.id)}" aria-selected="${item.id === v?.id}" ${OPTION}>
+      <span class="mcp-select-option__text"><span class="mcp-select-option__label font-mono">${esc(label)}</span><span class="mcp-select-option__description">${esc([tag, item.created ? timeAgo(item.created) : ""].filter(Boolean).join(" · ") || "No stage")}</span></span>
+      <span class="mcp-select-option__check">${K.icon("check", 16)}</span>
+    </div>`;
+  }).join("") : '<div class="mcp-select-menu__empty">No versions yet.</div>';
+
+  const railToggle = versions.length
+    ? `<button class="mcp-icon-button mc-rail-toggle" type="button" data-variant="outline" data-size="sm" data-act="toggle-rail" aria-pressed="${state.railOpen}" aria-label="${state.railOpen ? "Hide version rail" : "Show version rail"}">${K.icon("panel-left", 14)}</button>`
+    : "";
+
+  const stageControl = v ? stageControlHtml(v) : "";
+
+  return `<div class="mc-pickers" data-key="pickers">
+    <div class="mc-pickers__left">
+      ${railToggle}
+      <div class="mcp-select mc-picker-model" data-float ${SELECT_WRAP}>
+        <button class="mcp-select-trigger" type="button" id="model-trigger" ${LISTBOX_TRIGGER}><span class="sr-only">Model: </span><span class="mcp-select-trigger__value">${esc(m?.name ?? "Choose a model")}</span>${K.icon("chevron-down", 16)}</button>
+        <div class="mcp-select-menu mc-model-menu" role="listbox" id="model-menu" aria-label="Models" hidden ${LISTBOX_MENU}>${modelOpts}</div>
+      </div>
+      <div class="mcp-select mc-picker-version" data-float ${SELECT_WRAP}>
+        <button class="mcp-select-trigger" type="button" id="version-trigger" ${LISTBOX_TRIGGER}><span class="sr-only">Version: </span><span class="mcp-select-trigger__value font-mono">${esc(v ? (v.name ?? `v${v.number}`) : "No versions")}</span>${K.icon("chevron-down", 16)}</button>
+        <div class="mcp-select-menu mc-version-menu" role="listbox" id="version-menu" aria-label="Versions" hidden ${LISTBOX_MENU}>${versionOpts}</div>
+      </div>
+      ${v ? stagePill(v.stage) : ""}
+    </div>
+    <div class="mc-pickers__right">${stageControl}</div>
+  </div>`;
+}
+
+function stageControlHtml(v) {
+  const ctx = state.context ?? DEFAULT_CONTEXT;
+  if (!ctx.can_write) {
+    const tip = ctx.hosted
+      ? "Read-only workspace — stage promotion is disabled by your host."
+      : "Read-only mode — restart ZenML MCP without --read-only to change stages.";
+    return `<span class="mc-readonly-tag" tabindex="0" data-tooltip="${esc(tip)}" aria-label="${esc(tip)}">${K.icon("lock", 12)}Read-only</span>`;
+  }
+  const stages = [
+    ["production", "Promote to Production", "Serve as the active production version"],
+    ["staging", "Move to Staging", "Validate before production"],
+    ["archived", "Archive version", "Retire from active stages"],
+  ];
+  const opts = stages.map(([st, label, desc]) => {
+    const same = v.stage === st;
+    return `<div class="mcp-select-option" role="option" data-lines="two" data-key="st-${st}" id="stage-opt-${st}" data-stage="${st}" aria-selected="${same}" aria-disabled="${same}" ${OPTION}>
+      <span class="mcp-select-option__text"><span class="mcp-select-option__label">${esc(label)}</span><span class="mcp-select-option__description">${esc(same ? "Current stage" : desc)}</span></span>
+      <span class="mcp-select-option__check">${K.icon("check", 16)}</span>
+    </div>`;
+  }).join("");
+  return `<div class="mcp-select" data-float data-align="end" ${SELECT_WRAP}>
+    <button class="mcp-button" type="button" data-variant="outline" data-size="sm" id="stage-trigger" ${LISTBOX_TRIGGER}>${K.icon("arrow-up", 12)}<span class="mcp-button__label">Change stage</span>${K.icon("chevron-down", 12)}</button>
+    <div class="mcp-select-menu mc-stage-menu" role="listbox" id="stage-menu" aria-label="Change stage" hidden ${LISTBOX_MENU}>${opts}</div>
+  </div>`;
+}
+
+function confirmStageHtml() {
+  const c = state.confirmStage;
+  if (!c) return "";
+  const replacing = Boolean(c.holderId && c.targetStage !== "archived");
+  const verb = c.targetStage === "archived" ? "Archive" : c.targetStage === "production" ? "Promote" : "Move";
+  const targetLabel = stageLabel(c.targetStage);
+  const title = replacing
+    ? `Replace ${c.holderName} in ${targetLabel} with ${c.versionName}?`
+    : `${verb} ${c.modelName} ${c.versionName} to ${targetLabel}?`;
+  const desc = replacing
+    ? `Version ${c.holderName} currently holds ${targetLabel}. Confirming will archive ${c.holderName} and move ${c.versionName} to ${targetLabel}.`
+    : c.targetStage === "archived"
+      ? `Version ${c.versionName} will be moved to Archived.`
+      : `No other version holds ${targetLabel}. Version ${c.versionName} will become ${targetLabel}.`;
+  const busy = c.pending || state.loading;
+  const needCheck = replacing && !c.checked;
+  const btnLabel = c.pending
+    ? "Updating stage…"
+    : replacing
+      ? `Replace ${c.holderName} & promote`
+      : `Confirm ${targetLabel}`;
+  return `<section class="mc-confirm" data-replace="${replacing}" role="alertdialog" aria-labelledby="confirm-stage-title" aria-describedby="confirm-stage-desc" data-key="confirm-stage">
+    <div class="mc-confirm__head">
+      ${K.icon(replacing ? "triangle-alert" : "info", 16)}
+      <div>
+        <div class="mc-confirm__title" id="confirm-stage-title">${esc(title)}</div>
+        <div class="mc-confirm__desc" id="confirm-stage-desc">${esc(desc)}</div>
+      </div>
+    </div>
+    ${replacing ? `<label class="mc-confirm__check"><input type="checkbox" id="confirm-replace-check" data-act="toggle-confirm-check"${c.checked ? " checked" : ""}${busy ? " disabled" : ""} /><span>I understand <span class="mcp-mono">${esc(c.holderName)}</span> will be archived.</span></label>` : ""}
+    ${c.error ? `<div class="mcp-notice" data-tone="destructive" data-lines="one" role="alert">${K.icon("circle-alert", 14)}<div class="mcp-notice__body">${esc(c.error)}</div></div>` : ""}
+    <div class="mc-confirm__actions">
+      <button class="mcp-button" type="button" data-variant="primary" data-size="sm" data-act="confirm-stage" id="confirm-stage-btn"${needCheck || busy ? " disabled" : ""}>${esc(btnLabel)}</button>
+      <button class="mcp-button" type="button" data-variant="ghost" data-size="sm" data-act="cancel-stage"${c.pending ? " disabled" : ""}>Cancel</button>
+    </div>
+  </section>`;
+}
+
+function tabBodyHtml() {
+  if (!state.data?.version) {
+    return `<div class="mc-slot">${banner("empty", "This model has no versions yet", { body: "Run a pipeline that logs this model to create version 1.", icon: "box" })}</div>`;
+  }
+  switch (state.tab) {
+    case "artifacts": return artifactsPane();
+    case "runs": return runsPane();
+    case "deployments": return deploymentsPane();
+    case "metadata": return metadataPane();
+    default: return overviewPane();
+  }
+}
+
+// ----- 1. Overview -------------------------------------------------
+function overviewPane() {
+  const d = state.data;
+  const m = d.model;
+  const v = d.version;
+  const deps = d.deployments ?? [];
+  const q = state.query.trim().toLowerCase();
+
+  const depErr = d.section_errors?.deployments;
+  const deploymentsVal = depErr
+    ? `<span class="mcp-status-text" data-tone="destructive">Unavailable (${esc(depErr)})</span>`
+    : deps.length
+      ? `<span class="mc-inline-deps">${deps.slice(0, 3).map((s) => `<span class="mc-inline-dep"><button type="button" class="mcp-link" data-font="mono" data-act="open-deployment" data-id="${esc(s.id)}">${esc(s.name)}</button>${svcPill(s.state)}</span>`).join("")}${deps.length > 3 ? `<button type="button" class="mcp-link text-label" data-act="tab" data-tab="deployments">+${deps.length - 3} more</button>` : ""}</span>`
+      : '<span class="mc-muted">Not deployed</span>';
+
+  const renderTags = (tags) => (tags?.length
+    ? `<span class="mc-tags">${tags.map((t) => `<span class="mcp-tag">${esc(t)}</span>`).join("")}</span>`
+    : missing("None"));
+
+  // PR #1227: hide "In production" pointer when already viewing the production version.
+  const prodRow = d.is_production
+    ? ""
+    : fact("In production", d.production_version
+      ? `<button type="button" class="mcp-link" data-font="mono" data-act="pick-version" data-id="${esc(d.production_version.id)}">${esc(d.production_version.name)}</button>`
+      : missing("None"), { wide: true });
+
+  const cardFields = [
+    ["Audience", m.audience],
+    ["Use cases", m.use_cases],
+    ["Limitations", m.limitations],
+    ["Trade-offs", m.trade_offs],
+    ["Ethics", m.ethics],
+    ["License", m.license],
+  ].filter(([label, text]) => text && matches(q, label, text));
+
+  const propsCard = `<section class="mc-card" aria-label="Model version properties">
+    <dl class="mcp-facts">
+      ${fact("Stage", `<span class="mcp-mono">${esc(v.name ?? `v${v.number}`)}</span>${stagePill(v.stage)}`, { wrap: true, wide: true })}
+      ${prodRow}
+      ${fact("Deployments", deploymentsVal, { wrap: true, wide: true })}
+      ${fact("Model tags", renderTags(m.tags), { wrap: true, wide: true })}
+      ${fact("Version tags", renderTags(v.tags), { wrap: true, wide: true })}
+      ${fact("Created", val(fmtDate(v.created)), { wide: true })}
+      ${fact("Updated", val(fmtDate(v.updated)), { wide: true })}
+      ${v.description ? fact("Version notes", esc(v.description), { wrap: true, wide: true }) : ""}
+      ${fact("Author", v.author?.display_name ? esc(v.author.display_name) : missing(), { wide: true })}
+      ${cardFields.map(([label, text]) => fact(label, esc(text), { wrap: true, wide: true })).join("")}
+    </dl>
+  </section>`;
+
+  const metricsHtml = metricsSummaryHtml(d, q);
+  const historyHtml = historySectionHtml(d, q);
+
+  return `<div class="mcp-sections">
+    ${m.description ? `<p class="mc-description">${esc(m.description)}</p>` : ""}
+    ${propsCard}
+    ${metricsHtml}
+    ${historyHtml}
+  </div>`;
+}
+
+function metricsSummaryHtml(d, q) {
+  const list = (d.metrics ?? []).filter((item) => matches(q, item.key, item.value));
+  if (!list.length) return "";
+  const prodName = d.production_version?.name;
+  const cards = list.map((item) => {
+    const delta = !d.is_production ? fmtDelta(item.delta) : null;
+    const note = !d.is_production && item.production_value != null && prodName
+      ? `${fmtNum(item.production_value)} in ${prodName}`
+      : "";
+    return `<div class="mc-metric" data-key="m-${esc(item.key)}">
+      <span class="mc-metric__key" title="${esc(item.key)}">${esc(item.key)}</span>
+      <div class="mc-metric__row">
+        <span class="mc-metric__val">${esc(fmtNum(item.value))}</span>
+        ${delta ? `<span class="mc-metric__delta" data-sign="${delta.sign}">${esc(delta.text)}</span>` : ""}
+      </div>
+      ${note ? `<span class="mc-metric__note">${esc(note)}</span>` : ""}
+    </div>`;
+  }).join("");
+  const total = d.total_metadata_keys ?? list.length;
+  return `<section class="mcp-section" aria-labelledby="h-metrics">
+    <div class="mcp-section-head">
+      <h2 class="mcp-section-head__title" id="h-metrics">Metrics</h2>
+      ${!d.is_production && prodName ? `<span class="mcp-tag">vs ${esc(prodName)} (production)</span>` : ""}
+      <div class="mcp-section-head__trailing"><button type="button" class="mcp-link text-label" data-act="tab" data-tab="metadata">All ${total} ${total === 1 ? "key" : "keys"}</button></div>
+    </div>
+    <div class="mc-metrics">${cards}</div>
+  </section>`;
+}
+
+function historySectionHtml(d, q) {
+  const feats = state.context?.features ?? {};
+  if (!feats.stage_transitions && !feats.model_lineage) return "";
+  const all = (d.history ?? []).filter((row) => matches(q, row.kind, row.to_stage, row.from_stage, row.actor?.display_name, row.deployment?.name, row.artifact?.name, row.run?.name, row.replaced_version?.name, row.replaced_by_version?.name));
+  if (!all.length) return "";
+  const shown = state.historyExpanded ? all : all.slice(0, 5);
+  const hidden = all.length - shown.length;
+
+  const verLink = (ref) => ref?.id
+    ? `<button type="button" class="mcp-link" data-font="mono" data-act="pick-version" data-id="${esc(ref.id)}">${esc(ref.name || shortId(ref.id))}</button>`
+    : `<span class="mcp-mono">${esc(ref?.name ?? "another version")}</span>`;
+  const runNode = (run) => {
+    if (!run) return '<span class="mc-history__muted">A run</span>';
+    if (run.permission_denied) return '<span class="mc-history__muted">A restricted run</span>';
+    const url = K.httpUrl(run.dashboard_url);
+    const label = runDisplay(run);
+    return url
+      ? `<a class="mcp-link" data-font="mono" href="${esc(url)}">${esc(label)}</a>`
+      : `<span class="mcp-mono">${esc(label)}</span>`;
+  };
+  const commitTag = (run) => (run?.commit ? `<span class="mc-history__commit">commit ${esc(String(run.commit).slice(0, 7))}</span>` : "");
+
+  const rowsHtml = shown.map((row) => {
+    let body = "";
+    let trailing = "";
+    if (row.kind === "stage") {
+      const actor = esc(row.actor?.display_name || "Someone");
+      if (row.to_stage === "archived" && row.replaced_by_version) {
+        body = `<span>${actor}</span><span class="mc-history__muted">replaced it in ${esc(stageLabel(row.from_stage))} with</span>${verLink(row.replaced_by_version)}`;
+      } else if (row.to_stage === "production" || row.to_stage === "staging") {
+        const action = row.from_stage === "production" ? "moved it to" : "promoted it to";
+        body = `<span>${actor}</span><span class="mc-history__muted">${action}</span>${stagePill(row.to_stage)}${row.replaced_version ? `<span class="mc-history__muted">replacing</span>${verLink(row.replaced_version)}` : ""}`;
+      } else if (row.to_stage === "archived") {
+        body = `<span>${actor}</span><span class="mc-history__muted">archived it</span>`;
+      } else {
+        body = `<span>${actor}</span><span class="mc-history__muted">removed it from ${esc(stageLabel(row.from_stage))}</span>`;
+      }
+    } else if (row.kind === "deployed") {
+      const dep = row.deployment ?? {};
+      body = `${row.run ? `${runNode(row.run)}<span class="mc-history__muted">deployed it to</span>` : '<span class="mc-history__muted">Deployed to</span>'}<button type="button" class="mcp-link" data-font="mono" data-act="open-deployment" data-id="${esc(dep.id)}">${esc(dep.name || shortId(dep.id))}</button>`;
+      if (["active", "error", "pending_startup", "pending_shutdown"].includes(dep.state)) {
+        trailing = svcPill(dep.state);
+      }
+    } else if (row.kind === "produced") {
+      const art = row.artifact ?? {};
+      const artLabel = `${art.name || "artifact"} ${artifactVerLabel(art.version)}`.trim();
+      body = `${runNode(row.run)}<span class="mc-history__muted">produced</span><button type="button" class="mcp-link" data-font="mono" data-act="open-artifact" data-name="${esc(art.name || "")}">${esc(artLabel)}</button>${commitTag(row.run)}`;
+    } else {
+      body = `${runNode(row.run)}<span class="mc-history__muted">created this version</span>${commitTag(row.run)}`;
+    }
+    return `<li class="mc-history__row" data-key="${esc(row.key)}">
+      <span class="mc-history__time" title="${esc(fmtDate(row.time))}">${row.time ? esc(fmtShortDate(row.time)) : missing()}</span>
+      <span class="mc-history__body">${body}</span>
+      ${trailing}
+    </li>`;
+  }).join("");
+
+  return `<section class="mcp-section" aria-labelledby="h-history">
+    <div class="mcp-section-head">
+      <h2 class="mcp-section-head__title" id="h-history">Version History</h2>
+      <span class="mcp-count-badge">${all.length}</span>
+    </div>
+    <div class="mc-history">
+      <ul class="mc-history__list">${rowsHtml}</ul>
+      ${hidden > 0 ? `<button type="button" class="mcp-button mc-history__more" data-variant="ghost" data-act="expand-history">Show ${hidden} more</button>` : ""}
+    </div>
+  </section>`;
+}
+
+// ----- 2. Artifacts ------------------------------------------------
+const ART_GROUP_COLS = [
+  { sr: "Expand" },
+  { h: "Artifact", edge: "start" },
+  { h: "Type", narrow: true },
+  { h: "Latest" },
+  { h: "Versions", edge: "end", narrow: true },
+];
+const ART_FLAT_COLS = [
+  { h: "Artifact", edge: "start" },
+  { h: "Version" },
+  { h: "Type" },
+  { h: "URI", narrow: true },
+  { h: "Producer", edge: "end", narrow: true },
+];
+
+function artifactMark(type) {
+  const kind = artifactKind(type);
+  return `<span class="mcp-artifact-type-mark" data-type="${kind}">${K.icon(K.artifactGlyph(kind), 12)}</span>`;
+}
+
+function artifactsPane() {
+  const art = state.data?.artifacts ?? { mode: "flat", groups: [], items: [] };
+  const q = state.query.trim().toLowerCase();
+  if (art.mode === "grouped" && state.context?.features?.grouped_artifacts) {
+    const allGroups = art.groups ?? [];
+    const hasAuto = allGroups.some((g) => g.has_custom_name === false);
+    const visible = allGroups
+      .filter((g) => state.showHiddenArtifacts || g.has_custom_name !== false)
+      .filter((g) => matches(q, g.name, g.type, g.latest_version, ...(g.versions ?? []).flatMap((x) => [x.uri, x.data_type, x.version])));
+    const toolbar = hasAuto
+      ? `<div class="mc-toolbar"><label class="mc-toggle"><input type="checkbox" data-act="toggle-hidden-artifacts"${state.showHiddenArtifacts ? " checked" : ""} /><span>Show auto-named artifacts</span></label></div>`
+      : "";
+    if (!allGroups.length) return emptyTable("No artifacts are linked to this model version.");
+    if (!visible.length) return `${toolbar}${emptyTable("No artifacts match that filter.")}`;
+    const rows = visible.map((g, idx) => {
+      const gid = g.id || g.name || String(idx);
+      const open = state.openArtifactGroups.has(gid);
+      const subItems = (g.versions ?? []).map((item) => {
+        const deps = (item.deployed_to ?? []).map((dep) => `<button type="button" class="mcp-tag" data-interactive data-act="open-deployment" data-id="${esc(dep.id)}">${K.icon("server", 12)}${esc(dep.name)}</button>`).join("");
+        const prodRun = item.producer_run ? runDisplay(item.producer_run) : (item.producer_step_run_id ? `step ${shortId(item.producer_step_run_id)}` : null);
+        return `<div class="mc-sub-item">
+          <div class="mc-sub-item__top">
+            <span class="mcp-chip">${esc(artifactVerLabel(item.version) || "—")}</span>
+            ${item.data_type ? `<span class="mcp-tag">${esc(item.data_type)}</span>` : ""}
+            ${prodRun ? `<span class="mc-muted text-label">by <span class="mcp-mono">${esc(prodRun)}</span></span>` : ""}
+            ${deps ? `<span class="mc-tags">${deps}</span>` : ""}
+          </div>
+          ${item.uri ? `<div class="mc-sub-item__uri"><span class="text-label-mono truncate" title="${esc(item.uri)}">${esc(item.uri)}</span>${copyBtn(item.uri, "Copy artifact URI")}</div>` : ""}
+        </div>`;
+      }).join("");
+      return `<div class="mcp-table-row" role="row" data-key="ag-${esc(gid)}" data-artifact-group="${esc(gid)}" aria-expanded="${open}"${idx === visible.length - 1 ? " data-last" : ""}>
+        <div class="mcp-table-row__lane" role="cell"><button class="mcp-table-row__chevron" type="button" data-act="toggle-group" data-id="${esc(gid)}" aria-expanded="${open}" aria-controls="agd-${esc(gid)}" aria-label="${esc(`${g.name} versions`)}">${K.icon("chevron-right", 16)}</button></div>
+        ${cell(ART_GROUP_COLS[1], `${artifactMark(g.type)}<span class="truncate font-mono text-body-mono">${esc(g.name)}</span>`, " data-lead")}
+        ${cell(ART_GROUP_COLS[2], g.type ? `<span class="mcp-tag">${esc(g.type)}</span>` : missing())}
+        ${cell(ART_GROUP_COLS[3], g.latest_version ? `<span class="mcp-chip">${esc(artifactVerLabel(g.latest_version))}</span>` : missing())}
+        ${cell(ART_GROUP_COLS[4], `<span class="mcp-count-badge">${g.version_count ?? g.versions?.length ?? 0}</span>`)}
+        <div class="mcp-table-row__detail" role="cell" id="agd-${esc(gid)}"><div class="mcp-table-row__detail-body">${subItems ? `<div class="mc-sub-list">${subItems}</div>` : '<p class="mcp-empty-note">No version records loaded for this group.</p>'}</div></div>
+      </div>`;
+    }).join("");
+    return `${toolbar}${table("artifacts-grouped", "Grouped artifacts", ART_GROUP_COLS, rows, " data-expandable")}`;
+  }
+
+  // Flat fallback (< 0.100.0)
+  const items = (art.items ?? []).filter((x) => matches(q, x.artifact, x.type, x.data_type, x.uri, x.version));
+  if (!art.items?.length) return emptyTable("No artifacts are linked to this model version.");
+  if (!items.length) return emptyTable("No artifacts match that search.");
+  const rows = items.map((x, idx) => {
+    const prod = x.producer_run ? runDisplay(x.producer_run) : (x.producer_step_run_id ? shortId(x.producer_step_run_id) : null);
+    return `<div class="mcp-table-row" role="row" data-key="af-${esc(x.id || idx)}"${idx === items.length - 1 ? " data-last" : ""}>
+      ${cell(ART_FLAT_COLS[0], `${artifactMark(x.type)}<span class="truncate font-mono text-body-mono">${esc(x.artifact || shortId(x.id))}</span>`, " data-lead")}
+      ${cell(ART_FLAT_COLS[1], x.version ? `<span class="mcp-chip">${esc(artifactVerLabel(x.version))}</span>` : missing())}
+      ${cell(ART_FLAT_COLS[2], x.type ? `<span class="mcp-tag">${esc(x.type)}</span>` : missing())}
+      ${cell(ART_FLAT_COLS[3], x.uri ? `<span class="mc-cell-url"><span class="text-label-mono truncate" title="${esc(x.uri)}">${esc(x.uri)}</span>${copyBtn(x.uri, "Copy artifact URI")}</span>` : missing())}
+      ${cell(ART_FLAT_COLS[4], prod ? `<span class="text-label-mono truncate">${esc(prod)}</span>` : missing())}
+    </div>`;
+  }).join("");
+  return table("artifacts-flat", "Artifacts", ART_FLAT_COLS, rows);
+}
+
+// ----- 3. Runs -----------------------------------------------------
+const RUN_COLS = [
+  { sr: "Status", edge: "start" },
+  { h: "Run" },
+  { h: "Commit", narrow: true },
+  { h: "Started" },
+  { h: "Duration", narrow: true },
+  { sr: "Dashboard", edge: "action" },
+];
+
+function runsPane() {
+  const all = state.data?.runs ?? [];
+  if (!all.length) return emptyTable("No pipeline runs are linked to this model version.");
+  const q = state.query.trim().toLowerCase();
+  const shown = all.filter((r) => matches(q, r.name, r.pipeline?.name, r.status, r.commit, r.id));
+  if (!shown.length) return emptyTable("No runs match that search.");
+  const rows = shown.map((r, idx) => {
+    const dur = fmtDur(r.duration_seconds);
+    const dashUrl = K.httpUrl(r.dashboard_url);
+    return `<div class="mcp-table-row" role="row" data-lines="two" data-key="run-${esc(r.id)}"${idx === shown.length - 1 ? " data-last" : ""}>
+      ${cell(RUN_COLS[0], `<span class="mcp-status-lane" data-tooltip="${esc(statusLabel(r.status))}">${K.statusMark(statusMarkOf(r.status), 14, "status", statusLabel(r.status))}</span>`)}
+      ${cell(RUN_COLS[1], `<span class="mcp-table-cell__stack"><span class="mcp-table-cell__title">${esc(r.name ?? shortId(r.id))}</span><span class="mcp-table-cell__subtitle">${esc(r.pipeline?.name ?? "")}</span></span>`)}
+      ${cell(RUN_COLS[2], r.commit ? `<span class="mcp-chip">${esc(r.commit)}</span>` : missing())}
+      ${cell(RUN_COLS[3], `<span title="${esc(fmtDate(r.created))}">${esc(timeAgo(r.created))}</span>`)}
+      ${cell(RUN_COLS[4], dur ? esc(dur) : missing())}
+      ${cell(RUN_COLS[5], dashUrl ? `<a class="mcp-icon-button" data-size="xs" href="${esc(dashUrl)}" aria-label="Open run in dashboard">${K.icon("external-link", 12)}</a>` : "")}
+    </div>`;
+  }).join("");
+  return table("runs", "Linked pipeline runs", RUN_COLS, rows);
+}
+
+// ----- 4. Deployments ----------------------------------------------
+const DEP_COLS = [
+  { h: "Deployment", edge: "start" },
+  { h: "State" },
+  { h: "Flavor", narrow: true },
+  { h: "Prediction endpoint", narrow: true },
+  { h: "Updated", edge: "end" },
+];
+
+function deploymentsPane() {
+  const depErr = state.data?.section_errors?.deployments;
+  if (depErr && !(state.data?.deployments?.length)) {
+    return `<div class="mc-slot">${banner("error", "Couldn't load model deployments.", { body: esc(depErr), action: tryAgain("refresh") })}</div>`;
+  }
+  const all = state.data?.deployments ?? [];
+  if (!all.length) {
+    return `<div class="mc-slot">${banner("empty", "No model deployments yet", { body: "Deploy this version with a ZenML model deployer step to inspect endpoints, lineage, and configuration diffs here.", icon: "server" })}</div>`;
+  }
+  const q = state.query.trim().toLowerCase();
+  const shown = all.filter((s) => matches(q, s.name, s.state, s.flavor, s.prediction_url, s.healthcheck_url, s.id));
+  if (!shown.length) return emptyTable("No deployments match that search.");
+  const rows = shown.map((s, idx) => {
+    const selected = state.drawer?.id === s.id;
+    const ep = s.prediction_url
+      ? `<span class="mc-cell-url"><span class="text-label-mono truncate" title="${esc(s.prediction_url)}">${esc(s.prediction_url)}</span>${copyBtn(s.prediction_url, "Copy prediction URL")}</span>`
+      : missing("No endpoint");
+    return `<div class="mcp-table-row" role="row" data-clickable data-key="dep-${esc(s.id)}"${selected ? ' aria-current="true"' : ""}${idx === shown.length - 1 ? " data-last" : ""}>
+      ${cell(DEP_COLS[0], `<button type="button" class="mcp-row-link" data-act="open-deployment" data-id="${esc(s.id)}" aria-haspopup="dialog" aria-expanded="${selected}">${K.flavorLogo(s.flavor, 16)}<span class="truncate">${esc(s.name || shortId(s.id))}</span></button>`, " data-lead")}
+      ${cell(DEP_COLS[1], svcPill(s.state))}
+      ${cell(DEP_COLS[2], s.flavor ? `<span class="mcp-tag">${esc(s.flavor)}</span>` : missing())}
+      ${cell(DEP_COLS[3], ep)}
+      ${cell(DEP_COLS[4], `<span title="${esc(fmtDate(s.updated || s.created))}">${esc(timeAgo(s.updated || s.created))}</span>`)}
+    </div>`;
+  }).join("");
+  return table("deployments", "Model deployments", DEP_COLS, rows);
+}
+
+// ----- 5. Metadata -------------------------------------------------
+const META_ALL_COLS = [
+  { h: "Key", edge: "start" },
+  { h: "Value", edge: "end" },
+];
+const META_DIFF_COLS = [
+  { h: "Key", edge: "start" },
+  { h: "Change", narrow: true },
+  { h: "Current" },
+  { h: "Production", edge: "end" },
+];
+
+function formatMetaValue(v) {
+  if (v === null || v === undefined) return "null";
+  if (typeof v === "number") return fmtNum(v);
+  if (typeof v === "string") return v;
+  return JSON.stringify(v, null, 2);
+}
+
+function metadataPane() {
+  const d = state.data;
+  const meta = d?.metadata ?? {};
+  const diff = d?.metadata_diff ?? null;
+  const entries = Object.entries(meta);
+  const q = state.query.trim().toLowerCase();
+
+  if (!entries.length && !diff?.rows?.length) {
+    return emptyTable("No metadata logged for this model version.");
+  }
+
+  const mode = diff ? state.metaMode : "all";
+  const toolbar = diff
+    ? `<div class="mc-toolbar">
+        <div class="mcp-segmented" data-size="sm" role="radiogroup" aria-label="Metadata view">
+          <button class="mcp-segmented__item" type="button" role="radio" aria-checked="${mode === "all"}" tabindex="${mode === "all" ? 0 : -1}" data-act="meta-mode" data-mode="all">All keys (${entries.length})</button>
+          <button class="mcp-segmented__item" type="button" role="radio" aria-checked="${mode === "diff"}" tabindex="${mode === "diff" ? 0 : -1}" data-act="meta-mode" data-mode="diff">Diff vs ${esc(diff.production_name || "production")} (${diff.changed_count})</button>
+        </div>
+      </div>`
+    : "";
+
+  if (mode === "diff" && diff) {
+    const shown = diff.rows.filter((r) => matches(q, r.key, r.status, formatMetaValue(r.current), formatMetaValue(r.production)));
+    if (!shown.length) return `${toolbar}${emptyTable("No metadata keys match that search.")}`;
+    const rows = shown.map((r, idx) => {
+      const tone = r.status === "added" ? "pos" : r.status === "removed" ? "neg" : "";
+      const tag = r.status === "unchanged"
+        ? '<span class="mcp-tag">same</span>'
+        : `<span class="mcp-tag"${r.status === "removed" ? ' data-tone="destructive"' : r.status === "changed" ? ' data-tone="warning"' : ""}>${esc(r.status)}</span>`;
+      const delta = fmtDelta(r.delta);
+      const curr = r.status === "removed"
+        ? missing()
+        : `<span class="${r.status === "unchanged" ? "mc-diff-same" : "mc-diff-curr"}" title="${esc(formatMetaValue(r.current))}">${esc(formatMetaValue(r.current))}</span>${delta ? `<span class="mc-metric__delta" data-sign="${delta.sign}">${esc(delta.text)}</span>` : ""}`;
+      const prod = r.status === "added"
+        ? missing()
+        : `<span class="${r.status === "unchanged" ? "mc-diff-same" : "mc-diff-prev"}" title="${esc(formatMetaValue(r.production))}">${esc(formatMetaValue(r.production))}</span>`;
+      return `<div class="mcp-table-row" role="row" data-key="md-${esc(r.key)}" data-tone="${tone}"${idx === shown.length - 1 ? " data-last" : ""}>
+        ${cell(META_DIFF_COLS[0], `<span class="text-label-mono truncate" title="${esc(r.key)}">${esc(r.key)}</span>`)}
+        ${cell(META_DIFF_COLS[1], tag)}
+        ${cell(META_DIFF_COLS[2], curr)}
+        ${cell(META_DIFF_COLS[3], prod)}
+      </div>`;
+    }).join("");
+    return `${toolbar}${table("metadata-diff", "Metadata diff against production", META_DIFF_COLS, rows)}`;
+  }
+
+  const shown = entries.filter(([k, v]) => matches(q, k, formatMetaValue(v)));
+  if (!shown.length) return `${toolbar}${emptyTable("No metadata keys match that search.")}`;
+  const rows = shown.map(([k, v], idx) => {
+    const formatted = formatMetaValue(v);
+    return `<div class="mcp-table-row" role="row" data-key="mk-${esc(k)}"${idx === shown.length - 1 ? " data-last" : ""}>
+      ${cell(META_ALL_COLS[0], `<span class="text-label-mono truncate" title="${esc(k)}">${esc(k)}</span>`)}
+      ${cell(META_ALL_COLS[1], `<span class="mc-cell-url"><span class="mc-meta-val truncate" title="${esc(formatted)}">${esc(formatted)}</span>${copyBtn(formatted, `Copy ${k}`)}</span>`)}
+    </div>`;
+  }).join("");
+  return `${toolbar}${table("metadata", "Model version metadata", META_ALL_COLS, rows)}`;
+}
+
+// ----- Deployment Drawer -------------------------------------------
+function panelSection(id, title, body, { meta = "", open: fallback = true } = {}) {
+  const open = state.sections.get(id) ?? fallback;
+  return `<section class="mcp-panel-section" data-key="ps-${id}">
+    <div class="mcp-panel-section__head"><button class="mcp-panel-section__toggle" type="button" data-act="fold" data-fold="${id}" data-open="${open}" aria-expanded="${open}" aria-controls="ps-${id}">${K.icon("chevron-right", 16)}<span class="mcp-panel-section__title">${esc(title)}</span></button>${meta && open ? `<span class="mcp-panel-section__meta">${meta}</span>` : ""}</div>
+    <div class="mcp-panel-section__body" id="ps-${id}"><div class="mcp-panel-section__inner">${body}</div></div></section>`;
+}
+
+function renderDrawer() {
+  const el = $("drawer");
+  const d = state.drawer;
+  el.hidden = !d;
+  if (d) el.removeAttribute("data-state");
+  el.setAttribute("aria-modal", String(!isWide()));
+  morph(el, d ? deploymentDrawerHtml(d) : "");
+}
+
+function deploymentDrawerHtml(d) {
+  const cached = deploymentCache.get(d.id);
+  const summary = (state.data?.deployments ?? []).find((x) => x.id === d.id);
+  const dep = cached?.status === "ok" ? cached.data : summary;
+  const name = dep?.name || d.name || shortId(d.id);
+  const flavor = dep?.flavor || null;
+  const dashUrl = K.httpUrl(dep?.dashboard_url ?? null);
+
+  let bodyHtml = "";
+  if (cached?.status === "error" && !summary) {
+    bodyHtml = `<div class="mc-drawer-pad">${banner("error", "Couldn't load this deployment.", { body: esc(cached.error?.message ?? "The tool call failed."), action: tryAgain("retry-deployment") })}</div>`;
+  } else {
+    const facts = `<dl class="mcp-drawer__facts">
+      ${fact("ID", `<span class="text-label-mono truncate" title="${esc(d.id)}">${esc(d.id)}</span>${copyBtn(d.id, "Copy deployment ID")}`)}
+      ${fact("State", svcPill(dep?.state))}
+      ${fact("Flavor", flavor ? `<span class="mcp-logo-chip">${K.flavorLogo(flavor, 14)}${esc(flavor)}</span>` : missing())}
+      ${fact("Prediction URL", dep?.prediction_url ? `<span class="text-label-mono truncate" title="${esc(dep.prediction_url)}">${esc(dep.prediction_url)}</span>${copyBtn(dep.prediction_url, "Copy prediction URL")}` : missing("Not exposed"))}
+      ${fact("Healthcheck URL", dep?.healthcheck_url ? `<span class="text-label-mono truncate" title="${esc(dep.healthcheck_url)}">${esc(dep.healthcheck_url)}</span>${copyBtn(dep.healthcheck_url, "Copy healthcheck URL")}` : missing("Not exposed"))}
+      ${dep?.model_deployer_id ? fact("Model deployer", `<span class="text-label-mono truncate">${esc(shortId(dep.model_deployer_id))}</span>${copyBtn(dep.model_deployer_id, "Copy deployer ID")}`) : ""}
+      ${fact("Created", val(fmtDate(dep?.created)))}
+      ${fact("Updated", val(fmtDate(dep?.updated)))}
+      ${dashUrl ? fact("Dashboard", `<a class="mcp-link" href="${esc(dashUrl)}">${K.icon("external-link", 12)}Open deployment</a>`) : ""}
+    </dl>`;
+
+    const feats = state.context?.features ?? {};
+    let lineageHtml = "";
+    if (feats.deployment_lineage) {
+      if (!cached || cached.status === "loading") {
+        lineageHtml = panelSection("lineage", "Deployment lineage", '<div class="mcp-skeleton" data-variant="block" style="--h:112px;width:100%"></div>');
+      } else if (cached.data?.lineage) {
+        lineageHtml = panelSection("lineage", "Deployment lineage", lineageChainHtml(cached.data.lineage));
+      }
+    }
+
+    let changesHtml = "";
+    if (feats.deployment_config_diff && (dep?.previous_service_id || cached?.data?.changes)) {
+      if (!cached || cached.status === "loading") {
+        changesHtml = panelSection("changes", "Changed since previous deployment", '<div class="mcp-skeleton" data-variant="block" style="--h:80px;width:100%"></div>');
+      } else if (cached.data?.changes) {
+        changesHtml = changesSectionHtml(d, cached.data.changes);
+      }
+    }
+
+    let configHtml = "";
+    if (cached?.status === "ok" && Array.isArray(cached.data?.config)) {
+      const cfg = cached.data.config;
+      const cfgBody = cfg.length
+        ? `<dl class="mcp-facts">${cfg.map((row) => fact(row.key, `<span class="text-label-mono">${esc(row.value)}</span>`, { wrap: true })).join("")}</dl>`
+        : '<p class="mcp-empty-note">No custom configuration recorded.</p>';
+      configHtml = panelSection("config", "Configuration (redacted)", cfgBody, { open: false });
+    }
+
+    bodyHtml = `${facts}${lineageHtml}${changesHtml}${configHtml}`;
+  }
+
+  return `<header class="mcp-drawer__header"><div class="mcp-drawer__head">
+      <span class="mcp-drawer__logo">${K.flavorLogo(flavor, 20)}</span>
+      <div class="mcp-drawer__title-block"><div class="mcp-drawer__title-line"><h2 class="mcp-drawer__title" id="drawer-title" tabindex="-1">${esc(name)}</h2></div><span class="mcp-drawer__subtitle">${esc(dep?.service_type || "Model deployment")}</span></div>
+      <button class="mcp-icon-button mcp-drawer__close" type="button" data-size="sm" data-act="close" aria-label="Close">${K.icon("x", 14)}</button>
+    </div></header>
+    <div class="mcp-drawer__body" data-key="dep-body-${esc(d.id)}">${bodyHtml}</div>`;
+}
+
+function lineageChainHtml(lineage) {
+  const arrow = `<div class="mc-lineage__arrow" aria-hidden="true">${K.icon("arrow-right", 14)}</div>`;
+  const runCard = (label, run) => {
+    if (!run) return `<div class="mc-lineage__step"><span class="mc-lineage__label">${esc(label)}</span><span class="mc-lineage__val mcp-missing">Not recorded</span></div>`;
+    if (run.permission_denied) return `<div class="mc-lineage__step"><span class="mc-lineage__label">${esc(label)}</span><span class="mc-lineage__val mcp-missing">Restricted</span></div>`;
+    const url = K.httpUrl(run.dashboard_url);
+    const title = runDisplay(run);
+    const meta = [run.created ? fmtShortDate(run.created) : null, run.commit ? `commit ${run.commit}` : null].filter(Boolean).join(" · ");
+    return `<div class="mc-lineage__step"><span class="mc-lineage__label">${esc(label)}</span><span class="mc-lineage__val">${url ? `<a class="mcp-link" data-font="mono" href="${esc(url)}">${esc(title)}</a>` : esc(title)}</span>${meta ? `<span class="mc-lineage__meta">${esc(meta)}</span>` : ""}</div>`;
+  };
+  const av = lineage.artifact_version;
+  const avCard = av
+    ? `<div class="mc-lineage__step"><span class="mc-lineage__label">Model artifact</span><span class="mc-lineage__val">${esc(av.artifact || shortId(av.id))} ${esc(artifactVerLabel(av.version))}</span>${av.data_type ? `<span class="mc-lineage__meta">${esc(av.data_type)}</span>` : ""}</div>`
+    : '<div class="mc-lineage__step"><span class="mc-lineage__label">Model artifact</span><span class="mc-lineage__val mcp-missing">Not recorded</span></div>';
+  const svc = lineage.service;
+  const svcCard = `<div class="mc-lineage__step"><span class="mc-lineage__label">Service</span><span class="mc-lineage__val">${esc(svc?.name || shortId(svc?.id))}</span>${svc?.flavor ? `<span class="mc-lineage__meta">${esc(svc.flavor)} · ${esc(svcStateLabel(svc.state))}</span>` : ""}</div>`;
+  return `<div class="mc-lineage" aria-label="Deployment lineage chain">${runCard("Produced by run", lineage.producer_run)}${arrow}${avCard}${arrow}${runCard("Deployed by run", lineage.deploying_run)}${arrow}${svcCard}</div>`;
+}
+
+function changesSectionHtml(d, changes) {
+  const changed = changes.changed ?? [];
+  const unchanged = changes.unchanged ?? [];
+  const rows = d.showUnchanged ? [...changed, ...unchanged] : changed;
+  const toggleBtn = unchanged.length
+    ? `<button type="button" class="mcp-link text-label" data-act="toggle-unchanged" aria-expanded="${Boolean(d.showUnchanged)}">${d.showUnchanged ? "Hide unchanged" : `Show ${unchanged.length} unchanged`}</button>`
+    : "";
+  const prevLabel = `${shortId(changes.previous?.id)}${changes.previous?.created ? ` · ${fmtShortDate(changes.previous.created)}` : ""}`;
+  const currLabel = `${shortId(changes.current?.id)}${changes.current?.created ? ` · ${fmtShortDate(changes.current.created)}` : ""}`;
+  const cols = [{ h: "Key" }, { h: prevLabel }, { h: currLabel }];
+  const body = rows.length
+    ? table("config-diff", "Changes since previous deployment", cols, rows.map((r, idx) => {
+      const same = r.previous === r.current;
+      return `<div class="mcp-table-row" role="row" data-key="cd-${esc(r.key)}"${idx === rows.length - 1 ? " data-last" : ""}>
+        ${cell(cols[0], `<span class="text-label-mono truncate" title="${esc(r.key)}">${esc(r.key)}</span>`)}
+        ${cell(cols[1], r.previous == null ? missing() : `<span class="${same ? "mc-diff-same" : "mc-diff-prev"}" title="${esc(r.previous)}">${esc(r.previous)}</span>`)}
+        ${cell(cols[2], r.current == null ? missing() : `<span class="${same ? "mc-diff-same" : "mc-diff-curr"}" title="${esc(r.current)}">${esc(r.current)}</span>`)}
+      </div>`;
+    }).join(""))
+    : '<p class="mcp-empty-note">Nothing changed since the previous deployment.</p>';
+  return panelSection("changes", "Changed since previous deployment", body, { meta: toggleBtn });
+}
+
+// ===================================================================
+// Menus & Pickers
+// ===================================================================
+const menus = {};
+function bindListbox(triggerId, menuId, onSelect) {
+  const trigger = $(triggerId), menu = $(menuId);
+  if (!trigger || !menu || !trigger.isConnected) return;
+  if (menus[triggerId]?.trigger === trigger) return;
+  menus[triggerId]?.api.dispose();
+  menus[triggerId] = { trigger, api: K.listbox(trigger, menu, { onSelect }) };
+}
+function bindPickers() {
+  for (const [id, menu] of Object.entries(menus)) {
+    if (!menu.trigger.isConnected) { menu.api.dispose(); delete menus[id]; }
+  }
+  bindListbox("model-trigger", "model-menu", (o) => { if (o.dataset.id) pickModel(o.dataset.id); });
+  bindListbox("version-trigger", "version-menu", (o) => { if (o.dataset.id) pickVersion(o.dataset.id); });
+  bindListbox("stage-trigger", "stage-menu", (o) => { if (o.dataset.stage) startStageChange(o.dataset.stage); });
+}
+
+// ===================================================================
+// Data Loading
+// ===================================================================
+function applyContext(ctx) {
+  if (!ctx || typeof ctx !== "object") return;
+  state.context = {
+    ...DEFAULT_CONTEXT,
+    ...ctx,
+    features: { ...DEFAULT_CONTEXT.features, ...(ctx.features ?? {}) },
+  };
+}
+
+async function refresh({ hard = false } = {}) {
+  const seq = ++loadSeq;
+  if (hard) deploymentCache.clear();
+  state.loading = true;
+  state.confirmStage = null;
+  sayBusy("Loading Model Control Plane");
+  render();
+
+  const args = {};
+  const modelArg = state.userPicked ? state.selectedModel : (openedIn.model ?? state.selectedModel);
+  const versionArg = state.userPicked ? state.selectedVersion : (openedIn.version ?? state.selectedVersion);
+  if (modelArg) args.model = String(modelArg);
+  if (versionArg) args.version = String(versionArg);
+  if (openedIn.project) args.project = String(openedIn.project);
+
+  let data;
+  try {
+    data = await callTool("zenml_mcp_model_control_plane_data", args);
+  } catch (error) {
+    doneBusy("Loading Model Control Plane");
+    if (seq !== loadSeq) return;
+    state.loading = false;
+    state.loaded = true;
+    state.error = error;
+    render();
+    return;
+  }
+  doneBusy("Loading Model Control Plane");
+  if (seq !== loadSeq) return;
+  state.error = null;
+  state.loading = false;
+  state.loaded = true;
+  state.confirmStage = null;
+  state.data = data;
+  if (data?.context) applyContext(data.context);
+  state.selectedModel = data?.model?.id ?? null;
+  state.selectedVersion = data?.version?.id ?? null;
+  if (state.drawer && !(data?.deployments ?? []).some((x) => x.id === state.drawer.id)) {
+    state.drawer = null;
+  }
+  render();
+  if (state.drawer) await loadDeploymentDetail(state.drawer.id);
+}
+
+async function loadDeploymentDetail(deploymentId) {
+  const seq = ++drawerSeq;
+  const entry = { status: "loading", data: null, error: null, seq };
+  deploymentCache.set(deploymentId, entry);
+  sayBusy("Loading deployment details");
+  render();
+  const args = { deployment_id: deploymentId };
+  if (openedIn.project) args.project = String(openedIn.project);
+  try {
+    const res = await callTool("zenml_mcp_model_control_plane_data", args);
+    doneBusy("Loading deployment details");
+    if (deploymentCache.get(deploymentId)?.seq !== seq) return;
+    entry.status = "ok";
+    entry.data = res?.deployment ?? null;
+  } catch (error) {
+    doneBusy("Loading deployment details");
+    if (deploymentCache.get(deploymentId)?.seq !== seq) return;
+    entry.status = "error";
+    entry.error = error;
+  }
+  if (state.drawer?.id === deploymentId) render();
+}
+
+// ===================================================================
+// Actions
+// ===================================================================
+async function pickModel(modelId) {
+  state.userPicked = true;
+  state.selectedModel = modelId;
+  state.selectedVersion = null;
+  state.drawer = null;
+  state.historyExpanded = false;
+  state.openArtifactGroups.clear();
+  state.stageBanner = null;
+  await refresh();
+}
+async function pickVersion(versionId) {
+  state.userPicked = true;
+  state.selectedVersion = versionId;
+  state.drawer = null;
+  state.historyExpanded = false;
+  state.openArtifactGroups.clear();
+  state.stageBanner = null;
+  await refresh();
+}
+function selectTab(tab) {
+  if (!TABS.includes(tab)) return;
+  if (!isWide() && state.drawer) closeDrawer();
+  state.tab = tab;
+  state.query = "";
+  state.searchOpen = false;
+  render();
+}
+
+let drawerOpener = null;
+async function openDeployment(deploymentId) {
+  const known = (state.data?.deployments ?? []).find((x) => x.id === deploymentId);
+  const fresh = state.drawer?.id !== deploymentId;
+  if (!state.drawer) drawerOpener = document.activeElement;
+  state.drawer = { id: deploymentId, name: known?.name || shortId(deploymentId), showUnchanged: false };
+  drawerClosing = false;
+  render();
+  if (fresh) $("drawer-title")?.focus?.({ preventScroll: true });
+  const existing = deploymentCache.get(deploymentId);
+  if (!existing || existing.status === "error") {
+    await loadDeploymentDetail(deploymentId);
+  }
+}
+function closeDrawer() {
+  if (!state.drawer) return;
+  const id = state.drawer.id;
+  state.drawer = null;
+  drawerClosing = true;
+  render();
+  K.exit($("drawer"), () => {
+    if (!drawerClosing) return;
+    drawerClosing = false;
+    const active = document.activeElement;
+    const lost = !active || active === document.body || $("drawer").contains(active);
+    $("drawer").removeAttribute("data-state");
+    render();
+    const back = drawerOpener?.isConnected
+      ? drawerOpener
+      : document.querySelector(`[data-act="open-deployment"][data-id="${String(id).replace(/["\\]/g, "\\$&")}"]`);
+    if (lost) back?.focus?.({ preventScroll: true });
+    drawerOpener = null;
+  });
+}
+
+function startStageChange(targetStage) {
+  if (!state.context?.can_write || state.loading) return;
+  const m = state.data?.model;
+  const v = state.data?.version;
+  if (!m || !v || v.stage === targetStage) return;
+  const holder = targetStage === "archived"
+    ? null
+    : (state.data?.versions ?? []).find((item) => item.stage === targetStage && item.id !== v.id) ?? null;
+  state.confirmStage = {
+    modelId: m.id,
+    modelName: m.name,
+    versionId: v.id,
+    versionName: v.name ?? `v${v.number}`,
+    targetStage,
+    holderId: holder?.id ?? null,
+    holderName: holder ? (holder.name ?? `v${holder.number}`) : null,
+    checked: false,
+    pending: false,
+    error: null,
+  };
+  state.stageBanner = null;
+  render();
+  const focusTarget = holder && targetStage !== "archived"
+    ? $("confirm-replace-check")
+    : $("confirm-stage-btn");
+  focusTarget?.focus?.({ preventScroll: true });
+}
+
+function cancelStageChange() {
+  if (!state.confirmStage) return;
+  state.confirmStage = null;
+  render();
+  $("stage-trigger")?.focus?.({ preventScroll: true });
+}
+
+async function applyStageChange() {
+  const c = state.confirmStage;
+  const m = state.data?.model;
+  const v = state.data?.version;
+  if (!c || !m || !v || c.pending || state.loading || !state.context?.can_write) return;
+  if (m.id !== c.modelId || v.id !== c.versionId) {
+    state.confirmStage = null;
+    render();
+    return;
+  }
+  const replacing = Boolean(c.holderId && c.targetStage !== "archived");
+  if (replacing && !c.checked) return;
+
+  c.pending = true;
+  c.error = null;
+  render();
+  const args = {
+    model: c.modelId || c.modelName,
+    version: c.versionId,
+    stage: c.targetStage,
+    force: replacing,
+  };
+  if (replacing && c.holderId) args.expected_holder_id = c.holderId;
+  if (openedIn.project) args.project = String(openedIn.project);
+  try {
+    const res = await callTool("zenml_set_model_version_stage", args, { retryable: false });
+    state.confirmStage = null;
+    if (res?.outcome === "unchanged") {
+      state.stageBanner = { tone: "info", text: `${c.modelName} ${c.versionName} was already in ${stageLabel(res?.stage || c.targetStage)}.` };
+    } else {
+      const archivedNote = res?.archived?.version ? ` (archived ${res.archived.version})` : "";
+      state.stageBanner = { tone: "info", text: `Moved ${c.modelName} ${c.versionName} to ${stageLabel(res?.stage || c.targetStage)}${archivedNote}.` };
+    }
+    await refresh({ hard: true });
+    $("stage-trigger")?.focus?.({ preventScroll: true });
+  } catch (error) {
+    c.pending = false;
+    c.error = error?.message || "Failed to update stage.";
+    render();
+  }
+}
+
+async function sendSafeChatMessage() {
+  const mvId = validUuid(state.data?.version?.id);
+  const modelId = validUuid(state.data?.model?.id);
+  if (!mvId || !modelId) return;
+  const depId = validUuid(state.drawer?.id);
+  // Fixed wording + validated UUIDs only: never interpolate untrusted text into chat prompts.
+  const text = depId
+    ? `Inspect ZenML model deployment ID ${depId} for model version ID ${mvId} (model ID ${modelId}) and summarize its lineage and configuration changes.`
+    : `Inspect ZenML model version ID ${mvId} (model ID ${modelId}) and summarize its metrics, stage history, and deployments.`;
+  if (DEMO) {
+    state.stageBanner = { tone: "info", text: `Preview chat action: ${text}` };
+    render();
+    return;
+  }
+  try {
+    await app.sendMessage({ role: "user", content: { type: "text", text } });
+  } catch {}
+}
+
+async function toggleDisplayMode() {
+  const next = state.displayMode === "fullscreen" ? "inline" : "fullscreen";
+  if (DEMO) state.displayMode = next;
+  else {
+    try { state.displayMode = (await app.requestDisplayMode({ mode: next }))?.mode ?? state.displayMode; } catch {}
+  }
+  render();
+}
+function readHostContext(ctx) {
+  if (!ctx || typeof ctx !== "object") return;
+  K.applyHostContext(ctx);
+  if (ctx.displayMode) state.displayMode = ctx.displayMode;
+  if (Array.isArray(ctx.availableDisplayModes)) state.fullscreenAvailable = ctx.availableDisplayModes.includes("fullscreen");
+  render();
+}
+
+function closeSearch() {
+  state.searchOpen = false;
+  state.query = "";
+  render();
+  $(`tab-${state.tab}`)?.focus?.();
+}
+
+document.addEventListener("click", (e) => {
+  const link = e.target?.closest?.("a[href]");
+  if (link) { e.preventDefault(); openLink(link.href); return; }
+  const el = e.target?.closest?.("[data-act]");
+  const groupRow = el ? null : e.target?.closest?.(".mcp-table-row[data-artifact-group]");
+  if (groupRow && !e.target.closest(".mcp-table-row__detail")) {
+    const id = groupRow.dataset.artifactGroup;
+    if (!state.openArtifactGroups.delete(id)) state.openArtifactGroups.add(id);
+    render();
+    return;
+  }
+  if (!el || el.disabled) return;
+  const ds = el.dataset;
+  switch (ds.act) {
+    case "tab": selectTab(ds.tab); break;
+    case "pick-version": pickVersion(ds.id); break;
+    case "open-deployment": openDeployment(ds.id); break;
+    case "open-artifact":
+      if (!isWide() && state.drawer) closeDrawer();
+      state.tab = "artifacts";
+      state.query = ds.name || "";
+      state.searchOpen = false;
+      render();
+      break;
+    case "close": closeDrawer(); break;
+    case "refresh": refresh({ hard: true }); break;
+    case "display-mode": toggleDisplayMode(); break;
+    case "open-dashboard": openLink(ds.url); break;
+    case "discuss": sendSafeChatMessage(); break;
+    case "toggle-rail": state.railOpen = !state.railOpen; render(); break;
+    case "expand-history": state.historyExpanded = true; render(); break;
+    case "toggle-hidden-artifacts": state.showHiddenArtifacts = !state.showHiddenArtifacts; render(); break;
+    case "toggle-group":
+      if (!state.openArtifactGroups.delete(ds.id)) state.openArtifactGroups.add(ds.id);
+      render();
+      break;
+    case "meta-mode": state.metaMode = ds.mode === "diff" ? "diff" : "all"; render(); break;
+    case "fold": state.sections.set(ds.fold, ds.open !== "true"); render(); break;
+    case "toggle-unchanged": if (state.drawer) { state.drawer.showUnchanged = !state.drawer.showUnchanged; render(); } break;
+    case "retry-deployment": if (state.drawer) loadDeploymentDetail(state.drawer.id); break;
+    case "toggle-confirm-check": if (state.confirmStage) { state.confirmStage.checked = !state.confirmStage.checked; render(); } break;
+    case "confirm-stage": applyStageChange(); break;
+    case "cancel-stage": cancelStageChange(); break;
+    case "dismiss-banner": state.stageBanner = null; render(); break;
+    case "copy": copyText(ds.copy, el); break;
+    case "clear-search": state.query = ""; render(); $("q")?.focus?.(); break;
+    case "open-search": if (!isWide()) closeDrawer(); state.searchOpen = true; render(); $("q")?.focus?.(); break;
+    case "close-search": closeSearch(); break;
+    default: break;
+  }
+});
+
+document.addEventListener("input", (e) => {
+  if (e.target?.id !== "q") return;
+  if (!isWide() && state.drawer) closeDrawer();
+  state.query = e.target.value;
+  render();
+});
+
+document.addEventListener("keydown", (e) => {
+  const t = e.target;
+  if (t?.id === "q" && e.key === "Escape" && state.searchOpen) { closeSearch(); return; }
+  if (t?.getAttribute?.("role") === "tab" && ["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) {
+    e.preventDefault();
+    const i = TABS.indexOf(state.tab);
+    const next = { ArrowLeft: (i + TABS.length - 1) % TABS.length, ArrowRight: (i + 1) % TABS.length, Home: 0, End: TABS.length - 1 }[e.key];
+    selectTab(TABS[next]);
+    $(`tab-${TABS[next]}`)?.focus?.();
+    return;
+  }
+  if (t?.getAttribute?.("role") === "radio" && ["ArrowLeft", "ArrowRight"].includes(e.key) && state.tab === "metadata") {
+    e.preventDefault();
+    state.metaMode = state.metaMode === "diff" ? "all" : "diff";
+    render();
+    document.querySelector('.mcp-segmented__item[aria-checked="true"]')?.focus?.();
+    return;
+  }
+  if (e.key === "Escape" && state.confirmStage) { cancelStageChange(); return; }
+  if (e.key === "Escape" && state.drawer) closeDrawer();
+});
+
+document.addEventListener("focusout", (e) => {
+  const controls = e.target?.closest?.(".mcp-tabs__end");
+  if (e.target?.id === "q" && state.searchOpen && !state.query && !controls?.contains(e.relatedTarget)) {
+    state.searchOpen = false;
+    render();
+  }
+});
+
+let lastWide = isWide();
+function syncWide() {
+  if (isWide() === lastWide) return;
+  lastWide = isWide();
+  render();
+}
+window.addEventListener("resize", syncWide);
+if (typeof ResizeObserver !== "undefined" && $("app")) {
+  new ResizeObserver(syncWide).observe($("app"));
+}
+
+// ===================================================================
+// Preview fixtures (`?demo=1` only)
+// ===================================================================
+function demoFixtures() {
+  const oss = PARAMS.get("oss") === "1";
+  const serverVer = PARAMS.get("version") || (oss ? "0.98.0" : "0.100.0");
+  const hasLineage = !oss && !serverVer.startsWith("0.9");
+  const canWrite = PARAMS.get("readonly") !== "1";
+  const dashBase = oss ? null : ["https:", "", "pro.zenml.io"].join("/");
+  const ctx = {
+    is_pro: !oss,
+    server_version: serverVer,
+    features: {
+      model_lineage: hasLineage,
+      stage_transitions: hasLineage,
+      grouped_artifacts: hasLineage,
+      deployment_lineage: hasLineage,
+      deployment_config_diff: hasLineage,
+    },
+    access_level: canWrite ? "read_write" : "read_only",
+    can_write: canWrite,
+    hosted: !oss,
+    multi_workspace: !oss,
+    dashboard_url: dashBase,
+    brand_url: dashBase,
+  };
+  const now = Date.now();
+  const iso = (msAgo) => new Date(now - msAgo).toISOString().replace(/\.\d+Z$/, "");
+  const h = 3600000, d = 86400000;
+  const M1 = "11111111-1111-4111-8111-111111111101";
+  const M2 = "11111111-1111-4111-8111-111111111102";
+  const V12 = "22222222-2222-4222-8222-222222222212";
+  const V11 = "22222222-2222-4222-8222-222222222211";
+  const V9 = "22222222-2222-4222-8222-222222222209";
+  const V8 = "22222222-2222-4222-8222-222222222208";
+  const R_TRAIN = "33333333-3333-4333-8333-333333333301";
+  const R_DEPLOY = "33333333-3333-4333-8333-333333333302";
+  const R_EVAL = "33333333-3333-4333-8333-333333333303";
+  const DEP1 = "44444444-4444-4444-8444-444444444401";
+  const DEP2 = "44444444-4444-4444-8444-444444444402";
+  const DEP0 = "44444444-4444-4444-8444-444444444400";
+  const AV_MODEL = "55555555-5555-4555-8555-555555555501";
+  const AV_FEAT = "55555555-5555-4555-8555-555555555502";
+  const AV_EVAL = "55555555-5555-4555-8555-555555555503";
+
+  const models = [
+    { id: M1, name: "customer_churn_predictor", latest_version: "v12", latest_version_id: V12, tags: ["tabular", "xgboost", "revenue"] },
+    { id: M2, name: "invoice_ocr_extractor", latest_version: "v4", latest_version_id: "22222222-2222-4222-8222-222222222204", tags: ["vision", "document"] },
+  ];
+  const versions = [
+    { id: V12, name: "v12", number: 12, stage: "staging", created: iso(3 * h), updated: iso(1 * h), tags: ["rc-2026-12", "calibrated"] },
+    { id: V11, name: "v11", number: 11, stage: null, created: iso(2 * d), updated: iso(2 * d), tags: ["ablation"] },
+    { id: V9, name: "v9", number: 9, stage: "production", created: iso(9 * d), updated: iso(7 * d), tags: ["ga", "audited"] },
+    { id: V8, name: "v8", number: 8, stage: "archived", created: iso(21 * d), updated: iso(9 * d), tags: [] },
+  ];
+  const runs = [
+    { id: R_DEPLOY, name: "churn_deploy-2026_12_22-12_10_00", index: 42, status: "completed", pipeline: { id: "p-dep", name: "churn_deploy" }, created: iso(2 * h), duration_seconds: 84.5, commit: "a91f4c2", dashboard_url: dashBase ? `${dashBase}/projects/default/runs/${R_DEPLOY}` : null },
+    { id: R_EVAL, name: "churn_eval-2026_12_22-11_30_00", index: 41, status: "completed", pipeline: { id: "p-eval", name: "churn_eval" }, created: iso(2.5 * h), duration_seconds: 46.2, commit: "a91f4c2", dashboard_url: dashBase ? `${dashBase}/projects/default/runs/${R_EVAL}` : null },
+    { id: R_TRAIN, name: "churn_training-2026_12_22-10_15_00", index: 118, status: "completed", pipeline: { id: "p-tr", name: "churn_training" }, created: iso(3.5 * h), duration_seconds: 742.1, commit: "a91f4c2", dashboard_url: dashBase ? `${dashBase}/projects/default/runs/${R_TRAIN}` : null },
+  ];
+  const epHost = ["https:", "", "serving.zenml.io"].join("/");
+  const deployments = [
+    {
+      id: DEP1, name: "churn-bentoml-staging", state: "active", flavor: "bentoml", service_type: "model-deployment",
+      prediction_url: `${epHost}/v1/churn-staging/predict`, healthcheck_url: `${epHost}/v1/churn-staging/healthz`,
+      artifact_version_id: AV_MODEL, model_deployer_id: "66666666-6666-4666-8666-666666666601", previous_service_id: DEP0,
+      pipeline_run: runs[0], created: iso(2 * h), updated: iso(1 * h), labels: { env: "staging", tier: "gpu-l4" },
+      dashboard_url: dashBase ? `${dashBase}/projects/default/model-deployments/${DEP1}` : null,
+    },
+    {
+      id: DEP2, name: "churn-mlflow-shadow", state: "pending_startup", flavor: "mlflow", service_type: "model-deployment",
+      prediction_url: `${epHost}/v1/churn-shadow/invocations`, healthcheck_url: `${epHost}/v1/churn-shadow/ping`,
+      artifact_version_id: AV_MODEL, model_deployer_id: "66666666-6666-4666-8666-666666666602", previous_service_id: null,
+      pipeline_run: runs[0], created: iso(1.5 * h), updated: iso(1.2 * h), labels: { env: "shadow" },
+      dashboard_url: dashBase ? `${dashBase}/projects/default/model-deployments/${DEP2}` : null,
+    },
+    {
+      id: DEP0, name: "churn-bentoml-v11", state: "inactive", flavor: "bentoml", service_type: "model-deployment",
+      prediction_url: `${epHost}/v1/churn-v11/predict`, healthcheck_url: null,
+      artifact_version_id: AV_MODEL, model_deployer_id: "66666666-6666-4666-8666-666666666601", previous_service_id: null,
+      pipeline_run: runs[2], created: iso(2 * d), updated: iso(2 * h), labels: { env: "staging" },
+      dashboard_url: dashBase ? `${dashBase}/projects/default/model-deployments/${DEP0}` : null,
+    },
+  ];
+  const flatArtifacts = [
+    { id: AV_MODEL, artifact_id: "a1", artifact: "churn_xgb_classifier", version: "12", type: "ModelArtifact", data_type: "XGBClassifier", uri: "s3://zenml-prod-artifacts/churn/v12/model.ubj", has_custom_name: true, producer_run_id: R_TRAIN, producer_run: runs[2], deployed_to: [{ id: DEP1, name: "churn-bentoml-staging", state: "active" }] },
+    { id: AV_FEAT, artifact_id: "a2", artifact: "feature_transformer", version: "12", type: "DataArtifact", data_type: "ColumnTransformer", uri: "s3://zenml-prod-artifacts/churn/v12/features.parquet", has_custom_name: true, producer_run_id: R_TRAIN, producer_run: runs[2], deployed_to: [] },
+    { id: AV_EVAL, artifact_id: "a3", artifact: "calibration_report", version: "4", type: "DataAnalysisArtifact", data_type: "HTMLString", uri: "s3://zenml-prod-artifacts/churn/v12/calibration.html", has_custom_name: true, producer_run_id: R_EVAL, producer_run: runs[1], deployed_to: [] },
+  ];
+  const groups = flatArtifacts.map((a) => ({ id: a.artifact_id, name: a.artifact, type: a.type, has_custom_name: a.has_custom_name, latest_version: a.version, version_count: 1, versions: [a] }));
+  const v12Meta = {
+    auc_roc: 0.916, f1_score: 0.842, precision: 0.871, recall: 0.815, brier_score: 0.084, p95_latency_ms: 14.2,
+    training_rows: 482100, feature_set: "v4_billing_usage", calibrated: true, api_token: "***",
+  };
+  const v9Meta = {
+    auc_roc: 0.892, f1_score: 0.829, precision: 0.858, recall: 0.802, brier_score: 0.097, p95_latency_ms: 13.8,
+    training_rows: 410000, feature_set: "v3_billing", calibrated: false,
+  };
+  const modelCard = {
+    id: M1, name: "customer_churn_predictor",
+    description: "Predicts 30-day enterprise subscription churn probability using billing, support, and product telemetry features.",
+    audience: "Customer Success and Retention Automation workflows",
+    use_cases: "Weekly risk scoring and proactive renewal outreach",
+    limitations: "Requires at least 14 days of active workspace telemetry; lower recall on self-serve trials.",
+    trade_offs: "Prioritizes precision over recall to avoid alert fatigue for account managers.",
+    ethics: "Uses account-level operational telemetry only; no personal demographic attributes.",
+    license: "Internal — ZenML GmbH",
+    tags: ["tabular", "xgboost", "revenue"],
+    created: iso(60 * d), updated: iso(1 * h),
+  };
+  const history = hasLineage ? [
+    { kind: "deployed", key: "deployed-1", time: iso(2 * h), deployment: { id: DEP1, name: "churn-bentoml-staging", state: "active", flavor: "bentoml" }, run: runs[0] },
+    { kind: "stage", key: "stage-1", time: iso(2.2 * h), from_stage: null, to_stage: "staging", actor: { display_name: "Alex Rivera" }, replaced_version: { id: V11, name: "v11" }, replaced_by_version: null },
+    { kind: "produced", key: "produced-1", time: iso(3.4 * h), artifact: { id: AV_MODEL, name: "churn_xgb_classifier", version: "12", type: "ModelArtifact" }, run: runs[2] },
+    { kind: "created", key: "created", time: iso(3.5 * h), run_id: R_TRAIN, run: runs[2] },
+  ] : [];
+
+  const depDetails = {
+    [DEP1]: {
+      ...deployments[0],
+      config: [
+        { key: "workers", value: "4" },
+        { key: "timeout", value: "30" },
+        { key: "resources.gpu", value: "nvidia-l4" },
+        { key: "environment.LOG_LEVEL", value: "INFO" },
+        { key: "environment.API_TOKEN", value: "***" },
+      ],
+      lineage: hasLineage ? {
+        producer_run: runs[2],
+        artifact_version: flatArtifacts[0],
+        deploying_run: runs[0],
+        service: { id: DEP1, name: deployments[0].name, state: "active", flavor: "bentoml" },
+      } : null,
+      changes: hasLineage ? {
+        previous: { id: DEP0, name: "churn-bentoml-v11", created: iso(2 * d) },
+        current: { id: DEP1, name: "churn-bentoml-staging", created: iso(2 * h) },
+        changed: [
+          { key: "workers", previous: "2", current: "4" },
+          { key: "resources.gpu", previous: "cpu-only", current: "nvidia-l4" },
+          { key: "environment.BATCH_SIZE", previous: null, current: "32" },
+        ],
+        unchanged: [
+          { key: "timeout", previous: "30", current: "30" },
+          { key: "environment.LOG_LEVEL", previous: "INFO", current: "INFO" },
+          { key: "environment.API_TOKEN", previous: "***", current: "***" },
+        ],
+      } : null,
+    },
+  };
+
+  function buildPayload(verId) {
+    const chosen = versions.find((x) => x.id === verId || x.stage === verId || x.name === verId) ?? versions[0];
+    const isProd = chosen.stage === "production";
+    const meta = isProd ? v9Meta : v12Meta;
+    const prodVer = versions.find((x) => x.stage === "production") ?? null;
+    const metrics = Object.entries(meta)
+      .filter(([, val]) => typeof val === "number")
+      .slice(0, 8)
+      .map(([key, value]) => ({
+        key, value,
+        production_value: !isProd && typeof v9Meta[key] === "number" ? v9Meta[key] : null,
+        delta: !isProd && typeof v9Meta[key] === "number" ? Number((value - v9Meta[key]).toFixed(6)) : null,
+      }));
+    const diffRows = !isProd ? [...new Set([...Object.keys(v12Meta), ...Object.keys(v9Meta)])].map((key) => {
+      const hasC = key in v12Meta, hasP = key in v9Meta;
+      const status = hasC && !hasP ? "added" : hasP && !hasC ? "removed" : v12Meta[key] !== v9Meta[key] ? "changed" : "unchanged";
+      const delta = hasC && hasP && typeof v12Meta[key] === "number" && typeof v9Meta[key] === "number" ? Number((v12Meta[key] - v9Meta[key]).toFixed(6)) : null;
+      return { key, status, current: hasC ? v12Meta[key] : null, production: hasP ? v9Meta[key] : null, delta };
+    }) : null;
+    return {
+      context: ctx, project: "default",
+      models, models_total: models.length,
+      model: modelCard, versions, versions_total: versions.length,
+      version: {
+        ...chosen,
+        description: isProd ? "Production baseline trained on Q3 billing + support cohorts." : "Calibrated XGBoost candidate with v4 billing usage features.",
+        author: { id: "u1", name: "alex", display_name: "Alex Rivera" },
+        producer_run_id: R_TRAIN,
+        dashboard_url: dashBase ? `${dashBase}/projects/default/model-versions/${chosen.id}` : null,
+      },
+      production_version: prodVer,
+      is_production: isProd,
+      metrics,
+      total_metadata_keys: Object.keys(meta).length,
+      history,
+      artifacts: { mode: hasLineage ? "grouped" : "flat", groups: hasLineage ? groups : [], items: flatArtifacts, total: flatArtifacts.length },
+      runs,
+      deployments,
+      metadata: meta,
+      metadata_diff: diffRows ? { production_name: prodVer?.name, changed_count: diffRows.filter((r) => r.status !== "unchanged").length, total_count: diffRows.length, rows: diffRows } : null,
+    };
+  }
+  return { ctx, versions, depDetails, buildPayload };
+}
+
+let DEMO_DATA = null;
+async function demoCall(name, args) {
+  DEMO_DATA ??= demoFixtures();
+  await new Promise((r) => setTimeout(r, 80));
+  if (name === "zenml_mcp_model_control_plane_data") {
+    if (args.deployment_id) {
+      return { context: DEMO_DATA.ctx, deployment: DEMO_DATA.depDetails[args.deployment_id] ?? null };
+    }
+    return DEMO_DATA.buildPayload(args.version);
+  }
+  if (name === "zenml_set_model_version_stage") {
+    const target = DEMO_DATA.versions.find((v) => v.id === args.version || v.name === args.version || String(v.number) === String(args.version));
+    let archived = null;
+    if (target && args.stage !== "archived") {
+      const prev = DEMO_DATA.versions.find((v) => v.stage === args.stage && v.id !== target.id);
+      if (prev) { prev.stage = "archived"; archived = { id: prev.id, version: prev.name }; }
+    }
+    if (target) target.stage = args.stage;
+    return { outcome: "stage_changed", stage: args.stage, archived };
+  }
+  throw new ToolError("unknown_tool", `No preview data for ${name}`);
+}
+
+// ===================================================================
+// Bootstrap
+// ===================================================================
+morph($("refresh"), K.icon("refresh-cw", 14));
+K.tooltips($("app"));
+render();
+
+let hasFetched = false;
+if (DEMO) {
+  if (PARAMS.get("theme")) K.applyTheme(PARAMS.get("theme"));
+  K.demoControls($("top-actions"), "Sample data: this view is not connected to a ZenML server.");
+  if (PARAMS.get("mode") === "fullscreen") state.displayMode = "fullscreen";
+  if (PARAMS.get("version_pick")) openedIn = { version: PARAMS.get("version_pick") };
+  hasFetched = true;
+  refresh().then(async () => {
+    if (PARAMS.get("tab")) selectTab(PARAMS.get("tab"));
+    if (PARAMS.get("meta") === "diff") { state.metaMode = "diff"; render(); }
+    const dep = PARAMS.get("deployment");
+    if (dep) {
+      const hit = (state.data?.deployments ?? []).find((x) => x.name === dep || x.id === dep);
+      if (hit) await openDeployment(hit.id);
+    }
+    if (PARAMS.get("promote")) startStageChange(PARAMS.get("promote"));
+  });
+} else {
+  app.ontoolinput = (input) => {
+    const opened = input?.arguments ?? {};
+    inputSeen = true;
+    const prevScope = `${openedIn.workspace ?? ""}\0${openedIn.project ?? ""}`;
+    if (Object.keys(opened).length && JSON.stringify(opened) !== JSON.stringify(openedIn)) {
+      openedIn = { ...opened };
+      const nextScope = `${openedIn.workspace ?? ""}\0${openedIn.project ?? ""}`;
+      if (prevScope !== "\0" && nextScope !== prevScope) {
+        loadSeq += 1;
+        drawerSeq += 1;
+        deploymentCache.clear();
+        state.selectedModel = null;
+        state.selectedVersion = null;
+        state.userPicked = false;
+        state.confirmStage = null;
+        state.drawer = null;
+        state.stageBanner = null;
+      }
+    }
+    markInputSeen();
+  };
+  app.ontoolresult = (result) => {
+    const parsed = parseToolResult(result);
+    if (parsed?.context) applyContext(parsed.context);
+    hasFetched = true;
+    refresh();
+  };
+  app.onhostcontextchanged = (ctx) => readHostContext(ctx);
+  app.onteardown = () => {
+    loadSeq += 1;
+    drawerSeq += 1;
+    sizer?.disconnect();
+    return {};
+  };
+  app.onerror = (err) => {
+    const message = String(err?.message ?? "");
+    if (message.includes("unknown message ID")) return;
+    console.warn("[ZenML] App error:", message);
+  };
+  let connected = false;
+  try {
+    let timer;
+    await Promise.race([
+      app.connect().then(() => { connected = true; }),
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("no host")), 8000); }),
+    ]).finally(() => clearTimeout(timer));
+  } catch {
+    if (!connected) {
+      state.loaded = true;
+      state.error = new ToolError("no_host", "This view runs inside an MCP Apps host. Add ?demo=1 to preview it with sample data.");
+      render();
+    }
+  }
+  if (connected) {
+    sizer = K.reportSize($("app"), (height) => app.sendSizeChanged({ height }));
+    try {
+      const caps = app.getHostCapabilities?.();
+      state.canMessage = Boolean(caps?.message || caps?.ui?.message);
+      readHostContext(app.getHostContext?.());
+    } catch {}
+    if (!hasFetched) {
+      hasFetched = true;
+      refresh();
+    }
+  }
+}
+</script>
+</body>
+</html>

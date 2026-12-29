@@ -39,9 +39,17 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+from mcp.types import CallToolResult, TextContent
+
+from zenml_mcp import common
 from zenml_mcp.call import ZenMLCall
-from zenml_mcp.client import ZenMLBadRequest
-from zenml_mcp.common import ZENML_READ, default_project_id
+from zenml_mcp.client import ZenMLBadRequest, ZenMLRestError
+from zenml_mcp.common import (
+    ZENML_READ,
+    app_context,
+    default_project_id,
+    version_at_least,
+)
 from zenml_mcp.registry import Tools
 from zenml_mcp.resources import catalog, projected
 
@@ -50,6 +58,7 @@ DASHBOARD_UI_URI = "ui://zenml/apps/pipeline-runs/index.html"
 CHART_UI_URI = "ui://zenml/apps/run-activity-chart/index.html"
 DAG_INSPECTOR_UI_URI = "ui://zenml/apps/dag-inspector/index.html"
 STACK_EXPLORER_UI_URI = "ui://zenml/apps/stack-explorer/index.html"
+MODEL_CONTROL_PLANE_UI_URI = "ui://zenml/apps/model-control-plane/index.html"
 APP_MIME_TYPE = "text/html;profile=mcp-app"
 _EXT_APPS_IMPORT = (
     'import { App } from "https://unpkg.com/@modelcontextprotocol/ext-apps@1.0.1/'
@@ -333,6 +342,11 @@ async def stack_explorer_ui() -> str:
     return _native_view("stack-explorer")
 
 
+async def model_control_plane_ui() -> str:
+    """ZenML MCP App: Model Control Plane (HTML entrypoint)."""  # noqa: DOC201
+    return _native_view("model-control-plane")
+
+
 async def list_apps() -> str:
     """List available MCP Apps provided by this server."""  # noqa: DOC201
     return json.dumps(
@@ -361,6 +375,12 @@ async def list_apps() -> str:
                     "title": "Stack Explorer",
                     "description": "Interactive explorer of stacks, their components, flavor configuration schemas and service connectors.",
                     "entry": STACK_EXPLORER_UI_URI,
+                },
+                {
+                    "id": "zenml.model_control_plane",
+                    "title": "Model Control Plane",
+                    "description": "Interactive Model Control Plane showing models, versions, stage transitions, metric deltas, artifacts, runs and model deployments.",
+                    "entry": MODEL_CONTROL_PLANE_UI_URI,
                 },
             ]
         }
@@ -445,6 +465,87 @@ async def zenml_open_stack_explorer(
     )
 
 
+async def zenml_open_model_control_plane(
+    call: ZenMLCall,
+    model: str | None = None,
+    version: str | None = None,
+    project: str | None = None,
+) -> CallToolResult:
+    """Open an interactive Model Control Plane view for models, versions and deployments.
+
+    `model` is a model name or ID to show first; `version` is a version
+    number, name, ID, or stage (latest, staging, production, archived).
+    Without arguments it opens the latest version of the most recently updated
+    model. The view loads models, version history, metric deltas vs production,
+    artifacts, linked runs, deployments with lineage and redacted config diff,
+    and gated stage promotion controls.
+    """  # noqa: DOC101, DOC103, DOC201
+    target = (
+        f"model {model!r} version {version!r}"
+        if model and version
+        else f"model {model!r}"
+        if model
+        else "the Model Control Plane"
+    )
+    fallback_tools = [
+        "zenml_list_models",
+        "zenml_list_model_versions",
+        "zenml_get_model_version",
+        "zenml_list_model_version_stage_transitions",
+        "zenml_list_model_deployments",
+    ]
+    if call is None or not call.read_only:
+        fallback_tools.append("zenml_set_model_version_stage")
+    tool_list = ", ".join(fallback_tools[:-1]) + f", and {fallback_tools[-1]}"
+    text = (
+        f"Requested the ZenML Model Control Plane for {target}. An MCP "
+        "Apps-capable host can render it and load current data. If no "
+        f"interactive view appears, use {tool_list}."
+    )
+    info = None
+    if call is not None:
+        try:
+            info = await common.server_info(call.client)
+        except ZenMLRestError:
+            info = None
+    has_lineage = (
+        version_at_least(info.version, (0, 100, 0))
+        if info is not None
+        else False
+    )
+    features = {
+        "model_lineage": has_lineage,
+        "stage_transitions": has_lineage,
+        "grouped_artifacts": has_lineage,
+        "deployment_lineage": has_lineage,
+        "deployment_config_diff": has_lineage,
+    }
+    ctx = (
+        app_context(call, info, features=features)
+        if call is not None
+        else {
+            "is_pro": False,
+            "server_version": None,
+            "features": features,
+            "access_level": "read_only",
+            "can_write": False,
+            "hosted": False,
+            "multi_workspace": False,
+            "dashboard_url": None,
+            "brand_url": None,
+        }
+    )
+    return CallToolResult(
+        content=[TextContent(type="text", text=text)],
+        structured_content={
+            "context": ctx,
+            "model": model,
+            "version": version,
+            "project": project,
+        },
+    )
+
+
 async def most_recent_runs(call: ZenMLCall, run_count: int = 10) -> str:
     """Returns the ten most recent runs in the ZenML workspace.
 
@@ -511,6 +612,7 @@ def register(tools: Tools) -> None:
         (CHART_UI_URI, run_activity_chart_ui, _VIEW_META),
         (DAG_INSPECTOR_UI_URI, dag_inspector_ui, _KIT_VIEW_META),
         (STACK_EXPLORER_UI_URI, stack_explorer_ui, _KIT_VIEW_META),
+        (MODEL_CONTROL_PLANE_UI_URI, model_control_plane_ui, _KIT_VIEW_META),
     ):
         tools.resource(uri, mime_type=APP_MIME_TYPE, meta=meta)(read)
     tools.resource(RECENT_RUNS_URI)(most_recent_runs)
@@ -524,6 +626,7 @@ def register(tools: Tools) -> None:
         (CHART_UI_URI, zenml_open_run_activity_chart),
         (DAG_INSPECTOR_UI_URI, zenml_open_dag_inspector),
         (STACK_EXPLORER_UI_URI, zenml_open_stack_explorer),
+        (MODEL_CONTROL_PLANE_UI_URI, zenml_open_model_control_plane),
     ):
         tools.tool(
             annotations=ZENML_READ,

@@ -128,6 +128,8 @@ def test_a_view_inlines_its_library_and_loads_nothing_from_elsewhere(
         r"https?://(?!(?:cloud|docs)\.zenml\.io\b|fonts\.gstatic\.com\b)",
         source,
     )
+    if uri == views.MODEL_CONTROL_PLANE_UI_URI:
+        assert "cloud.zenml.io" not in source
     assert source.count('<script type="module">') == 1
 
 
@@ -137,7 +139,11 @@ def test_the_apps_list_names_both_views() -> None:
     entries = {app["id"]: app["entry"] for app in apps}
     assert entries["zenml.dag_inspector"] == views.DAG_INSPECTOR_UI_URI
     assert entries["zenml.stack_explorer"] == views.STACK_EXPLORER_UI_URI
-    assert len(apps) == 4
+    assert (
+        entries["zenml.model_control_plane"]
+        == views.MODEL_CONTROL_PLANE_UI_URI
+    )
+    assert len(apps) == 5
 
 
 def test_a_view_tool_answers_with_the_tools_to_use_without_it() -> None:
@@ -195,6 +201,10 @@ def _check_calls(
     allowed = {
         "run": {"zenml_get_pipeline_run", "zenml_list_artifact_versions"},
         "stack": {"zenml_list_pipeline_runs", "zenml_get_stack"},
+        "model": {
+            "zenml_mcp_model_control_plane_data",
+            "zenml_set_model_version_stage",
+        },
     }[leaks]
     assert set(named) <= allowed, named
 
@@ -295,6 +305,56 @@ def test_the_stack_explorer_reads_in_the_workspace_it_was_opened_in(
     assert not seen["refused"]
     assert seen["probed"]["stack"] == STACK
     assert seen["probed"]["drawer"]["flavor"] == "kubernetes"
+
+
+@needs_node
+def test_the_model_control_plane_reads_in_the_workspace_it_was_opened_in(
+    tmp_path: Path,
+) -> None:
+    """Opened on a model, the Model Control Plane forwards workspace and loads detail.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    dep_id = "4b1f2c3d-0000-4000-8000-000000000044"
+    probe = (
+        "await (async () => {"
+        f' await openDeployment("{dep_id}");'
+        " return { model: state.data.model.name, version: state.data.version.name,"
+        " drawer: state.drawer.id, lineage: deploymentCache.get(state.drawer.id).data.lineage.artifact_version.artifact };"
+        " })()"
+    )
+    seen = hosted(
+        views.MODEL_CONTROL_PLANE_UI_URI,
+        {"workspace": "research", "model": "churn_model"},
+        probe,
+        tmp_path,
+    )
+    calls = seen["calls"]
+    assert calls[0]["refused"] and "workspace" not in calls[0]["arguments"]
+    for call in calls[1:]:
+        arguments = dict(call["arguments"])
+        assert arguments.pop("workspace") == "research", call
+        assert not call["refused"], call
+        _spec(call["name"]).arguments.model_validate(arguments)
+    assert any(
+        c["name"] == "zenml_mcp_model_control_plane_data"
+        and c["arguments"].get("model") == "churn_model"
+        for c in calls[1:]
+    )
+    assert any(
+        c["name"] == "zenml_mcp_model_control_plane_data"
+        and c["arguments"].get("deployment_id") == dep_id
+        and "model" not in c["arguments"]
+        for c in calls[1:]
+    )
+    assert not seen["refused"]
+    assert seen["probed"] == {
+        "model": "churn_model",
+        "version": "v12",
+        "drawer": dep_id,
+        "lineage": "churn_xgb",
+    }
 
 
 @needs_node

@@ -96,6 +96,10 @@ class ZenMLCall:
             server has. The optional reads after a run start that ZenML
             accepted end by then: the started run comes back without its
             dashboard link rather than as an unknown outcome.
+        hosted: Whether the server is running as a multi-tenant hosted MCP
+            service rather than a local CLI server.
+        multi_workspace: Whether the host routes calls across multiple ZenML
+            workspaces via a `workspace` tool argument.
     """
 
     client: ZenMLRestClient
@@ -103,6 +107,8 @@ class ZenMLCall:
     sensitive_write: Callable[[str], None] = field(default=_allow)
     read_only: bool = False
     deadline: float | None = None
+    hosted: bool = False
+    multi_workspace: bool = False
 
 
 @dataclass(frozen=True)

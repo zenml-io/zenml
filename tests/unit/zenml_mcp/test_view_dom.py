@@ -785,3 +785,193 @@ def test_unconfirmed_edges_keep_tentative_attribute_for_pending_failed_and_selec
         "pending": {"state": "lazy", "tentative": True},
         "selected": {"state": "selected", "tentative": True},
     }
+
+
+@needs_jsdom
+def test_model_control_plane_dynamic_brand_teardown_and_production_row(
+    tmp_path: Path,
+) -> None:
+    """Brand lockup follows context.brand_url, teardown responds, and PR #1227 hides In production on prod.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        const proLogo = document.getElementById("lockup");
+        const proState = {
+          tag: proLogo.tagName,
+          href: proLogo.getAttribute("href"),
+          hasInProdOnStaging: document.body.textContent.includes("In production"),
+          hasHistory: Boolean(document.getElementById("h-history")),
+        };
+        await pickVersion("4b1f2c3d-0000-4000-8000-000000000043");
+        await settle();
+        const hasInProdOnProd = document.body.textContent.includes("In production");
+        const teardown = await hostRequest("ui/resource-teardown", {});
+        return { proState, hasInProdOnProd, teardown };
+    """
+    seen = _dom_probed("zenml_open_model_control_plane", body, tmp_path)
+    assert seen["proState"] == {
+        "tag": "A",
+        "href": "https://pro.zenml.example/",
+        "hasInProdOnStaging": True,
+        "hasHistory": True,
+    }
+    assert seen["hasInProdOnProd"] is False
+    assert seen["teardown"] == {"result": {}}
+
+
+@needs_jsdom
+def test_model_control_plane_oss_legacy_degradation_and_readonly_gating(
+    tmp_path: Path,
+) -> None:
+    """OSS < 0.100.0 unlinks brand, hides history/lineage, falls back to flat artifacts, and gates writes.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        const orig = answers.zenml_mcp_model_control_plane_data;
+        answers.zenml_mcp_model_control_plane_data = (args) => {
+          const base = orig(args);
+          const ctx = {
+            is_pro: false, server_version: "0.98.0",
+            features: { model_lineage: false, stage_transitions: false, grouped_artifacts: false, deployment_lineage: false, deployment_config_diff: false },
+            access_level: "read_only", can_write: false, hosted: false, multi_workspace: false,
+            dashboard_url: null, brand_url: null,
+          };
+          if (args.deployment_id) return { context: ctx, deployment: { ...base.deployment, lineage: null, changes: null } };
+          return { ...base, context: ctx, history: [], artifacts: { ...base.artifacts, mode: "flat", groups: [] } };
+        };
+        await refresh({ hard: true });
+        await settle();
+        const logo = document.getElementById("lockup");
+        const readOnly = Boolean(document.querySelector(".mc-readonly-tag"));
+        const stageBtn = Boolean(document.getElementById("stage-trigger"));
+        const hasHistory = Boolean(document.getElementById("h-history"));
+        const hasLegacyNotice = Boolean(document.querySelector('[data-key="legacy-notice"]'));
+        selectTab("artifacts");
+        await settle();
+        const artTable = document.querySelector(".mc-table")?.dataset.table;
+        await openDeployment("4b1f2c3d-0000-4000-8000-000000000044");
+        await settle();
+        const hasLineage = Boolean(document.querySelector(".mc-lineage"));
+        const hasChanges = Boolean(document.querySelector('[data-key="ps-changes"]'));
+        return { logoTag: logo.tagName, readOnly, stageBtn, hasHistory, hasLegacyNotice, artTable, hasLineage, hasChanges };
+    """
+    seen = _dom_probed("zenml_open_model_control_plane", body, tmp_path)
+    assert seen == {
+        "logoTag": "SPAN",
+        "readOnly": True,
+        "stageBtn": False,
+        "hasHistory": False,
+        "hasLegacyNotice": True,
+        "artTable": "artifacts-flat",
+        "hasLineage": False,
+        "hasChanges": False,
+    }
+
+
+@needs_jsdom
+def test_model_control_plane_stage_promotion_two_step_and_safe_chat(
+    tmp_path: Path,
+) -> None:
+    """Promoting into an occupied stage requires checkbox confirmation and chat sends only UUIDs.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        startStageChange("production");
+        await settle();
+        const btn = () => document.getElementById("confirm-stage-btn");
+        const disabledBefore = btn().disabled;
+        document.getElementById("confirm-replace-check").click();
+        await settle();
+        const disabledAfter = btn().disabled;
+        btn().click();
+        await settle();
+        await sendSafeChatMessage();
+        await settle();
+        return {
+          disabledBefore,
+          disabledAfter,
+          banner: state.stageBanner?.text ?? null,
+          chatText: messages[0]?.content?.text ?? null,
+        };
+    """
+    seen = _dom_probed("zenml_open_model_control_plane", body, tmp_path)
+    assert seen["disabledBefore"] is True
+    assert seen["disabledAfter"] is False
+    assert "archived v9" in (seen["banner"] or "")
+    assert "4b1f2c3d-0000-4000-8000-000000000042" in (seen["chatText"] or "")
+    # Prompt-injection guard: never interpolates model/version names into chat messages.
+    assert "churn_model" not in (seen["chatText"] or "")
+
+
+@needs_jsdom
+def test_model_control_plane_deployment_drawer_lineage_and_diff_toggle(
+    tmp_path: Path,
+) -> None:
+    """Deployment drawer shows lineage and toggles unchanged config diff rows.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        selectTab("deployments");
+        await settle();
+        await openDeployment("4b1f2c3d-0000-4000-8000-000000000044");
+        await settle();
+        const lineageSteps = document.querySelectorAll(".mc-lineage__step").length;
+        const rowsBefore = document.querySelectorAll('[data-table="config-diff"] .mcp-table-row').length;
+        document.querySelector('[data-act="toggle-unchanged"]').click();
+        await settle();
+        const rowsAfter = document.querySelectorAll('[data-table="config-diff"] .mcp-table-row').length;
+        return { lineageSteps, rowsBefore, rowsAfter };
+    """
+    seen = _dom_probed("zenml_open_model_control_plane", body, tmp_path)
+    assert seen == {"lineageSteps": 4, "rowsBefore": 1, "rowsAfter": 2}
+
+
+@needs_jsdom
+def test_model_control_plane_confirm_focus_and_drawer_reverse_order(
+    tmp_path: Path,
+) -> None:
+    """Stage confirm focuses checkbox & restores trigger; out-of-order drawer loads don't stall.
+
+    Args:
+        tmp_path: Where the served view is written.
+    """
+    body = """
+        startStageChange("production");
+        await settle();
+        const focusedOnOpen = document.activeElement?.id;
+        cancelStageChange();
+        await settle();
+        const focusedOnCancel = document.activeElement?.id;
+
+        // Reverse-order drawer resolution: open A, then B, resolve B first, resolve A second, reopen A.
+        const origCall = app.callServerTool.bind(app);
+        let releaseA;
+        const gateA = new Promise((r) => { releaseA = r; });
+        app.callServerTool = async (req) => {
+          if (req.arguments?.deployment_id === "dep-a") await gateA;
+          return origCall(req);
+        };
+        const pA = openDeployment("dep-a");
+        const pB = openDeployment("dep-b");
+        await pB;
+        releaseA();
+        await pA;
+        await openDeployment("dep-a");
+        await settle();
+        const statusA = deploymentCache.get("dep-a")?.status;
+        return { focusedOnOpen, focusedOnCancel, statusA };
+    """
+    seen = _dom_probed("zenml_open_model_control_plane", body, tmp_path)
+    assert seen == {
+        "focusedOnOpen": "confirm-replace-check",
+        "focusedOnCancel": "stage-trigger",
+        "statusA": "ok",
+    }
