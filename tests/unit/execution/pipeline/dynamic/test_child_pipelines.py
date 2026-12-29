@@ -14,6 +14,7 @@
 """End-to-end tests for child pipelines."""
 
 import datetime
+import sys
 import threading
 import time
 from typing import Any, Dict, Optional, Tuple
@@ -23,12 +24,89 @@ import pytest
 
 from zenml import pipeline, step, wait
 from zenml.client import Client
+from zenml.constants import ENV_ZENML_DISABLE_INTERACTIVE_INPUT
 from zenml.enums import (
     ExecutionStatus,
     HookType,
     RunWaitConditionResolution,
 )
+from zenml.execution.pipeline.dynamic import (
+    future_registry as future_registry_module,
+)
+from zenml.execution.pipeline.dynamic import (
+    runner as runner_module,
+)
 from zenml.integrations.registry import integration_registry
+
+
+class _FastClock:
+    """Proxy for `time` that caps internal poll sleeps and optionally advances virtual time."""
+
+    def __init__(
+        self,
+        *,
+        max_sleep: float = 0.02,
+        advance_on_sleep: bool = False,
+        advance_gate: Optional[threading.Event] = None,
+    ) -> None:
+        self._max_sleep = max_sleep
+        self._advance_on_sleep = advance_on_sleep
+        self._advance_gate = advance_gate
+        self._lock = threading.Lock()
+        self._offset = 0.0
+
+    def time(self) -> float:
+        with self._lock:
+            return time.time() + self._offset
+
+    def sleep(self, seconds: float) -> None:
+        capped = min(seconds, self._max_sleep)
+        time.sleep(capped)
+        if self._advance_on_sleep and seconds > capped:
+            if self._advance_gate is None or self._advance_gate.is_set():
+                with self._lock:
+                    self._offset += seconds - capped
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(time, name)
+
+
+def _install_fast_clock(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    advance_on_sleep: bool = False,
+    advance_gate: Optional[threading.Event] = None,
+) -> None:
+    clock = _FastClock(
+        advance_on_sleep=advance_on_sleep, advance_gate=advance_gate
+    )
+    monkeypatch.setattr(runner_module, "time", clock)
+    monkeypatch.setattr(future_registry_module, "time", clock)
+
+
+@pytest.fixture(autouse=True)
+def _disable_interactive_wait_prompt(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Prevent local wait tests from blocking on terminal prompts."""
+    monkeypatch.setenv(ENV_ZENML_DISABLE_INTERACTIVE_INPUT, "true")
+
+
+@pytest.fixture
+def fast_poll_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cap internal runner poll sleeps without altering real timeout deadlines."""
+    _install_fast_clock(monkeypatch, advance_on_sleep=False)
+
+
+@pytest.fixture
+def fast_timeout_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cap internal poll sleeps and advance virtual time for pause-timeout tests."""
+    _install_fast_clock(monkeypatch, advance_on_sleep=True)
+
+
+# Per-test synchronization events swapped via monkeypatch for overlap tests.
+_child_started: Optional[threading.Event] = None
+_allow_child_finish: Optional[threading.Event] = None
+_child_failed: Optional[threading.Event] = None
+_child_wait_entered: Optional[threading.Event] = None
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -72,9 +150,31 @@ def step_add(a: int, b: int) -> int:
 
 
 @step
-def step_sleep_then_emit(value: int = 7, seconds: float = 0.5) -> int:
-    time.sleep(seconds)
+def step_gated_emit(value: int = 7) -> int:
+    if _child_started is not None:
+        _child_started.set()
+    if _allow_child_finish is not None:
+        assert _allow_child_finish.wait(timeout=20.0), (
+            "Test did not release gated child step"
+        )
     return value
+
+
+@step
+def step_wait_for_child_wait_condition() -> None:
+    if _child_wait_entered is not None:
+        assert _child_wait_entered.wait(timeout=20.0), (
+            "Child did not enter wait() before parent failure"
+        )
+
+
+@step
+def step_raise_and_signal() -> None:
+    try:
+        raise RuntimeError("step_raise: intentional test failure")
+    finally:
+        if _child_failed is not None:
+            _child_failed.set()
 
 
 @step
@@ -124,7 +224,7 @@ def _latest_run_id(
     *,
     after: Optional[datetime.datetime] = None,
     timeout: float = 20.0,
-    poll_interval: float = 1.0,
+    poll_interval: float = 0.02,
     thread: Optional[threading.Thread] = None,
     holder: Optional[Dict[str, Any]] = None,
 ) -> UUID:
@@ -198,7 +298,7 @@ def _resolve_pending_wait(
                 "wait condition was visible."
             )
 
-        time.sleep(0.1)
+        time.sleep(0.02)
     raise TimeoutError(
         f"No pending wait condition on run {pipeline_run_id} after {timeout}s"
     )
@@ -481,7 +581,7 @@ def waiting_pipeline_returns_value() -> int:
     return step_double(answer)
 
 
-def test_wait_continue_returns_typed_value() -> None:
+def test_wait_continue_returns_typed_value(fast_poll_clock: None) -> None:
     thread, holder, started_at = _run_in_thread(waiting_pipeline_returns_value)
     run_id = _latest_run_id(
         "waiting_pipeline_returns_value",
@@ -507,7 +607,7 @@ def waiting_pipeline_no_schema() -> None:
     step_emit_int()
 
 
-def test_wait_continue_without_schema_proceeds() -> None:
+def test_wait_continue_without_schema_proceeds(fast_poll_clock: None) -> None:
     thread, holder, started_at = _run_in_thread(waiting_pipeline_no_schema)
     run_id = _latest_run_id(
         "waiting_pipeline_no_schema",
@@ -527,7 +627,7 @@ def waiting_pipeline_to_be_aborted() -> None:
     step_emit_int()  # Must not run.
 
 
-def test_wait_abort_aborts_run() -> None:
+def test_wait_abort_aborts_run(fast_poll_clock: None) -> None:
     thread, holder, started_at = _run_in_thread(waiting_pipeline_to_be_aborted)
     run_id = _latest_run_id(
         "waiting_pipeline_to_be_aborted",
@@ -562,7 +662,7 @@ def waiting_pipeline_aborted_with_hooks() -> None:
     step_emit_int()  # Must not run.
 
 
-def test_wait_abort_fires_run_end_hook_only() -> None:
+def test_wait_abort_fires_run_end_hook_only(fast_poll_clock: None) -> None:
     thread, holder, started_at = _run_in_thread(
         waiting_pipeline_aborted_with_hooks
     )
@@ -585,7 +685,7 @@ def test_wait_abort_fires_run_end_hook_only() -> None:
 
 @pipeline(dynamic=True, enable_cache=False)
 def waiting_pipeline_short_timeout() -> None:
-    wait(timeout=2, poll_interval=1)
+    wait(timeout=1, poll_interval=1)
     step_emit_int()
 
 
@@ -605,7 +705,7 @@ def test_wait_timeout_pauses_run_when_no_other_work() -> None:
 
 @pipeline(dynamic=True, enable_cache=False)
 def child_slow_doubles_pipeline(x: int) -> int:
-    return step_double(step_sleep_then_emit(value=x, seconds=0.5))
+    return step_double(step_gated_emit(value=x))
 
 
 @pipeline(dynamic=True, enable_cache=False)
@@ -616,23 +716,35 @@ def parent_waits_with_concurrent_child_running() -> None:
     step_assert_int(value=answer, expected=99)
 
 
-def test_parent_waits_while_child_runs_then_wait_resolves() -> None:
+def test_parent_waits_while_child_runs_then_wait_resolves(
+    monkeypatch: pytest.MonkeyPatch, fast_poll_clock: None
+) -> None:
+    started = threading.Event()
+    allow_finish = threading.Event()
+    monkeypatch.setattr(sys.modules[__name__], "_child_started", started)
+    monkeypatch.setattr(
+        sys.modules[__name__], "_allow_child_finish", allow_finish
+    )
     thread, holder, started_at = _run_in_thread(
         parent_waits_with_concurrent_child_running
     )
-    parent_run_id = _latest_run_id(
-        "parent_waits_with_concurrent_child_running",
-        after=started_at,
-        thread=thread,
-        holder=holder,
-    )
-    _resolve_pending_wait(
-        parent_run_id,
-        result=99,
-        timeout=15,
-        thread=thread,
-        holder=holder,
-    )
+    try:
+        assert started.wait(timeout=20.0), "Concurrent child never started"
+        parent_run_id = _latest_run_id(
+            "parent_waits_with_concurrent_child_running",
+            after=started_at,
+            thread=thread,
+            holder=holder,
+        )
+        _resolve_pending_wait(
+            parent_run_id,
+            result=99,
+            timeout=15,
+            thread=thread,
+            holder=holder,
+        )
+    finally:
+        allow_finish.set()
     _wait_for_thread(thread)
     assert "exc" not in holder, holder.get("exc")
     assert holder["run"].status.is_successful
@@ -655,9 +767,9 @@ def parent_runs_concurrent_child_that_waits() -> None:
     step_assert_int(value=future.result().load(), expected=84)
 
 
-def test_child_waits_while_parent_does_other_work_then_child_wait_resolves() -> (
-    None
-):
+def test_child_waits_while_parent_does_other_work_then_child_wait_resolves(
+    fast_poll_clock: None,
+) -> None:
     thread, holder, started_at = _run_in_thread(
         parent_runs_concurrent_child_that_waits
     )
@@ -676,7 +788,7 @@ def test_child_waits_while_parent_does_other_work_then_child_wait_resolves() -> 
         if children.total >= 1:
             child_run_id = children.items[0].id
             break
-        time.sleep(0.1)
+        time.sleep(0.02)
     assert child_run_id is not None, "Child run never appeared"
 
     _resolve_pending_wait(
@@ -701,7 +813,9 @@ def parent_waits_then_child_inline_wait() -> int:
     return step_add(a=a, b=b)
 
 
-def test_parent_run_resolves_two_sequential_waits() -> None:
+def test_parent_run_resolves_two_sequential_waits(
+    fast_poll_clock: None,
+) -> None:
     thread, holder, started_at = _run_in_thread(
         parent_waits_then_child_inline_wait
     )
@@ -728,7 +842,7 @@ def test_parent_run_resolves_two_sequential_waits() -> None:
 
 @pipeline(dynamic=True, enable_cache=False)
 def child_failing_for_parent_wait_test() -> None:
-    step_raise()
+    step_raise_and_signal()
 
 
 @pipeline(dynamic=True, enable_cache=False)
@@ -742,9 +856,19 @@ def parent_waits_with_concurrent_failing_child() -> None:
     wait(schema=int, timeout=3, poll_interval=1)
 
 
-def test_parent_wait_run_fails_when_concurrent_child_fails() -> None:
+def test_parent_wait_run_fails_when_concurrent_child_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    child_failed = threading.Event()
+    monkeypatch.setattr(sys.modules[__name__], "_child_failed", child_failed)
+    # Only advance virtual time past the wait deadline after the child fails,
+    # guaranteeing the child fails while the parent is still polling.
+    _install_fast_clock(
+        monkeypatch, advance_on_sleep=True, advance_gate=child_failed
+    )
     with pytest.raises(BaseException, match="step_raise"):
         parent_waits_with_concurrent_failing_child()
+    assert child_failed.is_set()
     run_id = _latest_run_id("parent_waits_with_concurrent_failing_child")
     parent = _refresh(run_id)
     assert parent.status.is_failed
@@ -761,14 +885,35 @@ def child_waits_long_for_parent_fail_test() -> int:
 @pipeline(dynamic=True, enable_cache=False)
 def parent_fails_during_concurrent_child_wait() -> None:
     child_waits_long_for_parent_fail_test.submit()
-    # Give the child runner a moment to enter `wait()` before we fail.
-    step_sleep_then_emit(seconds=0.5)
+    # Wait until the child runner has actually entered `wait()` before failing.
+    step_wait_for_child_wait_condition()
     step_raise()
 
 
-def test_child_wait_settles_when_parent_fails() -> None:
+def test_child_wait_settles_when_parent_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    child_wait_entered = threading.Event()
+    monkeypatch.setattr(
+        sys.modules[__name__], "_child_wait_entered", child_wait_entered
+    )
+    store_cls = type(Client().zen_store)
+    original_create = store_cls.create_run_wait_condition
+
+    def _signal_wait_entered(self: Any, *args: Any, **kwargs: Any) -> Any:
+        result = original_create(self, *args, **kwargs)
+        child_wait_entered.set()
+        return result
+
+    monkeypatch.setattr(
+        store_cls, "create_run_wait_condition", _signal_wait_entered
+    )
+    _install_fast_clock(
+        monkeypatch, advance_on_sleep=True, advance_gate=child_wait_entered
+    )
     with pytest.raises(BaseException, match="step_raise"):
         parent_fails_during_concurrent_child_wait()
+    assert child_wait_entered.is_set()
     run_id = _latest_run_id("parent_fails_during_concurrent_child_wait")
     parent = _refresh(run_id)
     assert parent.status.is_failed
@@ -798,7 +943,9 @@ def parent_awaits_paused_child_via_future_wait() -> None:
     future.wait()
 
 
-def test_parent_pauses_when_future_wait_observes_paused_child() -> None:
+def test_parent_pauses_when_future_wait_observes_paused_child(
+    fast_timeout_clock: None,
+) -> None:
     parent_awaits_paused_child_via_future_wait()
     run_id = _latest_run_id("parent_awaits_paused_child_via_future_wait")
     parent = _refresh(run_id)
@@ -817,7 +964,9 @@ def parent_sync_step_after_paused_child() -> None:
     step_emit_int(value=99, after=future)
 
 
-def test_parent_pauses_when_sync_step_depends_on_paused_child() -> None:
+def test_parent_pauses_when_sync_step_depends_on_paused_child(
+    fast_timeout_clock: None,
+) -> None:
     parent_sync_step_after_paused_child()
     run_id = _latest_run_id("parent_sync_step_after_paused_child")
     parent = _refresh(run_id)
@@ -839,7 +988,9 @@ def parent_async_step_after_paused_child() -> None:
     step_emit_int.submit(value=99, after=future)
 
 
-def test_parent_pauses_when_async_step_depends_on_paused_child() -> None:
+def test_parent_pauses_when_async_step_depends_on_paused_child(
+    fast_timeout_clock: None,
+) -> None:
     parent_async_step_after_paused_child()
     run_id = _latest_run_id("parent_async_step_after_paused_child")
     parent = _refresh(run_id)
@@ -856,7 +1007,9 @@ def parent_sync_calls_waiting_child_and_exits() -> None:
     child_waits_short_for_pause_test()
 
 
-def test_sync_child_wait_timeout_pauses_both_parent_and_child() -> None:
+def test_sync_child_wait_timeout_pauses_both_parent_and_child(
+    fast_timeout_clock: None,
+) -> None:
     parent_sync_calls_waiting_child_and_exits()
     run_id = _latest_run_id("parent_sync_calls_waiting_child_and_exits")
     parent = _refresh(run_id)
@@ -871,7 +1024,9 @@ def parent_submits_waiting_child_and_exits() -> None:
     child_waits_short_for_pause_test.submit()
 
 
-def test_submit_child_wait_timeout_pauses_both_parent_and_child() -> None:
+def test_submit_child_wait_timeout_pauses_both_parent_and_child(
+    fast_timeout_clock: None,
+) -> None:
     parent_submits_waiting_child_and_exits()
     run_id = _latest_run_id("parent_submits_waiting_child_and_exits")
     parent = _refresh(run_id)

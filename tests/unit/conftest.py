@@ -11,13 +11,16 @@
 #  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express
 #  or implied. See the License for the specific language governing
 #  permissions and limitations under the License.
+import shutil
 from collections import defaultdict
 from datetime import datetime
-from typing import Any, Callable, Dict, List, Optional
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterator, List, Optional
 from uuid import uuid4
 
 import pytest
 
+from tests.harness.utils import get_sqlite_template_db
 from zenml.artifact_stores.local_artifact_store import (
     LocalArtifactStore,
     LocalArtifactStoreConfig,
@@ -94,6 +97,35 @@ from zenml.stack.stack_component import (
 from zenml.step_operators import BaseStepOperator, BaseStepOperatorConfig
 from zenml.steps import StepContext, step
 from zenml.steps.entrypoint_function_utils import StepArtifact
+from zenml.zen_stores.sql_zen_store import (
+    SqlZenStore,
+    SqlZenStoreConfiguration,
+)
+
+
+@pytest.fixture
+def sqlite_sql_store(
+    tmp_path: Path,
+    tmp_path_factory: pytest.TempPathFactory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Iterator[SqlZenStore]:
+    """Create an isolated SQLite SqlZenStore cloned from the session template."""
+    template_db = get_sqlite_template_db(tmp_path_factory)
+    db_dir = tmp_path / "zenml-cfg"
+    db_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("ZENML_CONFIG_PATH", str(db_dir))
+    db_path = db_dir / "test.db"
+    shutil.copy2(template_db, db_path)
+    config = SqlZenStoreConfiguration(url=f"sqlite:///{db_path}")
+    store = SqlZenStore(
+        config=config,
+        skip_migrations=True,
+        skip_default_registrations=True,
+    )
+    try:
+        yield store
+    finally:
+        store.engine.dispose()
 
 
 @pytest.fixture

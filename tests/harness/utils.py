@@ -37,9 +37,66 @@ from zenml.constants import (
     DEFAULT_PROJECT_NAME,
     ENV_ZENML_CONFIG_PATH,
     ENV_ZENML_DEBUG,
+    ENV_ZENML_DISABLE_DATABASE_MIGRATION,
+    ENV_ZENML_STORE_PREFIX,
 )
 from zenml.login.credentials_store import CredentialsStore
 from zenml.stack.stack import Stack
+from zenml.zen_stores.sql_zen_store import (
+    SQLDatabaseDriver,
+    SqlZenStore,
+    SqlZenStoreConfiguration,
+)
+
+_SQLITE_TEMPLATE_DB: Optional[Path] = None
+
+
+def get_sqlite_template_db(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Return a session-cached, normally initialized SQLite database file.
+
+    Builds one SQLite database via standard ``SqlZenStore`` startup (schema
+    creation, Alembic revision stamping, and default registrations) once per
+    pytest process so isolated tests can clone it in milliseconds via file copy
+    instead of repeating initialization on every test.
+
+    Args:
+        tmp_path_factory: A pytest fixture that provides a temporary directory.
+
+    Returns:
+        Path to the immutable template SQLite database file.
+    """
+    global _SQLITE_TEMPLATE_DB
+    if _SQLITE_TEMPLATE_DB is not None and _SQLITE_TEMPLATE_DB.exists():
+        return _SQLITE_TEMPLATE_DB
+
+    template_dir = tmp_path_factory.mktemp("pytest-sqlite-template")
+    db_path = template_dir / "zenml.db"
+
+    orig_config_path = os.getenv(ENV_ZENML_CONFIG_PATH)
+    orig_disable_migration = os.getenv(ENV_ZENML_DISABLE_DATABASE_MIGRATION)
+    try:
+        os.environ[ENV_ZENML_CONFIG_PATH] = str(template_dir)
+        os.environ.pop(ENV_ZENML_DISABLE_DATABASE_MIGRATION, None)
+        config = SqlZenStoreConfiguration(url=f"sqlite:///{db_path}")
+        store = SqlZenStore(config=config, skip_default_registrations=False)
+        try:
+            _ = store.get_store_info()
+        finally:
+            store.engine.dispose()
+    finally:
+        if orig_config_path is not None:
+            os.environ[ENV_ZENML_CONFIG_PATH] = orig_config_path
+        else:
+            os.environ.pop(ENV_ZENML_CONFIG_PATH, None)
+        if orig_disable_migration is not None:
+            os.environ[ENV_ZENML_DISABLE_DATABASE_MIGRATION] = (
+                orig_disable_migration
+            )
+        else:
+            os.environ.pop(ENV_ZENML_DISABLE_DATABASE_MIGRATION, None)
+
+    _SQLITE_TEMPLATE_DB = db_path
+    return db_path
 
 
 def cleanup_folder(path: str) -> None:
@@ -250,6 +307,15 @@ def clean_default_client_session(
     orig_config_path = os.getenv(ENV_ZENML_CONFIG_PATH)
     original_credentials = CredentialsStore.get_instance()
 
+    use_sqlite_template = not any(
+        key.startswith(ENV_ZENML_STORE_PREFIX) for key in os.environ
+    )
+    template_db = (
+        get_sqlite_template_db(tmp_path_factory)
+        if use_sqlite_template
+        else None
+    )
+
     CredentialsStore.reset_instance()
     GlobalConfiguration._reset_instance()
     Client._reset_instance()
@@ -265,26 +331,56 @@ def clean_default_client_session(
     gc = GlobalConfiguration()
     gc.analytics_opt_in = False
     client = Client()
-    _ = client.zen_store
+
+    store_cfg = gc.store_configuration
+    if (
+        template_db is not None
+        and isinstance(store_cfg, SqlZenStoreConfiguration)
+        and store_cfg.driver == SQLDatabaseDriver.SQLITE
+        and store_cfg.database
+        and not os.path.exists(store_cfg.database)
+    ):
+        db_target = Path(store_cfg.database)
+        db_target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(template_db, db_target)
+        orig_disable_migration = os.getenv(
+            ENV_ZENML_DISABLE_DATABASE_MIGRATION
+        )
+        os.environ[ENV_ZENML_DISABLE_DATABASE_MIGRATION] = "true"
+        try:
+            store = client.zen_store
+        finally:
+            if orig_disable_migration is not None:
+                os.environ[ENV_ZENML_DISABLE_DATABASE_MIGRATION] = (
+                    orig_disable_migration
+                )
+            else:
+                os.environ.pop(ENV_ZENML_DISABLE_DATABASE_MIGRATION, None)
+    else:
+        store = client.zen_store
 
     logging.info(f"Tests are running in clean environment: {tmp_path}")
 
-    yield client
+    try:
+        yield client
+    finally:
+        if isinstance(store, SqlZenStore):
+            store.engine.dispose()
 
-    # restore the global configuration path
-    if orig_config_path:
-        os.environ[ENV_ZENML_CONFIG_PATH] = orig_config_path
-    else:
-        del os.environ[ENV_ZENML_CONFIG_PATH]
+        # restore the global configuration path
+        if orig_config_path:
+            os.environ[ENV_ZENML_CONFIG_PATH] = orig_config_path
+        else:
+            os.environ.pop(ENV_ZENML_CONFIG_PATH, None)
 
-    # restore the global configuration, the client and the credentials store
-    GlobalConfiguration._reset_instance(original_config)
-    Client._reset_instance(original_client)
-    CredentialsStore.reset_instance(original_credentials)
+        # restore the global configuration, the client and the credentials store
+        GlobalConfiguration._reset_instance(original_config)
+        Client._reset_instance(original_client)
+        CredentialsStore.reset_instance(original_credentials)
 
-    # remove all traces, and change working directory back to base path
-    os.chdir(orig_cwd)
-    cleanup_folder(str(tmp_path))
+        # remove all traces, and change working directory back to base path
+        os.chdir(orig_cwd)
+        cleanup_folder(str(tmp_path))
 
 
 def check_test_requirements(
