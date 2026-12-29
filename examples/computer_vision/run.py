@@ -81,7 +81,7 @@ def main() -> None:
         "--samples",
         type=int,
         default=50,
-        help="Number of COCO samples to use for training (default: 50)",
+        help="Total COCO samples for training and validation (minimum: 2, default: 50)",
     )
 
     parser.add_argument(
@@ -114,8 +114,12 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.train:
+        if args.samples < 2:
+            parser.error(
+                "--samples must be at least 2 for training and validation"
+            )
         logger.info(
-            f"Training {args.model} on {args.samples} COCO samples for {args.epochs} epochs..."
+            f"Splitting {args.samples} COCO samples to train and validate {args.model} for {args.epochs} epochs..."
         )
 
         # Run training pipeline
@@ -212,7 +216,7 @@ OPTIONS:
                                   • HTTP URL: https://example.com/image.jpg
                                   • Base64 data URI: data:image/jpeg;base64,...
                                   (default: ultralytics bus.jpg)
-  --samples N                     COCO samples for training (default: 50)
+  --samples N                     Total COCO samples for training and validation (minimum: 2, default: 50)
   --epochs N                      Training epochs (default: 1)
   --model NAME                    YOLO model (default: yolov8n.pt)
   --confidence FLOAT              Detection threshold (default: 0.25)

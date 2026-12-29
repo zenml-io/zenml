@@ -31,7 +31,9 @@ python run.py --train --samples 50 --epochs 3
 python run.py --train --samples 50 --epochs 3 --disable-fiftyone-analysis
 ```
 
-This downloads 50 COCO validation images via FiftyOne, trains a YOLOv8 nano model for 3 epochs, runs inference on the original FiftyOne dataset, and provides interactive analysis capabilities.
+Both commands load 50 images from COCO's validation split. The example fine-tunes YOLOv8n on 40 images for 3 epochs and validates on the other 10. These scores describe the example's holdout only.
+
+`--samples` counts both sets. The exporter requires at least two distinct image paths and reserves about 20% for validation (at least one). A fixed seed keeps the split stable for the same paths. The optional FiftyOne analysis explores all 50 images, including training images. Use the YOLO validation scores to assess performance on held-out images.
 
 **Deploy as a real-time service** ([see code](pipelines/inference_pipeline.py)):
 
@@ -135,7 +137,7 @@ This example includes a `FiftyOneAnnotator` class that encapsulates all FiftyOne
 
 - 📄 [View FiftyOne annotator documentation](./annotators/README.md)
 - 🔧 [View annotator implementation](./annotators/fiftyone_annotator.py)
-- 🎯 **Key fix**: Proper COCO 80-class mapping ensures successful training (mAP@50: 0.799) vs broken training (0 mAP)
+- 🎯 **Key fix**: Both splits use the same 80-class COCO mapping.
 
 ### **Custom Materializers**
 
