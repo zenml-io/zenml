@@ -15,10 +15,12 @@
 import subprocess
 import sys
 from importlib.metadata import version
+from types import SimpleNamespace
 
 import pytest
 
 from zenml.cli.utils import install_packages
+from zenml.enums import StackComponentType
 from zenml.utils import requirements_utils
 
 
@@ -62,3 +64,39 @@ def test_install_packages_pins_installed_zenml(mocker):
     install_packages(["sagemaker"])
 
     assert f"zenml=={version('zenml')}" in check_call.call_args.args[0]
+
+
+def test_get_requirements_for_stack_collects_all_components_per_type(
+    mocker,
+) -> None:
+    """Requirements from every component of repeatable types are combined."""
+    orch = SimpleNamespace(name="orch")
+    op_a = SimpleNamespace(name="op_a")
+    op_b = SimpleNamespace(name="op_b")
+    stack = SimpleNamespace(
+        components={
+            StackComponentType.ORCHESTRATOR: [orch],
+            StackComponentType.STEP_OPERATOR: [op_a, op_b],
+        }
+    )
+
+    reqs_by_name = {
+        "orch": (["kubernetes>=28.0"], ["git"]),
+        "op_a": (["kubernetes>=28.0", "boto3"], ["curl"]),
+        "op_b": (["modal>=0.60"], ["git", "jq"]),
+    }
+
+    mocker.patch.object(
+        requirements_utils,
+        "get_requirements_for_component",
+        side_effect=lambda component, python_version=None: reqs_by_name[
+            component.name
+        ],
+    )
+
+    pypi, apt = requirements_utils.get_requirements_for_stack(
+        stack=stack, python_version="3.12"
+    )
+
+    assert pypi == ["boto3", "kubernetes>=28.0", "modal>=0.60"]
+    assert apt == ["curl", "git", "jq"]

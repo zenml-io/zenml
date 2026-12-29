@@ -304,18 +304,11 @@ async def _refuse_unrunnable_stack(
 
     Raises:
         ZenMLBadRequest: If a component has a custom flavor or is local, or
-            where the SDK's assertions fail: a type with several components,
-            or a flavor not found exactly once.
+            where the SDK's assertion fails because a flavor is not found
+            exactly once.
     """
     stack = await _hydrated(client, "/stacks", stack)
     for components in (meta_of(stack).get("components") or {}).values():
-        # The SDK asserts one component per type and one flavor per component;
-        # where its assertion would fail, the stack is refused as invalid.
-        if len(components) != 1:
-            raise ZenMLBadRequest(
-                "Unable to run pipeline from the server on a stack with "
-                "several components of one type."
-            )
         for component in components:
             flavors = await client.get(
                 "/flavors",

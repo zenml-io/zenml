@@ -42,19 +42,18 @@ def get_requirements_for_stack(
     apt_packages: Set[str] = set()
 
     for component_list in stack.components.values():
-        assert len(component_list) == 1
-        component = component_list[0]
-        (
-            component_pypi_requirements,
-            component_apt_packages,
-        ) = get_requirements_for_component(
-            component=component,
-            python_version=python_version,
-        )
-        pypi_requirements = pypi_requirements.union(
-            component_pypi_requirements
-        )
-        apt_packages = apt_packages.union(component_apt_packages)
+        for component in component_list:
+            (
+                component_pypi_requirements,
+                component_apt_packages,
+            ) = get_requirements_for_component(
+                component=component,
+                python_version=python_version,
+            )
+            pypi_requirements = pypi_requirements.union(
+                component_pypi_requirements
+            )
+            apt_packages = apt_packages.union(component_apt_packages)
 
     return sorted(pypi_requirements), sorted(apt_packages)
 

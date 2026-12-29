@@ -11,11 +11,13 @@
 #  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express
 #  or implied. See the License for the specific language governing
 #  permissions and limitations under the License.
+from types import SimpleNamespace
 from uuid import uuid4
 
+import pytest
 from pytest_mock import MockerFixture
 
-from zenml.enums import ExecutionStatus
+from zenml.enums import ExecutionStatus, StackComponentType
 from zenml.pipelines import run_utils
 
 
@@ -70,3 +72,141 @@ def test_wait_continues_if_run_resumes_during_fetch(
 
     assert run_utils.wait_for_pipeline_run_to_finish(run_id) is completed
     sleep.assert_called_once_with(1)
+
+
+def _make_component(
+    component_type: StackComponentType,
+    flavor_name: str,
+    configuration: dict[str, object] | None = None,
+) -> SimpleNamespace:
+    """Create a minimal component stub for stack validation tests."""
+    return SimpleNamespace(
+        type=component_type,
+        flavor_name=flavor_name,
+        configuration=configuration or {},
+    )
+
+
+def test_validate_stack_is_runnable_from_server_allows_multiple_step_operators(
+    mocker: MockerFixture,
+) -> None:
+    """Stacks with multiple remote step operators pass server validation."""
+    stack = SimpleNamespace(
+        components={
+            StackComponentType.ORCHESTRATOR: [
+                _make_component(StackComponentType.ORCHESTRATOR, "kubernetes")
+            ],
+            StackComponentType.ARTIFACT_STORE: [
+                _make_component(StackComponentType.ARTIFACT_STORE, "s3")
+            ],
+            StackComponentType.STEP_OPERATOR: [
+                _make_component(
+                    StackComponentType.STEP_OPERATOR, "kubernetes"
+                ),
+                _make_component(StackComponentType.STEP_OPERATOR, "sagemaker"),
+            ],
+        }
+    )
+
+    flavor_model = SimpleNamespace(is_custom=False)
+    zen_store = mocker.Mock()
+    zen_store.list_flavors.return_value = [flavor_model]
+    flavor = mocker.Mock()
+    flavor.config_class.return_value = SimpleNamespace(is_local=False)
+    mocker.patch.object(run_utils.Flavor, "from_model", return_value=flavor)
+
+    run_utils.validate_stack_is_runnable_from_server(
+        zen_store=zen_store, stack=stack
+    )
+
+    queried = [
+        (call.args[0].type, call.args[0].name)
+        for call in zen_store.list_flavors.call_args_list
+    ]
+    assert queried == [
+        (StackComponentType.ORCHESTRATOR, "kubernetes"),
+        (StackComponentType.ARTIFACT_STORE, "s3"),
+        (StackComponentType.STEP_OPERATOR, "kubernetes"),
+        (StackComponentType.STEP_OPERATOR, "sagemaker"),
+    ]
+
+
+def test_validate_stack_is_runnable_from_server_rejects_custom_secondary_step_operator(
+    mocker: MockerFixture,
+) -> None:
+    """A custom non-default step operator is rejected."""
+    stack = SimpleNamespace(
+        components={
+            StackComponentType.ORCHESTRATOR: [
+                _make_component(StackComponentType.ORCHESTRATOR, "kubernetes")
+            ],
+            StackComponentType.STEP_OPERATOR: [
+                _make_component(
+                    StackComponentType.STEP_OPERATOR, "kubernetes"
+                ),
+                _make_component(StackComponentType.STEP_OPERATOR, "custom_op"),
+            ],
+        }
+    )
+
+    flavors_by_name = {
+        "kubernetes": SimpleNamespace(is_custom=False),
+        "custom_op": SimpleNamespace(is_custom=True),
+    }
+
+    zen_store = mocker.Mock()
+    zen_store.list_flavors.side_effect = lambda flt: [
+        flavors_by_name[flt.name]
+    ]
+    flavor = mocker.Mock()
+    flavor.config_class.return_value = SimpleNamespace(is_local=False)
+    mocker.patch.object(run_utils.Flavor, "from_model", return_value=flavor)
+
+    with pytest.raises(ValueError, match="custom flavor"):
+        run_utils.validate_stack_is_runnable_from_server(
+            zen_store=zen_store, stack=stack
+        )
+
+
+def test_validate_stack_is_runnable_from_server_checks_each_same_flavor_config(
+    mocker: MockerFixture,
+) -> None:
+    """Every component's configuration is validated even when sharing a flavor."""
+    stack = SimpleNamespace(
+        components={
+            StackComponentType.ORCHESTRATOR: [
+                _make_component(StackComponentType.ORCHESTRATOR, "kubernetes")
+            ],
+            StackComponentType.EXPERIMENT_TRACKER: [
+                _make_component(
+                    StackComponentType.EXPERIMENT_TRACKER,
+                    "mlflow",
+                    configuration={"tracking_uri": "https://mlflow.example"},
+                ),
+                _make_component(
+                    StackComponentType.EXPERIMENT_TRACKER,
+                    "mlflow",
+                    configuration={"tracking_uri": "file:///mlruns"},
+                ),
+            ],
+        }
+    )
+
+    zen_store = mocker.Mock()
+    zen_store.list_flavors.return_value = [SimpleNamespace(is_custom=False)]
+
+    def _config_class(tracking_uri: str | None = None) -> SimpleNamespace:
+        return SimpleNamespace(
+            is_local=bool(tracking_uri and tracking_uri.startswith("file://"))
+        )
+
+    mocker.patch.object(
+        run_utils.Flavor,
+        "from_model",
+        return_value=SimpleNamespace(config_class=_config_class),
+    )
+
+    with pytest.raises(ValueError, match="local stack components"):
+        run_utils.validate_stack_is_runnable_from_server(
+            zen_store=zen_store, stack=stack
+        )
