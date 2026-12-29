@@ -224,7 +224,14 @@ def test_tuple_of_bytes_materialization():
 
 def test_set_materialization():
     """Test materialization for `set` objects."""
-    for example in [set(), {1, 2, 3}, {b"0", b"1", b"2"}]:
+    for example in [
+        set(),
+        {1, 2, 3},
+        {b"0", b"1", b"2"},
+        {(0, 1), (1, 2)},
+        {"origin", ("point", (0, 0)), ()},
+        {b"raw", ("point", (0, 0))},
+    ]:
         result = _test_materializer(
             step_output_type=set, step_output=example, expected_metadata_size=2
         )
