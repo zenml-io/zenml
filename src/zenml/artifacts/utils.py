@@ -262,6 +262,7 @@ def save_artifact(
     Returns:
         The saved artifact response.
     """
+    from zenml.materializers.base_materializer import BaseMaterializer
     from zenml.materializers.materializer_registry import (
         materializer_registry,
     )

@@ -16,6 +16,7 @@ import shutil
 import tempfile
 from datetime import datetime
 from types import SimpleNamespace
+from typing import Union
 from unittest.mock import MagicMock
 from uuid import uuid4
 
@@ -23,18 +24,23 @@ import pytest
 from pydantic import BaseModel
 
 import zenml.artifacts.utils as au
+from zenml.artifacts.external_artifact import ExternalArtifact
 from zenml.artifacts.utils import (
     _load_artifact_from_uri,
     _strip_timestamp_from_multiline_string,
     load_artifact_from_response,
     load_model_from_metadata,
+    save_artifact,
     save_model_metadata,
     should_use_artifact_store_cache,
 )
 from zenml.client import Client
+from zenml.config.source import Source
 from zenml.constants import MODEL_METADATA_YAML_FILE_NAME
+from zenml.materializers.built_in_materializer import BuiltInMaterializer
 from zenml.materializers.pydantic_materializer import DEFAULT_FILENAME
 from zenml.models import ArtifactVersionResponse
+from zenml.utils import source_utils
 
 
 @pytest.fixture
@@ -286,3 +292,62 @@ def test_instantiate_artifact_store_builds_when_disabled(monkeypatch):
     )
 
     assert au.instantiate_artifact_store(_artifact_store_model()) is store
+
+
+class CustomStrMaterializer(BuiltInMaterializer):
+    """Custom materializer to verify explicit materializer resolution."""
+
+    SKIP_REGISTRATION = True
+    ASSOCIATED_TYPES = (str,)
+
+
+@pytest.mark.parametrize(
+    "materializer",
+    [
+        f"{__name__}.CustomStrMaterializer",
+        source_utils.resolve(CustomStrMaterializer),
+    ],
+    ids=["str_import_path", "source_object"],
+)
+def test_save_artifact_with_materializer_source(
+    clean_client: "Client", materializer: Union[str, Source]
+) -> None:
+    """Tests saving an artifact with a string or Source materializer."""
+    data = "hello"
+    artifact_version = save_artifact(
+        data=data,
+        name="custom_source_artifact",
+        materializer=materializer,
+    )
+
+    assert artifact_version.materializer == source_utils.resolve(
+        CustomStrMaterializer
+    )
+    assert load_artifact_from_response(artifact_version) == data
+
+
+def test_save_artifact_with_non_materializer_source_raises_type_error(
+    clean_client: "Client",
+) -> None:
+    """Tests that a non-BaseMaterializer source raises TypeError."""
+    with pytest.raises(TypeError, match="Expected class BaseMaterializer"):
+        save_artifact(
+            data="hello",
+            name="invalid_materializer_artifact",
+            materializer="builtins.dict",
+        )
+
+
+def test_external_artifact_upload_by_value_with_materializer_string(
+    clean_client: "Client",
+) -> None:
+    """Tests ExternalArtifact.upload_by_value with a string materializer."""
+    external_artifact = ExternalArtifact(
+        value="hello",
+        materializer=f"{__name__}.CustomStrMaterializer",
+    )
+    artifact_id = external_artifact.upload_by_value()
+    assert artifact_id is not None
+    assert external_artifact.id == artifact_id
+    stored = clean_client.get_artifact_version(artifact_id)
+    assert stored.materializer == source_utils.resolve(CustomStrMaterializer)
