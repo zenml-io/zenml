@@ -119,6 +119,18 @@ COCO_CLASSES = [
 ]
 
 
+def _map_or_none(score: float) -> Optional[float]:
+    """Convert FiftyOne's undefined AP sentinel to a missing value.
+
+    Args:
+        score: COCO average precision, or -1 without evaluable ground truth.
+
+    Returns:
+        A native float for valid scores, including zero, or None.
+    """
+    return float(score) if score >= 0 else None
+
+
 class FiftyOneAnnotatorConfig(BaseModel):
     """Configuration for FiftyOne annotator.
 
@@ -969,12 +981,14 @@ class FiftyOneAnnotator:
         eval_key_50 = f"eval_{resolved_field}_50"
         eval_key_75 = f"eval_{resolved_field}_75"
 
-        # Run separate evaluations at different IoU thresholds
+        # iou controls matching, while iou_threshs controls the mAP sweep.
         results_50 = dataset.evaluate_detections(
             resolved_field,
             gt_field=gt_field,
             eval_key=eval_key_50,
+            method="coco",
             iou=0.5,
+            iou_threshs=[0.5],
             compute_mAP=True,
         )
 
@@ -982,16 +996,14 @@ class FiftyOneAnnotator:
             resolved_field,
             gt_field=gt_field,
             eval_key=eval_key_75,
+            method="coco",
             iou=0.75,
+            iou_threshs=[0.75],
             compute_mAP=True,
         )
 
-        # Extract metrics
-        metrics = results_50.metrics()
-        mAP_50 = metrics.get("mAP")
-
-        metrics_75 = results_75.metrics()
-        mAP_75 = metrics_75.get("mAP")
+        mAP_50 = _map_or_none(results_50.mAP())
+        mAP_75 = _map_or_none(results_75.mAP())
 
         # Get per-class metrics
         class_metrics = {}
@@ -1003,15 +1015,6 @@ class FiftyOneAnnotator:
             except Exception:
                 logger.warning("Could not extract detailed per-class metrics")
 
-        evaluation_results = {
-            "mAP_50": mAP_50,
-            "mAP_75": mAP_75,
-            "class_metrics": class_metrics,
-            "total_samples": len(dataset),
-            "eval_keys": [eval_key_50, eval_key_75],
-            "predictions_field_used": resolved_field,
-        }
-
         # Log results
         mAP_50_str = f"{mAP_50:.3f}" if mAP_50 is not None else "N/A"
         mAP_75_str = f"{mAP_75:.3f}" if mAP_75 is not None else "N/A"
@@ -1020,8 +1023,12 @@ class FiftyOneAnnotator:
         logger.info(f"mAP@0.75: {mAP_75_str}")
         logger.info("Per-class performance:")
 
-        for class_name, metrics in class_metrics.items():
-            mAP_val = metrics.get("mAP")
+        for class_name in results_50.classes:
+            metrics = class_metrics.get(class_name)
+            if not isinstance(metrics, dict):
+                continue
+            mAP_val = _map_or_none(results_50.mAP(classes=[class_name]))
+            metrics["mAP"] = mAP_val
             precision_val = metrics.get("precision")
             recall_val = metrics.get("recall")
 
@@ -1037,4 +1044,11 @@ class FiftyOneAnnotator:
                 f"  {class_name}: mAP={mAP_str}, P={precision_str}, R={recall_str}"
             )
 
-        return evaluation_results
+        return {
+            "mAP_50": mAP_50,
+            "mAP_75": mAP_75,
+            "class_metrics": class_metrics,
+            "total_samples": len(dataset),
+            "eval_keys": [eval_key_50, eval_key_75],
+            "predictions_field_used": resolved_field,
+        }

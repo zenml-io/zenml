@@ -57,7 +57,7 @@ annotator.run_inference_and_add_predictions(
 metrics = annotator.evaluate_predictions(
     dataset_name="coco-2017-validation-5samples"
 )
-# Example output: {'mAP_50': None, 'mAP_75': None, 'class_metrics': {...}, 'total_samples': 5}
+print(metrics["mAP_50"], metrics["mAP_75"])
 
 # Launch interactive dashboard with custom port
 session = annotator.launch(
@@ -157,27 +157,15 @@ session = annotator.launch(dataset_name=dataset_name, port=port)
 
 ### Evaluation Metrics
 
-The `evaluate_predictions()` method computes comprehensive metrics at different IoU thresholds:
+`evaluate_predictions()` computes COCO mean average precision separately at IoU 0.50 and 0.75. A correct-class detection with IoU 0.60 qualifies at 0.50 and misses at 0.75.
 
 ```python
 results = annotator.evaluate_predictions("coco-2017-validation-5samples")
-
-# Example real output from our testing:
-{
-    "mAP_50": None,  # Overall mAP at IoU 0.5
-    "mAP_75": None,  # Overall mAP at IoU 0.75
-    "class_metrics": {
-        "person": {"mAP": None, "precision": 1.000, "recall": 1.000},
-        "sheep": {"mAP": None, "precision": 1.000, "recall": 1.000},
-        "sports ball": {"mAP": None, "precision": 1.000, "recall": 1.000},
-        "bowl": {"mAP": None, "precision": 0.000, "recall": 0.000},
-        # ... per-class breakdown
-    },
-    "total_samples": 5,
-    "eval_keys": ["eval_50", "eval_75"],
-}
+print(results["mAP_50"], results["mAP_75"])
+print(results["class_metrics"].get("person"))
 ```
 
+Each class entry includes `mAP` (average precision for that class at IoU 0.50), precision and recall. An unavailable AP, such as when a class has no evaluable ground truth, is returned as `None`. A score of `0.0` is a valid result.
 
 ## Future Integration
 
