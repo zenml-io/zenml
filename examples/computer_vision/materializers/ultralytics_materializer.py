@@ -107,18 +107,26 @@ class UltralyticsYOLOMaterializer(BaseMaterializer):
         Args:
             model: The YOLO model to save
         """
-        # Try to get the best weights path from trained model
         source_weights_path = self._get_best_weights_path(model)
+        if source_weights_path:
+            self._copy_weights(source_weights_path)
+            return
 
-        if not source_weights_path:
-            # Fallback: export the model to get weights
-            with self.get_temporary_directory(delete_at_exit=True) as temp_dir:
-                temp_weights = os.path.join(temp_dir, self.MODEL_FILENAME)
-                # Save model weights to temporary location
-                model.save(temp_weights)
-                source_weights_path = temp_weights
+        with self.get_temporary_directory(delete_at_exit=True) as temp_dir:
+            temp_weights = os.path.join(temp_dir, self.MODEL_FILENAME)
+            model.save(temp_weights)
+            self._copy_weights(temp_weights)
 
-        if not source_weights_path or not os.path.exists(source_weights_path):
+    def _copy_weights(self, source_weights_path: str) -> None:
+        """Copy a local checkpoint to the artifact store.
+
+        Args:
+            source_weights_path: Path to existing or newly exported weights.
+
+        Raises:
+            FileNotFoundError: If the weights file is missing.
+        """
+        if not os.path.exists(source_weights_path):
             raise FileNotFoundError(
                 "Could not locate or create YOLO model weights. "
                 "Ensure the model has been trained or weights are available."
