@@ -14,7 +14,9 @@
 import os
 import shutil
 import tempfile
+import zipfile
 from datetime import datetime
+from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 from uuid import uuid4
@@ -26,6 +28,7 @@ import zenml.artifacts.utils as au
 from zenml.artifacts.utils import (
     _load_artifact_from_uri,
     _strip_timestamp_from_multiline_string,
+    download_artifact_files_from_response,
     load_artifact_from_response,
     load_model_from_metadata,
     save_model_metadata,
@@ -127,6 +130,40 @@ def test_load_artifact_from_response(mocker, model_artifact):
 
     # Ensure the _load_artifact_from_uri function is called
     mocker_load_artifact.assert_called_once()
+
+
+def test_download_artifact_files_from_remote_artifact_store(
+    mocker, tmp_path, model_artifact
+):
+    """Tests that files are requested with their full remote URI."""
+    uri = "s3://my-bucket/artifact"
+    files = {
+        f"{uri}/metadata.json": b"{}",
+        f"{uri}/0/data.txt": b"first",
+    }
+    artifact_store = mocker.Mock()
+    artifact_store.exists.return_value = True
+    artifact_store.isdir.return_value = True
+    artifact_store.walk.return_value = [
+        (uri, ["0"], ["metadata.json"]),
+        (f"{uri}/0", [], ["data.txt"]),
+    ]
+    artifact_store.open.side_effect = lambda path, mode: BytesIO(files[path])
+    mocker.patch.object(
+        au,
+        "_get_artifact_store_from_response_or_from_active_stack",
+        return_value=artifact_store,
+    )
+    model_artifact.uri = uri
+
+    zip_path = str(tmp_path / "artifact.zip")
+    download_artifact_files_from_response(model_artifact, path=zip_path)
+
+    with zipfile.ZipFile(zip_path) as zip_file:
+        assert {name: zip_file.read(name) for name in zip_file.namelist()} == {
+            "metadata.json": b"{}",
+            "0/data.txt": b"first",
+        }
 
 
 class TempClass(BaseModel):
