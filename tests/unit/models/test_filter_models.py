@@ -17,6 +17,7 @@ from typing import Any, List, Optional, Type
 
 import pytest
 from pydantic.error_wrappers import ValidationError
+from sqlmodel import Session, create_engine, select
 
 import zenml.exceptions
 from zenml.constants import FILTERING_DATETIME_FORMAT
@@ -35,6 +36,7 @@ from zenml.models.v2.base.filter import (
     UUIDFilter,
     UUIDFilterOption,
 )
+from zenml.zen_stores.schemas import UserSchema
 
 
 class SomeFilterModel(BaseFilter):
@@ -467,3 +469,53 @@ def test_multiple_filters_for_same_numeric_field() -> None:
         GenericFilterOps.LT,
     ]
     assert [f.value for f in filters] == [1, 10]
+
+
+@pytest.mark.parametrize(
+    "filter_value,expected_names",
+    [
+        ("alice", ["alice"]),
+        ('oneof:["alice", "Bob Smith"]', ["alice", "bob"]),
+        ("notequals:alice", ["bob", "carol"]),
+        ("notequals:Bob Smith", ["alice", "carol"]),
+        ("notequals:{alice_id}", ["bob", "carol"]),
+        ("notcontains:lic", ["bob", "carol"]),
+        ('notoneof:["alice", "Bob Smith"]', ["carol"]),
+    ],
+)
+def test_name_or_id_query_conditions(
+    filter_value: str, expected_names: List[str]
+) -> None:
+    """Test that negative operators exclude entities matching any column."""
+    engine = create_engine("sqlite://")
+    UserSchema.metadata.create_all(engine, tables=[UserSchema.__table__])
+    alice_id = uuid.uuid4()
+
+    with Session(engine) as session:
+        for user_id, name, full_name in [
+            (alice_id, "alice", "Alice Jones"),
+            (uuid.uuid4(), "bob", "Bob Smith"),
+            (uuid.uuid4(), "carol", "Carol White"),
+        ]:
+            session.add(
+                UserSchema(
+                    id=user_id,
+                    name=name,
+                    full_name=full_name,
+                    active=True,
+                    is_service_account=False,
+                    is_admin=False,
+                )
+            )
+        session.commit()
+
+        condition = SomeFilterModel().generate_name_or_id_query_conditions(
+            value=filter_value.replace("{alice_id}", str(alice_id)),
+            table=UserSchema,
+            additional_columns=["full_name"],
+        )
+        names = session.exec(
+            select(UserSchema.name).where(condition).order_by(UserSchema.name)
+        ).all()
+
+    assert list(names) == expected_names
