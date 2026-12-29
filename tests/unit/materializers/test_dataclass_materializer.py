@@ -2,6 +2,8 @@ from dataclasses import dataclass
 from typing import Callable, Dict, Optional, Tuple
 
 import pytest
+from pydantic import Field
+from pydantic.dataclasses import dataclass as pydantic_dataclass
 
 from tests.unit.test_general import _test_materializer
 from zenml.materializers.dataclass_materializer import DataclassMaterializer
@@ -51,6 +53,28 @@ def test_dataclass_materializer() -> None:
     )
 
     assert result == user
+
+
+@pydantic_dataclass
+class AliasedConfig:
+    """Pydantic dataclass with a default on a field that has an alias."""
+
+    lr: float = Field(default=0.001, alias="learningRate")
+
+
+def test_dataclass_materializer_keeps_aliased_fields() -> None:
+    """Tests that the values of fields with an alias survive a round trip."""
+    config = AliasedConfig(learningRate=0.5)
+
+    result = _test_materializer(
+        step_output_type=AliasedConfig,
+        materializer_class=DataclassMaterializer,
+        step_output=config,
+        expected_metadata_size=2,
+        assert_visualization_exists=True,
+    )
+
+    assert result == config
 
 
 def test_dataclass_materializer_rejects_non_dataclasses() -> None:
