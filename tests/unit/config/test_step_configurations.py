@@ -12,12 +12,17 @@
 #  or implied. See the License for the specific language governing
 #  permissions and limitations under the License.
 
+import json
+from string import ascii_lowercase
+
+import pytest
 
 from zenml.config.pipeline_configurations import PipelineConfiguration
 from zenml.config.step_configurations import (
     InputSpec,
     Step,
     StepConfiguration,
+    StepConfigurationUpdate,
     StepSpec,
 )
 
@@ -27,6 +32,24 @@ _HOOK_SOURCES = {
     "success_hook_source": "module.on_success",
     "failure_hook_source": "module.on_failure",
 }
+
+
+@pytest.mark.parametrize(
+    "config_class", [StepConfigurationUpdate, StepConfiguration]
+)
+def test_set_parameters_are_serialized_in_sorted_order(config_class):
+    """Tests that sets are only sorted when serializing parameters to JSON."""
+    letters = set(ascii_lowercase)
+    parameters = {"set": letters, "nested": {"key": [frozenset(letters)]}}
+    config = config_class(name="step", parameters=parameters)
+    expected = {
+        "set": list(ascii_lowercase),
+        "nested": {"key": [list(ascii_lowercase)]},
+    }
+
+    assert json.loads(config.model_dump_json())["parameters"] == expected
+    assert config.model_dump(mode="json")["parameters"] == expected
+    assert config.model_dump()["parameters"] == parameters
 
 
 def test_step_spec_source_equality():

@@ -29,10 +29,12 @@ from uuid import UUID
 from pydantic import (
     ConfigDict,
     Field,
+    PlainSerializer,
     SerializeAsAny,
     field_validator,
     model_validator,
 )
+from typing_extensions import Annotated
 
 from zenml.artifacts.artifact_config import ArtifactConfig
 from zenml.artifacts.external_artifact_config import (
@@ -53,7 +55,7 @@ from zenml.enums import GroupType, StepRuntime, StepType
 from zenml.logger import get_logger
 from zenml.model.lazy_load import ModelVersionDataLazyLoader
 from zenml.model.model import Model
-from zenml.utils import deprecation_utils, dict_utils
+from zenml.utils import deprecation_utils, dict_utils, set_utils
 from zenml.utils.pydantic_utils import before_validator_handler
 
 if TYPE_CHECKING:
@@ -61,6 +63,12 @@ if TYPE_CHECKING:
     from zenml.config.pipeline_configurations import PipelineConfiguration
 
 logger = get_logger(__name__)
+
+# The cache key of a step is computed from its serialized parameters, so equal
+# sets must be serialized in the same order in every process.
+ParameterValue = Annotated[
+    Any, PlainSerializer(set_utils.sort_sets, when_used="json")
+]
 
 
 class GroupInfo(FrozenBaseModel):
@@ -184,7 +192,7 @@ class StepConfigurationUpdate(FrozenBaseModel):
         default=None,
         description="The experiment tracker to use for the step.",
     )
-    parameters: Optional[Dict[str, Any]] = Field(
+    parameters: Optional[Dict[str, ParameterValue]] = Field(
         default=None,
         description="Parameters for the step function.",
     )
@@ -296,7 +304,7 @@ class PartialStepConfiguration(StepConfigurationUpdate):
     step_type: Optional[StepType] = None
     # TODO: maybe move to spec?
     template: Optional[str] = None
-    parameters: Dict[str, Any] = {}
+    parameters: Dict[str, ParameterValue] = {}
     settings: Dict[str, SerializeAsAny[BaseSettings]] = {}
     environment: Dict[str, str] = {}
     secrets: List[Union[str, UUID]] = []
