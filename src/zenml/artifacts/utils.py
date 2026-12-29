@@ -653,25 +653,21 @@ def download_artifact_files_from_response(
         artifact=artifact
     )
 
-    if filepaths := artifact_store.listdir(artifact.uri):
+    if files := _list_artifact_files(
+        artifact_store=artifact_store, uri=artifact.uri
+    ):
         # save a zipfile to 'path' containing all the files
-        # in 'filepaths' with compression
+        # in 'files' with compression
         try:
             with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zipf:
-                for file in filepaths:
-                    # Ensure 'file' is a string for path operations
-                    # and ZIP entry naming
-                    file_str = (
-                        file.decode() if isinstance(file, bytes) else file
-                    )
-                    file_path = str(Path(artifact.uri) / file_str)
+                for path_in_archive, file_path in files.items():
                     with artifact_store.open(
                         file_path, mode="rb"
                     ) as store_file:
                         # Stream file in chunks directly to ZIP without loading
                         # entire file into memory
                         CHUNK_SIZE = 8192
-                        with zipf.open(file_str, mode="w") as zip_file:
+                        with zipf.open(path_in_archive, mode="w") as zip_file:
                             while True:
                                 if chunk := store_file.read(CHUNK_SIZE):
                                     zip_file.write(chunk)
@@ -731,6 +727,40 @@ def get_artifacts_versions_of_pipeline_run(
 # -------------------------
 # Internal Helper Functions
 # -------------------------
+
+
+def _list_artifact_files(
+    artifact_store: "BaseArtifactStore", uri: str
+) -> Dict[str, str]:
+    """List all files of an artifact, including files in subdirectories.
+
+    Args:
+        artifact_store: The artifact store in which the artifact is stored.
+        uri: The URI of the artifact, which is either a directory or a file.
+
+    Returns:
+        A dict {path_relative_to_artifact: path_in_artifact_store}.
+
+    Raises:
+        FileNotFoundError: If the artifact does not exist.
+    """
+    if not artifact_store.exists(uri):
+        raise FileNotFoundError(f"No artifact files found at `{uri}`.")
+
+    if not artifact_store.isdir(uri):
+        return {os.path.basename(uri): uri}
+
+    files = {}
+    for directory, _, file_names in artifact_store.walk(uri):
+        directory = fileio.convert_to_str(directory)
+        for file_name in file_names:
+            # Don't use `pathlib` here, it turns `s3://` into `s3:/`.
+            file_path = os.path.join(
+                directory, fileio.convert_to_str(file_name)
+            )
+            files[os.path.relpath(file_path, uri)] = file_path
+
+    return files
 
 
 def _check_if_artifact_with_given_uri_already_registered(

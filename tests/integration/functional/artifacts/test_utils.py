@@ -330,6 +330,41 @@ def test_download_artifact_files_from_response_fails_if_exists(
     shutil.rmtree(tmp_path)
 
 
+def test_download_artifact_files_in_subdirectories(tmp_path, clean_client):
+    """Test that files in subdirectories of an artifact are downloaded."""
+    # The items of this list are stored in one subdirectory each
+    av = save_artifact([b"first", b"second"], name="nested_test_artifact")
+
+    zipfile_path = os.path.join(tmp_path, "nested_artifact.zip")
+    av.download_files(path=zipfile_path)
+
+    with zipfile.ZipFile(zipfile_path, "r") as zip_ref:
+        assert set(zip_ref.namelist()) == {
+            "metadata.json",
+            "0/data.txt",
+            "1/data.txt",
+        }
+        assert zip_ref.read("0/data.txt") == b"first"
+        assert zip_ref.read("1/data.txt") == b"second"
+
+
+def test_download_artifact_files_of_registered_file(tmp_path, clean_client):
+    """Test downloading an artifact whose URI points to a single file."""
+    uri = os.path.join(
+        clean_client.active_stack.artifact_store.path, "data.txt"
+    )
+    with open(uri, "w") as f:
+        f.write("aria")
+    av = register_artifact(uri, name="single_file_test_artifact")
+
+    zipfile_path = os.path.join(tmp_path, "single_file_artifact.zip")
+    av.download_files(path=zipfile_path)
+
+    with zipfile.ZipFile(zipfile_path, "r") as zip_ref:
+        assert zip_ref.namelist() == ["data.txt"]
+        assert zip_ref.read("data.txt") == b"aria"
+
+
 def test_download_artifact_files_with_large_file(clean_client):
     """Test downloading artifact files larger than chunk size (8192 bytes).
 
