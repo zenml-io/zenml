@@ -12,7 +12,7 @@
 #  or implied. See the License for the specific language governing
 #  permissions and limitations under the License.
 
-from typing import Optional
+from typing import Any, Dict, List, Optional
 from uuid import uuid4
 
 import pytest
@@ -333,6 +333,53 @@ def test_loading_input_artifact_without_specified_data_type(
     )
     assert isinstance(data, int)
     assert data == 42
+
+
+@pytest.mark.parametrize(
+    "data_type",
+    [None, Any, Optional[str], Optional[Dict[str, int]]],
+)
+@pytest.mark.parametrize(
+    "items", [["cat", "dog"], [{"a": 1, "b": 2}], [[1, 2], (3, 4)]]
+)
+def test_loading_items_without_specified_data_type(
+    local_stack, clean_client, items: List[Any], data_type: Any
+):
+    """Tests that items of an artifact are not converted to the data type of
+    the whole artifact if the step input has no specific data type."""
+    artifact_response = save_artifact(
+        items, "items", save_type=ArtifactSaveType.STEP_OUTPUT
+    )
+    step = Step.model_validate(
+        {
+            "spec": {
+                "source": "module.step_class",
+                "upstream_steps": [],
+            },
+            "config": {
+                "name": "step_name",
+            },
+        }
+    )
+    runner = StepRunner(step=step, stack=local_stack)
+
+    loaded_items = [
+        runner._load_input_artifact(
+            artifact=StepRunInputResponse(
+                **artifact_response.get_hydrated_version().model_dump(),
+                input_type=StepRunInputArtifactType.STEP_OUTPUT,
+                chunk_index=index,
+                chunk_size=1,
+            ),
+            data_type=data_type,
+        )
+        for index in range(len(items))
+    ]
+
+    # Tuples are stored as JSON lists
+    assert loaded_items == [
+        list(item) if isinstance(item, tuple) else item for item in items
+    ]
 
 
 def test_step_hooks_fire_on_successful_attempt(

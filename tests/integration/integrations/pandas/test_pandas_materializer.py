@@ -13,8 +13,10 @@
 #  permissions and limitations under the License.
 
 import datetime
+import os
 
 import pandas
+import pytest
 
 from tests.unit.test_general import _test_materializer
 from zenml.integrations.pandas.materializers.pandas_materializer import (
@@ -102,3 +104,63 @@ def test_pandas_materializer_with_index():
         assert_visualization_exists=True,
     )
     assert df_datetime_indexed.equals(result)
+
+
+@pytest.mark.parametrize(
+    "index",
+    [
+        [0, 1, 2],
+        [2, 0, 1],
+        [5, 6, 7],
+        ["a", "b", "c"],
+        pandas.date_range("2026-01-01", periods=3),
+    ],
+)
+@pytest.mark.parametrize("data_type", [float, object])
+def test_pandas_materializer_loads_series_items_by_position(
+    clean_client, index, data_type
+):
+    """Test that the items of a series are loaded by position, not label."""
+    series = pandas.Series([10.0, 20.0, 30.0], index=index, name="price")
+    materializer = _save(series, clean_client)
+
+    items = [
+        materializer.load_item(data_type, i)
+        for i in range(materializer.get_item_count(series))
+    ]
+
+    assert items == [10.0, 20.0, 30.0]
+
+
+@pytest.mark.parametrize("columns", [["a", "b"], [1, 0]])
+@pytest.mark.parametrize("data_type", [pandas.Series, object])
+def test_pandas_materializer_loads_dataframe_items_by_position(
+    clean_client, columns, data_type
+):
+    """Test that the items of a dataframe are its columns, by position."""
+    dataframe = pandas.DataFrame([[1, 2], [3, 4]], columns=columns)
+    materializer = _save(dataframe, clean_client)
+
+    items = [
+        materializer.load_item(data_type, i)
+        for i in range(materializer.get_item_count(dataframe))
+    ]
+
+    assert [item.tolist() for item in items] == [[1, 3], [2, 4]]
+
+
+def _save(data, client) -> PandasMaterializer:
+    """Save data with the pandas materializer.
+
+    Args:
+        data: The data to save.
+        client: The ZenML client.
+
+    Returns:
+        The materializer that saved the data.
+    """
+    uri = os.path.join(client.active_stack.artifact_store.path, "pandas")
+    os.makedirs(uri, exist_ok=True)
+    materializer = PandasMaterializer(uri)
+    materializer.save(data)
+    return materializer

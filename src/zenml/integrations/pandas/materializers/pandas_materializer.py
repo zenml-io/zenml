@@ -41,6 +41,9 @@ logger = get_logger(__name__)
 PARQUET_FILENAME = "df.parquet.gzip"
 COMPRESSION_TYPE = "gzip"
 
+# Name of the only column when a series is stored as a dataframe
+SERIES_COLUMN_NAME = "series"
+
 CSV_FILENAME = "df.csv"
 
 # Default number of sample rows to display in visualizations
@@ -202,7 +205,7 @@ class PandasMaterializer(BaseMaterializer):
             df: The pandas dataframe or series to write.
         """
         if isinstance(df, pd.Series):
-            df = df.to_frame(name="series")
+            df = df.to_frame(name=SERIES_COLUMN_NAME)
 
         if self.pyarrow_exists:
             with self.artifact_store.open(self.parquet_path, mode="wb") as f:
@@ -344,15 +347,23 @@ class PandasMaterializer(BaseMaterializer):
     def load_item(self, data_type: Type[Any], index: int) -> Any:
         """Load a specific item of the data.
 
+        The items of a series are its values, the items of a dataframe are its
+        columns.
+
         Args:
-            data_type: The type of the data to load.
-            index: The index of the item to load.
+            data_type: The type of the item to load.
+            index: The position of the item to load.
 
         Returns:
             The loaded item.
         """
-        data = self.load(data_type)
-        item = data[index]
+        data = self.load(pd.DataFrame)
+
+        # `data[index]` would look up a label instead of a position.
+        if list(data.columns) == [SERIES_COLUMN_NAME]:
+            item = data[SERIES_COLUMN_NAME].iloc[index]
+        else:
+            item = data.iloc[:, index]
 
         if not isinstance(item, data_type):
             try:
