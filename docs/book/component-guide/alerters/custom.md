@@ -47,7 +47,7 @@ class BaseAlerter(StackComponent, ABC):
 ```
 
 {% hint style="info" %}
-This is a slimmed-down version of the base implementation. To see the full docstrings and imports, please check [the source code on GitHub](https://github.com/zenml-io/zenml/blob/main/src/zenml/alerter/base\_alerter.py).
+This is a slimmed-down version of the base implementation. To see the full docstrings and imports, please check [the source code on GitHub](https://github.com/zenml-io/zenml/blob/main/src/zenml/alerter/base_alerter.py).
 {% endhint %}
 
 ### Building your own custom alerter
