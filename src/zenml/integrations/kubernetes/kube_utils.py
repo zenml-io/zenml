@@ -98,7 +98,7 @@ class PatchedFailurePolicyRule(k8s_client.V1PodFailurePolicyRule):  # type: igno
     """Patched failure policy rule."""
 
     @property
-    def on_pod_conditions(self):  # type: ignore[no-untyped-def]
+    def on_pod_conditions(self) -> Any:
         """On pod conditions.
 
         Returns:
@@ -107,7 +107,7 @@ class PatchedFailurePolicyRule(k8s_client.V1PodFailurePolicyRule):  # type: igno
         return self._on_pod_conditions
 
     @on_pod_conditions.setter
-    def on_pod_conditions(self, on_pod_conditions):  # type: ignore[no-untyped-def]
+    def on_pod_conditions(self, on_pod_conditions: Any) -> None:
         """On pod conditions.
 
         Args:

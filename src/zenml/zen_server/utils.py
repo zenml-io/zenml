@@ -1107,7 +1107,8 @@ def get_system_metrics(
     # File descriptors
     open_fds: Union[int, str] = "N/A"
     try:
-        open_fds = process.num_fds() if hasattr(process, "num_fds") else "N/A"
+        num_fds = getattr(process, "num_fds", None)
+        open_fds = num_fds() if callable(num_fds) else "N/A"
     except Exception:
         pass
 

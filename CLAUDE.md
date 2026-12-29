@@ -65,9 +65,10 @@ Note: The MCP server indexes the latest released docs, not the develop branch. F
   - Automatically fixes and formats code using ruff and yamlfix
 - Check code quality with: `bash scripts/lint.sh`
   - Unlike format.sh, this doesn't auto-fix issues
-  - Runs Ruff, pydoclint (on `src/zenml tests/harness`), yamlfix, zizmor, and mypy
-  - Note: Full mypy check is slow on the entire codebase
-  - For faster checks, run mypy directly on specific files: `mypy src/zenml/path/to/file.py`
+  - Runs Ruff (including `ANN` annotation checks), pydoclint (on `src/zenml tests/harness`), yamlfix, zizmor, and ty (across `linux`, `darwin`, and `win32`)
+  - For focused type checks, run ty on specific files: `ty check src/zenml/path/to/file.py`
+  - For new type suppressions, use `# ty: ignore[rule-name]` (`ty` ignores mypy-coded `# type: ignore[code]` comments)
+  - Never run `ty check --update-baseline` on a subset of paths or a partial local environment—it overwrites `ty-baseline.json` with only the checked paths or missing-import noise; regenerate unscoped from the full CI environment (Python 3.11 with integrations) or delete fixed entries directly
 - The primary code style is enforced by ruff, configured in `pyproject.toml`
 - YAML formatting uses yamlfix: `yamlfix .github -v`
 
@@ -179,7 +180,7 @@ There are no strict written rules; evaluate each change individually:
 
 > ⚠️ **Integrations should avoid using ZenML private methods**
 
-This is primarily a future concern: when integrations eventually move out of the main ZenML repo (external packages), mypy won't detect if a private method they depend on was changed, leading to silent breakage. Even while integrations live in-repo, using only public APIs is good practice and prepares for this transition.
+This is primarily a future concern: when integrations eventually move out of the main ZenML repo (external packages), ty won't detect if a private method they depend on was changed, leading to silent breakage. Even while integrations live in-repo, using only public APIs is good practice and prepares for this transition.
 
 ```python
 # Bad - integration code using private method

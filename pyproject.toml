@@ -165,7 +165,7 @@ azureml = [
     "azure-ai-ml>=1.23.1,<2.0.0",
 ]
 dev = [
-    "zenml[mcp]",  # so the unit tests and mypy cover `zenml_mcp`
+    "zenml[mcp]",  # so the unit tests and ty cover `zenml_mcp`
     "bandit>=1.7.5,<2.0.0",
     "ruff>=0.1.7",
     "yamlfix>=1.16.0",
@@ -177,7 +177,7 @@ dev = [
     "httpx>=0.23.0,<1.0.0",
     "httpx2>=2.5.0,<3.0.0",
     "beautifulsoup4>=4.12.0,<5.0.0",
-    "mypy==1.18.2",
+    "ty==1.5.0",
     "pre-commit",
     "pyment>=0.3.3,<0.4.0",
     "tox>=3.24.3",
@@ -298,7 +298,6 @@ exclude = [
 [tool.ruff.lint]
 # Disable autofix for unused imports (`F401`).
 unfixable = ["F401"]
-per-file-ignores = { }
 ignore = [
     "E501",
     "F401",
@@ -315,7 +314,38 @@ ignore = [
     "S106",
     "S107",
 ]
-select = ["D", "E", "F", "I", "I001", "Q"]
+select = [
+    "D",
+    "E",
+    "F",
+    "I",
+    "I001",
+    "Q",
+    "ANN001",
+    "ANN002",
+    "ANN003",
+    "ANN201",
+    "ANN202",
+    "ANN204",
+    "ANN205",
+    "ANN206",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"examples/**" = ["ANN"]
+"tests/unit/**" = ["ANN"]
+"tests/integration/**" = ["ANN"]
+"tests/fuzz/**" = ["ANN"]
+"tests/stress-test/**" = ["ANN"]
+"tests/__init__.py" = ["ANN"]
+"tests/cli_runner_utils.py" = ["ANN"]
+"tests/conftest.py" = ["ANN"]
+"tests/venv_clone_utils.py" = ["ANN"]
+
+[tool.ruff.lint.flake8-annotations]
+# Match mypy's `disallow_untyped_defs`: `__init__` with typed parameters does
+# not need an explicit `-> None` annotation.
+mypy-init-return = true
 
 [tool.ruff.lint.flake8-import-conventions.aliases]
 altair = "alt"
@@ -346,133 +376,138 @@ omit-stars-when-documenting-varargs = true
 [tool.bandit]
 skips = ["B615"]
 
-[tool.mypy]
+[tool.ty]
+# Temporary baseline of pre-existing diagnostics from the mypy -> ty cutover.
+# Burn-down tracked in https://github.com/zenml-io/zenml/issues/5585.
+baseline = "ty-baseline.json"
 
-plugins = ["pydantic.mypy"]
+[tool.ty.src]
+include = ["src/zenml", "src/zenml_cli", "src/zenml_mcp", "tests/harness"]
 
-strict = true
-namespace_packages = true
-show_error_codes = true
+[tool.ty.terminal]
+error-on-warning = true
 
-# import all google, transformers and datasets files as `Any`
-[[tool.mypy.overrides]]
-module = [
-    "google.*",
-    "transformers.*", # https://github.com/huggingface/transformers/issues/13390
-    "datasets.*",
-    "langchain_community.*",
-    "IPython.core.*",
+[tool.ty.environment]
+python-version = "3.10"
+
+[tool.ty.analysis]
+# Treat heavy/noisy third-party libraries as `Any` (migrated from mypy
+# `follow_imports = "skip"`).
+replace-imports-with-any = [
+    "google.**",
+    "transformers.**", # https://github.com/huggingface/transformers/issues/13390
+    "datasets.**",
+    "langchain_community.**",
+    "IPython.core.**",
+    "mlx.core.**",
 ]
-follow_imports = "skip"
-
-[[tool.mypy.overrides]]
-module = [
-    "airflow.*",
-    "tensorflow.*",
-    "apache_beam.*",
-    "pandas.*",
-    "pyarrow.*",
-    "distro.*",
-    "analytics.*",
-    "absl.*",
-    "gcsfs.*",
-    "s3fs.*",
-    "adlfs.*",
-    "fsspec.*",
-    "torch.*",
-    "pytorch_lightning.*",
-    "sklearn.*",
-    "numpy.*",
-    "facets_overview.*",
-    "IPython.core.*",
-    "IPython.display.*",
-    "plotly.*",
-    "dash.*",
-    "dash_bootstrap_components.*",
-    "dash_cytoscape",
-    "dash.dependencies",
-    "docker.*",
-    "flask.*",
-    "kfp.*",
-    "kubernetes.*",
-    "urllib3.*",
-    "kfp_server_api.*",
-    "sagemaker.*",
-    "azureml.*",
-    "google.*",
-    "google_cloud_pipeline_components.*",
-    "great_expectations.*",
-    "evidently.*",
-    "nltk.*",
-    "neuralprophet.*",
-    "lightgbm.*",
-    "scipy.*",
-    "seaborn.*",
-    "deepchecks.*",
-    "boto3.*",
-    "botocore.*",
-    "jupyter_dash.*",
-    "slack_sdk.*",
-    "azure-keyvault-keys.*",
-    "azure-mgmt-resource.*",
-    "azure.mgmt.resource.*",
-    "model_archiver.*",
-    "kfp_tekton.*",
-    "mlflow.*",
-    "python_terraform.*",
-    "bentoml.*",
-    "multipart.*",
-    "jose.*",
-    "sqlalchemy_utils.*",
-    "sky.*",
-    "copier.*",
-    "datasets.*",
-    "pyngrok.*",
-    "cloudpickle.*",
-    "matplotlib.*",
-    "IPython.*",
-    "huggingface_hub.*",
-    "distutils.*",
-    "accelerate.*",
-    "label_studio_sdk.*",
-    "argilla.*",
-    "lightning_sdk.*",
-    "peewee.*",
-    "prodigy.*",
-    "prodigy.components.*",
-    "prodigy.components.db.*",
-    "transformers.*",
-    "vllm.*",
-    "numba.*",
-    "uvloop.*",
-    "litellm",
-    "mlx",
-    "mlx.*",
-    "runai",
-    "runai.*",
-    "truss.*",
-    "truss_train.*",
-    "typesafe_sdk",
-    "typesafe_sdk.*",
-    "jsonref",
+# Optional integration dependencies that may not be installed in every local or
+# CI environment (migrated from mypy `ignore_missing_imports`).
+allowed-unresolved-imports = [
+    "absl.**",
+    "accelerate.**",
+    "adlfs.**",
+    "airflow.**",
+    "analytics.**",
+    "apache_beam.**",
+    "argilla.**",
+    "azure.**",
+    "azureml.**",
+    "bentoml.**",
+    "boto3.**",
+    "botocore.**",
+    "cloudpickle.**",
+    "compose.**",
+    "copier.**",
+    "dash.**",
+    "dash_bootstrap_components.**",
+    "dash_cytoscape.**",
+    "datasets.**",
+    "deepchecks.**",
+    "distro.**",
+    "distutils.**",
+    "docker.**",
+    "evidently.**",
+    "facets_overview.**",
+    "flask.**",
+    "fsspec.**",
+    "gcsfs.**",
+    "google.**",
+    "google_cloud_pipeline_components.**",
+    "great_expectations.**",
+    "huggingface_hub.**",
+    "IPython.**",
+    "jose.**",
+    "jsonref.**",
+    "jupyter_dash.**",
+    "kfp.**",
+    "kfp_server_api.**",
+    "kfp_tekton.**",
+    "kubernetes.**",
+    "label_studio_sdk.**",
+    "lightgbm.**",
+    "lightning_sdk.**",
+    "litellm.**",
+    "matplotlib.**",
+    "mlflow.**",
+    "mlx.**",
+    "model_archiver.**",
+    "multipart.**",
+    "neuralprophet.**",
+    "nltk.**",
+    "numba.**",
+    "numpy.**",
+    "pandas.**",
+    "peewee.**",
+    "plotly.**",
+    "prodigy.**",
+    "pyarrow.**",
+    "pyngrok.**",
+    "python_terraform.**",
+    "pytorch_lightning.**",
+    "runai.**",
+    "s3fs.**",
+    "sagemaker.**",
+    "scipy.**",
+    "seaborn.**",
+    "sklearn.**",
+    "sky.**",
+    "slack_sdk.**",
+    "sqlalchemy_utils.**",
+    "tensorflow.**",
+    "torch.**",
+    "transformers.**",
+    "truss.**",
+    "truss_train.**",
+    "typesafe_sdk.**",
+    "urllib3.**",
+    "uvloop.**",
+    "vllm.**",
 ]
-ignore_missing_imports = true
 
-[[tool.mypy.overrides]]
-module = ["zenml.integrations.great_expectations.*"]
-warn_unused_ignores = false
-disallow_subclassing_any = false
+[tool.ty.rules]
+# Preserve mypy's `disallow_any_generics` guard for bare generics like `list` or `dict`.
+missing-type-argument = "error"
+# Subclasses frequently narrow mutable attributes (e.g. `config`, `type`) or
+# rename overridden method parameters, which mypy allowed.
+incompatible-mutable-override = "ignore"
+lost-keyword-for-regular-parameter = "ignore"
+# Deprecated API usage (e.g. SQLAlchemy `session.execute`, `@contextmanager ->
+# Iterator`) is tracked separately in #5585.
+deprecated = "ignore"
 
-[[tool.mypy.overrides]]
-module = ["zenml.integrations.evidently.*"]
-warn_unused_ignores = false
+[[tool.ty.overrides]]
+include = ["src/zenml/zen_stores/migrations/**"]
 
-[[tool.mypy.overrides]]
-module = ["mlx.core.*"]  # workaround for failing mypy stub parsing (mlx==0.29.4 version)
-follow_imports = 'skip'
-follow_imports_for_stubs = true
+[tool.ty.overrides.rules]
+# Alembic migration scripts access `sa.sqltypes` through the parent module.
+possibly-missing-submodule = "ignore"
 
-[[tool.mypy.overrides]]
-# The MCP tools pass on JSON the ZenML REST API answers, which is `Any`.
-module = ["zenml_mcp.*"]
-warn_return_any = false
+[[tool.ty.overrides]]
+include = ["src/zenml/integrations/**"]
+
+[tool.ty.overrides.rules]
+# Optional integration packages vary across Python versions (3.10-3.14) and
+# local environments, so blanket `# type: ignore` comments can flip between
+# used and unused depending on what is installed.
+unused-type-ignore-comment = "ignore"

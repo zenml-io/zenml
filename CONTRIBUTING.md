@@ -160,23 +160,16 @@ the ["fork-and-pull" Git workflow](https://github.com/susam/gitpr)
 To install ZenML from your local checked out files including all core dev-dependencies, run:
 
 ```
-pip install -e ".[server,dev]"
+pip install -e ".[server,otel,dev]"
 ```
 
-Optionally, you might want to run the following commands to ensure you have all
-integrations for `mypy` checks:
+For the closest match to the CI lint environment (including integrations), run:
 
 ```
-zenml integration install -y -i feast
-mypy --install-types
+bash scripts/install-zenml-dev.sh --integrations yes
 ```
 
-Warning: This might take a while for both (~ 15 minutes each, depending on your machine), however if you have
-time, please run it as it will make the
-next commands error-free. Note that the `zenml integration install` command
-might also fail on account of dependency conflicts so you can just install the
-specific integration you're working on and manually run the mypy command for the
-files you've been working on.
+Warning: Installing all integrations takes ~15 minutes and can occasionally hit dependency conflicts on some Python versions. For day-to-day work, you can install only the specific integration you're working on and run `ty check` directly on the files you changed.
 
 You can now run the following scripts to automatically format your
 code and to check whether the code formatting, linting, docstrings, and

@@ -50,7 +50,7 @@ in CI. Verify with:
 ```bash
 cd examples/software_factory
 ruff format . && ruff check .
-MYPYPATH=. mypy --explicit-package-bases factory_utils.py pipeline.py run.py models.py
+ty check --extra-search-path . factory_utils.py pipeline.py run.py models.py
 ```
 
 Then do a real run against a scratch branch, see "Run It" in `README.md`.
