@@ -242,7 +242,10 @@ def _is_serializable(obj: Any) -> bool:
         return True
     if isinstance(obj, tuple(BASIC_TYPES)):
         return True
-    if isinstance(obj, (list, tuple, set)):
+    # A set has no JSON representation. `save()` turns a top-level set into a
+    # list first, so a set seen here is nested and has to be materialized as
+    # a separate element.
+    if isinstance(obj, (list, tuple)):
         return _all_serializable(obj)
     if isinstance(obj, dict):
         return all(isinstance(key, str) for key in obj) and _all_serializable(
