@@ -76,10 +76,9 @@ def run_detection(
 
     try:
         # Get the pre-loaded model from pipeline state (warm path)
-        step_context = get_step_context()
-        model = step_context.pipeline_state
+        state = get_step_context().pipeline_state
 
-        if model is None:
+        if state is None:
             # Fallback: load model from artifact store (cold path)
             logger.info(
                 "Model not found in pipeline state, loading from artifact store..."
@@ -99,17 +98,7 @@ def run_detection(
             logger.info(
                 "Using pre-warmed model from pipeline state (fast path)"
             )
-            # For warm models, try to get version info
-            try:
-                from zenml.client import Client
-
-                client = Client()
-                latest_artifact = client.get_artifact_version(
-                    name_id_or_prefix="yolo-model"
-                )
-                model_version = latest_artifact.version
-            except Exception:
-                model_version = "unknown"
+            model, model_version = state
 
     except Exception as e:
         logger.error(f"Failed to load model: {e}")

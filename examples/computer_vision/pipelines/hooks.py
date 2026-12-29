@@ -29,7 +29,7 @@ from zenml.logger import get_logger
 logger = get_logger(__name__)
 
 
-def init_model(model_name: str = "yolo-model") -> YOLO:
+def init_model(model_name: str = "yolo-model") -> tuple[YOLO, str]:
     """Initialize and load the YOLO model at deployment startup.
 
     This function runs once when the deployment starts and loads the YOLO model
@@ -40,7 +40,7 @@ def init_model(model_name: str = "yolo-model") -> YOLO:
         model_name: Name of the model artifact to load
 
     Returns:
-        Loaded YOLO model instance
+        The loaded YOLO model and its artifact version.
 
     Raises:
         Exception: If model loading fails
@@ -59,7 +59,7 @@ def init_model(model_name: str = "yolo-model") -> YOLO:
         )
         logger.info("Model is warm and ready for inference!")
 
-        return model
+        return model, model_artifact.version
 
     except Exception as e:
         logger.error(f"Failed to initialize model '{model_name}': {e}")
