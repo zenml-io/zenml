@@ -28,6 +28,8 @@
     "botocore.client",
     "botocore.exceptions",
     "botocore.signers",
+    "boxd",
+    "boxd.errors",
     "catboost",
     "comet_ml",
     "datasets",

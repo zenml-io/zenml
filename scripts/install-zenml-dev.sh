@@ -120,6 +120,11 @@ install_integrations() {
     if [ "$python_version" = "3.12" ] || [ "$python_version" = "3.13" ] || [ "$python_version" = "3.14" ]; then
         ignore_integrations="$ignore_integrations tensorflow deepchecks"
     fi
+    # The boxd SDK needs protobuf>=6.31, which TensorFlow <2.15 (installed on
+    # these versions) does not allow.
+    if [ "$python_version" = "3.10" ] || [ "$python_version" = "3.11" ]; then
+        ignore_integrations="$ignore_integrations boxd"
+    fi
 
     # The combined integration environment resolves Evidently to 0.6.0, whose
     # NumPy/scikit-learn dependencies have no Python 3.14 wheels.
