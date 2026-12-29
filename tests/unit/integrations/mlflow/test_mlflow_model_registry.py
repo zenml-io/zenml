@@ -111,3 +111,76 @@ def test_list_model_versions_created_between() -> None:
         created_after=datetime(2026, 1, 10, 12),
         created_before=datetime(2026, 1, 11, 12),
     ) == ["2"]
+
+
+def _list_versions_in_stage(
+    stage: ModelVersionStage, mlflow_3x: bool = True
+) -> List[str]:
+    """List the versions of a model promoted by legacy stage or by alias."""
+    mlflow_model_versions = [
+        MLflowModelVersion(
+            name="model",
+            version="1",
+            creation_timestamp=1,
+            current_stage="Production",
+            source="models:/model/1",
+        ),
+        MLflowModelVersion(
+            name="model",
+            version="2",
+            creation_timestamp=2,
+            current_stage="None",
+            source="models:/model/2",
+            aliases=["champion"],
+        ),
+        # Unity Catalog omits the legacy stage.
+        MLflowModelVersion(
+            name="model",
+            version="3",
+            creation_timestamp=3,
+            current_stage=None,
+            source="models:/model/3",
+            aliases=["staging"],
+        ),
+        MLflowModelVersion(
+            name="model",
+            version="4",
+            creation_timestamp=4,
+            current_stage=None,
+            source="models:/model/4",
+        ),
+    ]
+    mlflow_client = MagicMock()
+    mlflow_client.search_model_versions.return_value = mlflow_model_versions
+    model_registry = object.__new__(MLFlowModelRegistry)
+    model_registry._client = mlflow_client
+
+    module = "zenml.integrations.mlflow.model_registries.mlflow_model_registry"
+    with (
+        patch(f"{module}.get_model_info", side_effect=OSError),
+        patch(f"{module}.is_mlflow_3x", return_value=mlflow_3x),
+    ):
+        model_versions = model_registry.list_model_versions(
+            name="model", stage=stage
+        )
+
+    return [model_version.version for model_version in model_versions]
+
+
+def test_list_model_versions_stage_matches_alias() -> None:
+    """A version promoted with an alias in MLflow 3.x is in that stage."""
+    assert _list_versions_in_stage(ModelVersionStage.PRODUCTION) == ["1", "2"]
+    assert _list_versions_in_stage(ModelVersionStage.STAGING) == ["3"]
+
+
+def test_list_model_versions_stage_without_mlflow_stage() -> None:
+    """Versions without a legacy stage are filtered instead of raising."""
+    assert _list_versions_in_stage(ModelVersionStage.ARCHIVED) == []
+    assert _list_versions_in_stage(ModelVersionStage.NONE) == ["4"]
+
+
+def test_list_model_versions_stage_ignores_aliases_before_mlflow_3() -> None:
+    """MLflow 2.x stages come only from the legacy stage field."""
+    assert _list_versions_in_stage(
+        ModelVersionStage.PRODUCTION, mlflow_3x=False
+    ) == ["1"]

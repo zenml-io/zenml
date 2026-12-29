@@ -123,6 +123,39 @@ class MLFlowModelRegistry(BaseModelRegistry):
             return "archived"
         return None
 
+    def _is_in_stage(
+        self,
+        mlflow_model_version: MLflowModelVersion,
+        stage: ModelVersionStage,
+    ) -> bool:
+        """Check whether an MLflow model version is in a stage.
+
+        `update_model_version` promotes versions with aliases in MLflow 3.x,
+        and alias-based registries such as Unity Catalog leave the legacy
+        stage unset, so both are considered. A version with neither is in
+        the NONE stage.
+
+        Args:
+            mlflow_model_version: The MLflow model version.
+            stage: The stage to check.
+
+        Returns:
+            Whether the model version is in the stage.
+        """
+        stages: set[ModelVersionStage] = set()
+        current_stage = mlflow_model_version.current_stage
+        if current_stage is not None:
+            stages.add(ModelVersionStage(current_stage))
+        stages.discard(ModelVersionStage.NONE)
+        if is_mlflow_3x():
+            aliases = mlflow_model_version.aliases or []
+            stages.update(
+                aliased_stage
+                for aliased_stage in ModelVersionStage
+                if self._stage_to_alias(aliased_stage) in aliases
+            )
+        return stage in (stages or {ModelVersionStage.NONE})
+
     @property
     def config(self) -> MLFlowModelRegistryConfig:
         """Returns the `MLFlowModelRegistryConfig` config.
@@ -716,11 +749,7 @@ class MLFlowModelRegistry(BaseModelRegistry):
         for mlflow_model_version in mlflow_model_versions:
             # check if given MlFlow model version matches the given request
             # before casting it
-            if (
-                stage
-                and not ModelVersionStage(mlflow_model_version.current_stage)
-                == stage
-            ):
+            if stage and not self._is_in_stage(mlflow_model_version, stage):
                 continue
             # MLflow timestamps are milliseconds, `datetime.timestamp()` is
             # seconds.
