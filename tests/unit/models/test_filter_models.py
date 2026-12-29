@@ -456,6 +456,40 @@ def test_multiple_filters_for_same_string_field() -> None:
     assert [f.value for f in filters] == ["first", "second"]
 
 
+@pytest.mark.parametrize(
+    "operation, value, expected",
+    [
+        (GenericFilterOps.GT, "-5", {"-2", "0", "0.0", "5"}),
+        (GenericFilterOps.GTE, "0", {"0", "0.0", "5"}),
+        (GenericFilterOps.LT, "1", {"-2", "0", "0.0"}),
+        (GenericFilterOps.LTE, "0", {"-2", "0", "0.0"}),
+        (GenericFilterOps.LT, "-1", {"-2"}),
+    ],
+)
+def test_string_filter_numeric_comparison_includes_zero(
+    operation: GenericFilterOps, value: str, expected: set
+) -> None:
+    """Numeric comparisons keep zero values and skip non-numeric text."""
+    from sqlalchemy import Column, MetaData, String, Table, create_engine
+
+    table = Table("values", MetaData(), Column("value", String))
+    engine = create_engine("sqlite://")
+    table.metadata.create_all(engine)
+    with engine.begin() as connection:
+        connection.execute(
+            table.insert(),
+            [
+                {"value": v}
+                for v in ["-2", "0", "0.0", "5", '"abc"', "abc", None]
+            ],
+        )
+        condition = StrFilter(
+            operation=operation, column="value", value=value
+        ).generate_query_conditions_from_column(table.c.value)
+        rows = connection.execute(table.select().where(condition))
+        assert {row.value for row in rows} == expected
+
+
 def test_multiple_filters_for_same_numeric_field() -> None:
     """Test that numeric fields support multiple operator strings."""
     model = SomeFilterModel(int_field=["gte:1", "lt:10"])
