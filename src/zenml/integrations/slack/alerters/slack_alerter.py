@@ -337,12 +337,34 @@ class SlackAlerter(BaseAlerter):
             timestamp = response["ts"]
 
             # Wait for a response
-            start_time = time.time()
-
-            while time.time() - start_time < self._get_timeout_duration():
-                history = client.conversations_history(
-                    channel=slack_channel_id, oldest=timestamp
-                )
+            deadline = time.monotonic() + self._get_timeout_duration()
+            while time.monotonic() < deadline:
+                try:
+                    history = client.conversations_history(
+                        channel=slack_channel_id, oldest=timestamp
+                    )
+                except SlackApiError as error:
+                    if error.response.status_code != 429:
+                        raise
+                    # Rate limited: back off for `Retry-After` and keep
+                    # waiting instead of treating it as a disapproval.
+                    # HTTP header names are case-insensitive, but the SDK
+                    # exposes them in a plain dict.
+                    headers = {
+                        name.lower(): value
+                        for name, value in error.response.headers.items()
+                    }
+                    retry_after = int(headers.get("retry-after", 1))
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    delay = min(retry_after, remaining)
+                    logger.warning(
+                        "Slack rate limit hit while waiting for a response; "
+                        f"pausing polling for {delay:g} seconds."
+                    )
+                    time.sleep(delay)
+                    continue
                 for msg in history["messages"]:
                     if "ts" in msg and "user" in msg:
                         user_message = msg["text"].strip().lower()
