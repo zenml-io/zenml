@@ -662,6 +662,33 @@ class ModelVersionArtifactSchema(BaseSchema, table=True):
             artifact_version_id=model_version_artifact_request.artifact_version,
         )
 
+    @classmethod
+    def get_query_options(
+        cls,
+        include_metadata: bool = False,
+        include_resources: bool = False,
+        **kwargs: Any,
+    ) -> Sequence[ExecutableOption]:
+        """Get the query options for the schema.
+
+        Args:
+            include_metadata: Whether metadata will be included when converting
+                the schema to a model.
+            include_resources: Whether resources will be included when
+                converting the schema to a model.
+            **kwargs: Keyword arguments to allow schema specific logic
+
+        Returns:
+            A list of query options.
+        """
+        # `to_model` reads the artifact version and its artifact for every
+        # link, so load them with the links instead of one query each.
+        return [
+            joinedload(
+                jl_arg(ModelVersionArtifactSchema.artifact_version)
+            ).joinedload(jl_arg(ArtifactVersionSchema.artifact)),
+        ]
+
     def to_model(
         self,
         include_metadata: bool = False,
@@ -740,6 +767,30 @@ class ModelVersionPipelineRunSchema(BaseSchema, table=True):
             model_version_id=model_version_pipeline_run_request.model_version,
             pipeline_run_id=model_version_pipeline_run_request.pipeline_run,
         )
+
+    @classmethod
+    def get_query_options(
+        cls,
+        include_metadata: bool = False,
+        include_resources: bool = False,
+        **kwargs: Any,
+    ) -> Sequence[ExecutableOption]:
+        """Get the query options for the schema.
+
+        Args:
+            include_metadata: Whether metadata will be included when converting
+                the schema to a model.
+            include_resources: Whether resources will be included when
+                converting the schema to a model.
+            **kwargs: Keyword arguments to allow schema specific logic
+
+        Returns:
+            A list of query options.
+        """
+        # `to_model` reads the pipeline run of every link.
+        return [
+            joinedload(jl_arg(ModelVersionPipelineRunSchema.pipeline_run)),
+        ]
 
     def to_model(
         self,

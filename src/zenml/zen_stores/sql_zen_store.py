@@ -16128,6 +16128,7 @@ class SqlZenStore(BaseZenStore):
                 table=ModelVersionArtifactSchema,
                 filter_model=model_version_artifact_link_filter_model,
                 hydrate=hydrate,
+                apply_query_options_from_schema=True,
             )
 
     def delete_model_version_artifact_link(
@@ -16296,6 +16297,7 @@ class SqlZenStore(BaseZenStore):
                 table=ModelVersionPipelineRunSchema,
                 filter_model=model_version_pipeline_run_link_filter_model,
                 hydrate=hydrate,
+                apply_query_options_from_schema=True,
             )
 
     def delete_model_version_pipeline_run_link(
