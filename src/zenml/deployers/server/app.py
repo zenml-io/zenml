@@ -13,6 +13,7 @@
 #  permissions and limitations under the License.
 """Base deployment app runner."""
 
+import argparse
 import os
 import re
 from abc import ABC, abstractmethod
@@ -50,6 +51,7 @@ from zenml.config import (
     MiddlewareSpec,
 )
 from zenml.config.source import SourceOrObject
+from zenml.constants import handle_bool_env_var
 from zenml.deployers.server.adapters import (
     EndpointAdapter,
     MiddlewareAdapter,
@@ -1123,9 +1125,12 @@ def start_deployment_app(
     app_runner.run()
 
 
-if __name__ == "__main__":
-    import argparse
+def _create_arg_parser() -> argparse.ArgumentParser:
+    """Create the argument parser of the deployment application server.
 
+    Returns:
+        The argument parser.
+    """
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--deployment_id",
@@ -1161,13 +1166,22 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--reload",
-        type=bool,
-        default=os.getenv("ZENML_UVICORN_RELOAD"),
+        action=argparse.BooleanOptionalAction,
+        default=(
+            handle_bool_env_var("ZENML_UVICORN_RELOAD")
+            if "ZENML_UVICORN_RELOAD" in os.environ
+            else None
+        ),
         help=(
             "Whether to automatically reload the deployment when the code changes."
         ),
     )
-    args = parser.parse_args()
+
+    return parser
+
+
+if __name__ == "__main__":
+    args = _create_arg_parser().parse_args()
 
     # Activate integrations to ensure all components are available
     integration_registry.activate_integrations()
