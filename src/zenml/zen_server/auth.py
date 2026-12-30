@@ -1240,6 +1240,7 @@ def generate_access_token(
 def generate_download_token(
     download_type: DownloadType,
     resource_id: UUID,
+    user_id: UUID,
     extra_claims: Optional[Dict[str, Any]] = None,
     expires_in_seconds: int = 30,
 ) -> str:
@@ -1248,6 +1249,7 @@ def generate_download_token(
     Args:
         download_type: The type of content being downloaded.
         resource_id: The ID of the resource to download.
+        user_id: The ID of the user downloading the content.
         extra_claims: Optional extra claims to include in the token.
         expires_in_seconds: Token expiration time in seconds.
 
@@ -1262,6 +1264,7 @@ def generate_download_token(
         "exp": utc_now() + timedelta(seconds=expires_in_seconds),
         "download_type": download_type.value,
         "resource_id": str(resource_id),
+        "user_id": str(user_id),
     }
 
     if extra_claims:
@@ -1279,7 +1282,7 @@ def verify_download_token(
     download_type: DownloadType,
     resource_id: UUID,
     extra_claims: Optional[Dict[str, Any]] = None,
-) -> None:
+) -> UUID:
     """Verify a JWT token for downloading content.
 
     Args:
@@ -1290,6 +1293,9 @@ def verify_download_token(
 
     Raises:
         CredentialsNotValid: If the token is invalid or doesn't match expected values.
+
+    Returns:
+        The ID of the user for which the token was generated.
     """
     import jwt
 
@@ -1313,6 +1319,11 @@ def verify_download_token(
         for key, expected_value in extra_claims.items():
             if claims.get(key) != expected_value:
                 raise CredentialsNotValid(f"Invalid {key}")
+
+    try:
+        return UUID(claims["user_id"])
+    except (KeyError, ValueError) as e:
+        raise CredentialsNotValid("Invalid user ID") from e
 
 
 def http_authentication(

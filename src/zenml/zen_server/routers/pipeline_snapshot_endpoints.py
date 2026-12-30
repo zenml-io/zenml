@@ -78,6 +78,7 @@ from zenml.zen_server.utils import (
     async_fastapi_endpoint_wrapper,
     make_dependable,
     server_config,
+    set_auth_context,
     submit_maintenance_task,
     zen_store,
 )
@@ -349,12 +350,13 @@ def prune_pipeline_snapshots(
 @async_fastapi_endpoint_wrapper
 def get_snapshot_code_download_token(
     snapshot_id: UUID,
-    _: AuthContext = Security(authorize),
+    auth_context: AuthContext = Security(authorize),
 ) -> str:
     """Get a download token for the snapshot code.
 
     Args:
         snapshot_id: ID of the snapshot for which to get the code.
+        auth_context: Authentication context.
 
     Returns:
         The download token for the snapshot code.
@@ -400,6 +402,7 @@ def get_snapshot_code_download_token(
     return generate_download_token(
         download_type=DownloadType.SNAPSHOT_CODE,
         resource_id=snapshot_id,
+        user_id=auth_context.user.id,
     )
 
 
@@ -421,11 +424,12 @@ def download_snapshot_code(snapshot_id: UUID, token: str) -> FileResponse:
     Raises:
         ValueError: If the snapshot has no code path or stack.
     """
-    verify_download_token(
+    user_id = verify_download_token(
         token=token,
         download_type=DownloadType.SNAPSHOT_CODE,
         resource_id=snapshot_id,
     )
+    set_auth_context(AuthContext(user=zen_store().get_user(user_id)))
 
     store = zen_store()
     snapshot = store.get_snapshot(snapshot_id)

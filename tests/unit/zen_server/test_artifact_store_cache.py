@@ -20,11 +20,12 @@ from uuid import uuid4
 
 import pytest
 
+from zenml.models import SecretRequest, SecretUpdate
 from zenml.zen_server.artifact_store_cache import ArtifactStoreCache
 
 
-def _model(id_=None, updated=None, connector_updated=None):
-    """Build a fake component model exposing id, updated, name and connector."""
+def _model(id_=None, updated=None, connector_updated=None, configuration=None):
+    """Build a fake component model with the attributes used by the cache."""
     connector = (
         SimpleNamespace(updated=connector_updated)
         if connector_updated is not None
@@ -35,6 +36,7 @@ def _model(id_=None, updated=None, connector_updated=None):
         updated=updated or datetime(2024, 1, 1),
         name="artifact-store",
         connector=connector,
+        configuration=configuration or {},
     )
 
 
@@ -152,3 +154,25 @@ def test_clear_cleans_up_all(built_stores):
     a.cleanup.assert_called_once()
     b.cleanup.assert_called_once()
     assert len(cache._entries) == 0
+
+
+@pytest.mark.parametrize(
+    "configuration",
+    [{"key": "{{aws.key}}"}, {"authentication_secret": "aws"}],
+)
+def test_secret_update_rebuilds(clean_client, built_stores, configuration):
+    """Updating a referenced secret invalidates the cached store."""
+    zen_store = clean_client.zen_store
+    cache = ArtifactStoreCache()
+    model = _model(configuration=configuration)
+
+    secret = zen_store.create_secret(
+        SecretRequest(name="aws", values={"key": "a"})
+    )
+    original = cache.get_or_create(model)
+    assert cache.get_or_create(model) is original
+
+    zen_store.update_secret(secret.id, SecretUpdate(values={"key": "b"}))
+    updated = cache.get_or_create(model)
+    assert updated is not original
+    assert cache.get_or_create(model) is updated
