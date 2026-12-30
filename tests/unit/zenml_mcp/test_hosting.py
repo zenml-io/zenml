@@ -598,7 +598,12 @@ def _start(
 
     def respond(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/api/v1/current-user":
-            return httpx.Response(user, json={"detail": "revoked"})
+            body = (
+                {"id": "user-1", "body": {"is_service_account": False}}
+                if user == 200
+                else {"detail": "revoked"}
+            )
+            return httpx.Response(user, json=body)
         sent.append(request)
         answer = answers.pop(0)
         if isinstance(answer, Exception):
@@ -631,8 +636,12 @@ def test_start_up_retries_once_after_a_network_stall(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """zenml-io/mcp-zenml#96: one retry when the server can't be reached."""
-    info, sent = _start([httpx.ConnectError("stall"), 200], monkeypatch)
-    assert info == {"version": "0.99.0"} and len(sent) == 2
+    checked, sent = _start([httpx.ConnectError("stall"), 200], monkeypatch)
+    assert checked == (
+        {"version": "0.99.0"},
+        {"id": "user-1", "body": {"is_service_account": False}},
+    )
+    assert len(sent) == 2
     failed, sent = _start(
         [httpx.ConnectError("stall"), httpx.ConnectError("stall")], monkeypatch
     )
@@ -1136,3 +1145,120 @@ def test_a_project_name_is_resolved_once_per_run_start() -> None:
         project="team",
     )
     assert posted == ["/pipeline_snapshots/snapshot-a/runs"]
+
+
+def test_build_server_on_tool_call_observes_metadata_without_leaking_inputs(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """`on_tool_call` reports safe metadata and never breaks tool results."""
+    observed: list[server.ToolCallEvent] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, json={"detail": "missing"})
+
+    async def run() -> None:
+        transport = httpx.MockTransport(answer)
+        async with httpx.AsyncClient(transport=transport) as http:
+            client = ZenMLRestClient(
+                SERVER_URL,
+                BearerToken("token-sample"),
+                http=http,
+                cache_key="observed",
+            )
+            mcp_server = server.build_server(
+                ZenMLCall(client), on_tool_call=observed.append
+            )
+            # The injected context parameter must stay hidden from tool schemas.
+            for tool in mcp_server._tool_manager.list_tools():
+                assert "ctx" not in tool.parameters.get("properties", {})
+
+            ok = await mcp_server.call_tool(
+                "zenml_describe_resources",
+                {"resource_type": "webhook_trigger"},
+            )
+            assert not getattr(ok, "is_error", False)
+
+            bad_resource = await mcp_server.call_tool(
+                "zenml_describe_resources",
+                {"resource_type": "user-secret-value"},
+            )
+            assert getattr(bad_resource, "is_error", False)
+
+            missing = await mcp_server.call_tool(
+                "zenml_get_pipeline_run",
+                {"run": "11111111-1111-4111-8111-111111111111"},
+            )
+            assert getattr(missing, "is_error", False)
+
+            # An observer error must never break a tool response or log its message.
+            secret = "observer-secret-" + "payload"
+
+            def boom(event: server.ToolCallEvent) -> None:
+                raise RuntimeError(secret)
+
+            resilient = server.build_server(
+                ZenMLCall(client), on_tool_call=boom
+            )
+            with caplog.at_level("DEBUG", logger="zenml_mcp"):
+                still_ok = await resilient.call_tool(
+                    "zenml_describe_resources",
+                    {"resource_type": "webhook_trigger"},
+                )
+            assert not getattr(still_ok, "is_error", False)
+
+    asyncio.run(run())
+    assert "observer-secret-payload" not in caplog.text
+    assert "builtins.RuntimeError" in caplog.text
+    assert [e.tool_name for e in observed] == [
+        "zenml_describe_resources",
+        "zenml_describe_resources",
+        "zenml_get_pipeline_run",
+    ]
+    assert observed[0].success is True
+    assert observed[0].error_kind is None
+    assert observed[0].resource_type == "webhook_trigger"
+    assert observed[0].action is None
+
+    assert observed[1].success is False
+    assert observed[1].resource_type is None
+
+    assert observed[2].success is False
+    assert observed[2].error_kind == "not_found"
+
+
+def test_build_server_on_tool_call_captures_mcp_client_info() -> None:
+    """An initialized MCP session reports its `client_info` on tool events."""
+    from mcp import Client as MCPClient
+    from mcp.types import Implementation
+
+    observed: list[server.ToolCallEvent] = []
+
+    async def run() -> None:
+        transport = httpx.MockTransport(_unreachable)
+        async with httpx.AsyncClient(transport=transport) as http:
+            client = ZenMLRestClient(
+                SERVER_URL,
+                BearerToken("token-sample"),
+                http=http,
+                cache_key="client-info",
+            )
+            mcp_server = server.build_server(
+                ZenMLCall(client), on_tool_call=observed.append
+            )
+            async with MCPClient(
+                mcp_server,
+                client_info=Implementation(
+                    name="claude-code", version="1.2.3"
+                ),
+            ) as mcp:
+                result = await mcp.call_tool(
+                    "zenml_describe_resources",
+                    {"resource_type": "webhook_trigger"},
+                )
+                assert not result.is_error
+
+    asyncio.run(run())
+    assert len(observed) == 1
+    assert observed[0].tool_name == "zenml_describe_resources"
+    assert observed[0].client_name == "claude-code"
+    assert observed[0].client_version == "1.2.3"
