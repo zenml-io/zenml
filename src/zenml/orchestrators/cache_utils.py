@@ -222,7 +222,10 @@ def generate_cache_key(
     return hash_.hexdigest()
 
 
-def get_cached_step_run(cache_key: str) -> Optional["StepRunResponse"]:
+def get_cached_step_run(
+    cache_key: str,
+    project_id: Optional[UUID] = None,
+) -> Optional["StepRunResponse"]:
     """If a given step can be cached, get the corresponding existing step run.
 
     A step run can be cached if there is an existing step run in the same
@@ -230,6 +233,8 @@ def get_cached_step_run(cache_key: str) -> Optional["StepRunResponse"]:
 
     Args:
         cache_key: The cache key of the step.
+        project_id: Optional project ID to query. Defaults to the active
+            project ID of the current client.
 
     Returns:
         The existing step run if the step can be cached, otherwise None.
@@ -237,7 +242,7 @@ def get_cached_step_run(cache_key: str) -> Optional["StepRunResponse"]:
     client = Client()
 
     cache_candidates = client.list_run_steps(
-        project=client.active_project.id,
+        project=project_id or client.active_project.id,
         cache_key=cache_key,
         cache_expired=False,
         status=ExecutionStatus.COMPLETED,
@@ -277,10 +282,13 @@ def create_cached_step_runs_and_prune_snapshot(
         # the orchestrator does not try to run them
         snapshot.step_configurations.pop(invocation_id)
 
-    for step in snapshot.step_configurations.values():
-        for invocation_id in cached_invocations:
-            if invocation_id in step.spec.upstream_steps:
-                step.spec.upstream_steps.remove(invocation_id)
+    if cached_invocations:
+        for step in snapshot.step_configurations.values():
+            step.spec.upstream_steps = [
+                invocation_id
+                for invocation_id in step.spec.upstream_steps
+                if invocation_id not in cached_invocations
+            ]
 
     if len(snapshot.step_configurations) == 0:
         # All steps were cached, we update the pipeline run status and

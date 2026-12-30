@@ -69,6 +69,8 @@ class StepRunRequestFactory:
         self.snapshot = snapshot
         self.pipeline_run = pipeline_run
         self.stack = stack
+        self._client = Client()
+        self._project_id = self._client.active_project.id
         self._original_step_run_cache: Dict[
             str, Optional["StepRunResponse"]
         ] = {}
@@ -94,7 +96,7 @@ class StepRunRequestFactory:
         if not self.pipeline_run.original_run:
             return None
 
-        step_runs = Client().list_run_steps(
+        step_runs = self._client.list_run_steps(
             pipeline_run_id=self.pipeline_run.original_run.id,
             name=invocation_id,
             size=1,
@@ -187,7 +189,7 @@ class StepRunRequestFactory:
             pipeline_run_id=self.pipeline_run.id,
             status=ExecutionStatus.RUNNING,
             start_time=utc_now(),
-            project=Client().active_project.id,
+            project=self._project_id,
             dynamic_config=dynamic_config,
         )
 
@@ -202,11 +204,19 @@ class StepRunRequestFactory:
 
         self._step_runs[step_run.name] = step_run
 
-    def populate_request(self, request: StepRunRequest) -> None:
+    def populate_request(
+        self,
+        request: StepRunRequest,
+        skip_source_on_cache_miss: bool = False,
+    ) -> None:
         """Populate a step run request with additional information.
 
         Args:
             request: The request to populate.
+            skip_source_on_cache_miss: Whether to skip loading step source and
+                docstring (and dynamic runtime lookup) if the step is not
+                cached. Useful during pre-execution cache resolution where
+                non-cached requests are discarded.
         """
         step = (
             request.dynamic_config
@@ -235,7 +245,7 @@ class StepRunRequestFactory:
             step=step,
             input_artifacts=input_artifacts,
             artifact_store=self.stack.artifact_store,
-            project_id=Client().active_project.id,
+            project_id=self._project_id,
         )
         request.cache_key = cache_key
 
@@ -244,13 +254,6 @@ class StepRunRequestFactory:
                 seconds=step.config.cache_policy.expires_after
             )
 
-        (
-            docstring,
-            source_code,
-        ) = self._get_docstring_and_source_code(step=step)
-
-        request.docstring = docstring
-        request.source_code = source_code
         request.code_hash = step.config.parameters.get(
             CODE_HASH_PARAMETER_NAME
         )
@@ -260,9 +263,11 @@ class StepRunRequestFactory:
             is_enabled_on_pipeline=self.snapshot.pipeline_configuration.enable_cache,
         )
 
+        cached_step_run: Optional[StepRunResponse] = None
         if cache_enabled:
             if cached_step_run := cache_utils.get_cached_step_run(
-                cache_key=cache_key
+                cache_key=cache_key,
+                project_id=self._project_id,
             ):
                 request.inputs = {
                     input_name: [artifact.id for artifact in artifacts]
@@ -283,14 +288,29 @@ class StepRunRequestFactory:
                 # the time when the cached step run expires.
                 request.cache_expires_at = cached_step_run.cache_expires_at
 
-                # As a last resort, we try to reuse the docstring/source code
-                # from the cached step run. This is part of the cache key
-                # computation, so it must be identical to the one we would have
-                # computed ourselves.
-                if request.source_code is None:
-                    request.source_code = cached_step_run.source_code
-                if request.docstring is None:
-                    request.docstring = cached_step_run.docstring
+        if (
+            skip_source_on_cache_miss
+            and request.status != ExecutionStatus.CACHED
+        ):
+            return
+
+        (
+            docstring,
+            source_code,
+        ) = self._get_docstring_and_source_code(step=step)
+
+        request.docstring = docstring
+        request.source_code = source_code
+
+        if cached_step_run is not None:
+            # As a last resort, we try to reuse the docstring/source code
+            # from the cached step run. This is part of the cache key
+            # computation, so it must be identical to the one we would have
+            # computed ourselves.
+            if request.source_code is None:
+                request.source_code = cached_step_run.source_code
+            if request.docstring is None:
+                request.docstring = cached_step_run.docstring
 
         if (
             request.status != ExecutionStatus.CACHED
@@ -564,7 +584,9 @@ def create_cached_step_runs(
                 step_run_request = request_factory.create_request(
                     invocation_id
                 )
-                request_factory.populate_request(step_run_request)
+                request_factory.populate_request(
+                    step_run_request, skip_source_on_cache_miss=True
+                )
             except Exception as e:
                 # We failed to create/populate the step run. This might be due
                 # to some input resolution error, or an error importing the step
