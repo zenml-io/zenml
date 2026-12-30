@@ -1,6 +1,6 @@
 ---
 name: field-descriptions
-description: Write or review Pydantic `Field(description=...)` text for ZenML stack component configs. Use when adding, editing, or reviewing config fields in `src/zenml/integrations/*/flavors/` or any `StackComponentConfig` subclass, or when `scripts/validate_descriptions.py` fails.
+description: Write or review Pydantic `Field(description=...)` text for ZenML stack component configs. Use when adding, editing, or reviewing config fields in `src/zenml/integrations/*/flavors/` or any `StackComponentConfig` subclass.
 ---
 
 # Field Description Standards
@@ -54,9 +54,3 @@ synchronous: bool = Field(
     "executes asynchronously. Useful for long-running production pipelines"
 )
 ```
-
-## Validation
-
-- Run `python scripts/validate_descriptions.py` to check description quality
-- All descriptions must pass validation before merging
-- Add validation to CI pipeline to prevent regressions

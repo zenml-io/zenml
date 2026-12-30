@@ -233,7 +233,7 @@ of space, so it costs nothing on the current large images.
 Syncs external template repos to `examples/` folder:
 - `zenml-io/template-e2e-batch` → `examples/e2e`
 - `zenml-io/template-nlp` → `examples/e2e_nlp`
-- `zenml-io/zenml-project-templates` → `examples/mlops_starter`
+- `zenml-io/template-starter` → `examples/mlops_starter`
 - `zenml-io/template-llm-finetuning` → `examples/llm_finetuning`
 
 **Important**: These template repos use `@main` branch intentionally and are excluded from SHA pinning.
@@ -287,7 +287,7 @@ Smoke-tests `install-zenml.sh` on Linux x64/arm, macOS arm/Intel, and Windows Gi
 
 7. **Release waits are intentional**: The 4-minute sleeps in release.yml allow PyPI CDN propagation
 
-8. **Don't modify examples/ directly**: This folder is auto-updated by CI from template repos
+8. **Don't modify the generated examples directly**: CI overwrites `examples/e2e`, `examples/e2e_nlp`, `examples/mlops_starter` and `examples/llm_finetuning` from the template repos, so change the template instead. The other examples are edited here.
 
 ## Formatting Workflows
 

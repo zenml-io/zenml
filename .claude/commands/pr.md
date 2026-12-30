@@ -7,21 +7,11 @@ argument-hint: "[base-branch]"
 
 # Prepare and create pull request
 
-First, let me run the formatting script:
-
-! bash scripts/format.sh
-
-Now let me check what files were modified:
-
-! git status --short
-
-Let me also check if there's a CLAUDE.md with PR instructions:
-
-@CLAUDE.md
+First run `bash scripts/format.sh`, then `git status --short` to see what changed.
 
 ## Steps to create PR:
 
-1. **Review the changed files** listed above and determine which ones are related to our current work
+1. **Review the changed files** that `git status` shows and determine which ones are related to our current work
 2. **Stage only the relevant files** - I'll ask you to confirm which files to stage if there are unrelated changes
 3. **Determine the base branch**:
    - If you provided an argument: use `$1`
