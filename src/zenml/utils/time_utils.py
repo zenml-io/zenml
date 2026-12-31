@@ -111,7 +111,7 @@ def seconds_to_human_readable(time_seconds: int) -> str:
     if seconds:
         tokens.append(f"{seconds}s")
 
-    return "".join(tokens)
+    return "".join(tokens) or "0s"
 
 
 def expires_in(

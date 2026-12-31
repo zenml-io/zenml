@@ -7,7 +7,22 @@ import pytest
 from zenml.utils.time_utils import (
     exponential_backoff_delays,
     iso8601_to_utc_naive,
+    seconds_to_human_readable,
 )
+
+
+@pytest.mark.parametrize(
+    ("seconds", "expected"),
+    [(0, "0s"), (1, "1s"), (60, "1m"), (3600, "1h"), (3661, "1h1m1s")],
+)
+def test_seconds_to_human_readable(seconds: int, expected: str) -> None:
+    """Show zero seconds but omit zero units from longer durations.
+
+    Args:
+        seconds: Duration to format.
+        expected: Expected compact duration.
+    """
+    assert seconds_to_human_readable(seconds) == expected
 
 
 def test_exponential_backoff_remains_capped_for_many_attempts() -> None:
