@@ -19,6 +19,7 @@ from zenml.logger import get_logger
 from zenml.login.pro.workspace.models import WorkspaceRead
 from zenml.models import ProWorkspaceIdentity
 from zenml.utils.time_utils import utc_now
+from zenml.zen_server.otel import publish_learned_identity
 from zenml.zen_server.utils import (
     get_system_metrics,
     get_zenml_headers,
@@ -461,4 +462,6 @@ def learn_pro_identity_from_status_update() -> None:
             "organization_id": workspace.organization_id,
             "organization_name": workspace.organization_name,
         }
-    store.learn_pro_identity(validate_pro_workspace_identity(reported))
+    identity = validate_pro_workspace_identity(reported)
+    store.learn_pro_identity(identity)
+    publish_learned_identity(identity)

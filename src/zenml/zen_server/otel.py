@@ -34,9 +34,11 @@ Ref:
 """
 
 import logging
+import threading
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Callable, Generator, Optional
 
+from zenml.constants import OTEL_LEARNED_IDENTITY_REFRESH_INTERVAL_SECONDS
 from zenml.logger import add_zenml_filters, get_logger, get_logging_level
 
 if TYPE_CHECKING:
@@ -45,6 +47,8 @@ if TYPE_CHECKING:
     from sqlalchemy import Engine
 
     from zenml.config.server_config import ServerConfiguration
+    from zenml.models import ProWorkspaceIdentity
+    from zenml.zen_stores.sql_zen_store import SqlZenStore
 
 logger = get_logger(__name__)
 
@@ -56,6 +60,90 @@ _otel_providers: list[Any] = []
 
 # list of callbacks to uninstrument the libraries when we shutdown OTel.
 _otel_uninstrument_callbacks: list[Callable[[], None]] = []
+
+
+class _LearnedIdentity:
+    """Identity attributes a ZenML Pro server learned while running.
+
+    Telemetry is sent with the attributes held here, so sending it never
+    reads the store. They change when this process learns the identity, and
+    when it reads what another process of the workspace stored.
+    """
+
+    def __init__(self) -> None:
+        # Replaced as a whole and never changed in place, because telemetry
+        # is sent from other threads.
+        self.attributes: dict[str, str] = {}
+        self._reader: Optional[threading.Thread] = None
+        self._stopped = threading.Event()
+
+    def learn(self, identity: "ProWorkspaceIdentity") -> None:
+        """Take the identity this process just learned, without a read.
+
+        Args:
+            identity: The identity the ZenML Pro API reported.
+        """
+        self.attributes = _get_identity_attributes(
+            identity.model_dump(mode="json")
+        )
+
+    def _read(self, store: "SqlZenStore") -> None:
+        """Take the identity the store has.
+
+        The attributes stay as they are while the store cannot be read.
+
+        Args:
+            store: The store of this server.
+        """
+        metadata: dict[str, str] = {}
+        try:
+            store.get_pro_config().publish_identity(metadata)
+            self.attributes = _get_identity_attributes(metadata)
+        except Exception:
+            logger.debug(
+                "Failed to read the ZenML Pro identity for OpenTelemetry.",
+                exc_info=True,
+            )
+
+    def start_reading(self, store: "SqlZenStore") -> None:
+        """Read the store now and then at a fixed interval, on a thread.
+
+        Any process of the workspace can store a new identity, and every
+        process sends it with its own telemetry. Not every one of them runs
+        an event loop, so the reads have a thread of their own.
+
+        Args:
+            store: The store of this server.
+        """
+        if self._reader is not None:
+            return
+
+        def read() -> None:
+            self._read(store)
+            while not self._stopped.wait(
+                OTEL_LEARNED_IDENTITY_REFRESH_INTERVAL_SECONDS
+            ):
+                self._read(store)
+
+        self._reader = threading.Thread(
+            target=read, name="zenml-otel-learned-identity", daemon=True
+        )
+        try:
+            self._reader.start()
+        except RuntimeError:
+            logger.exception(
+                "Failed to start reading the ZenML Pro identity for "
+                "OpenTelemetry."
+            )
+
+    def stop_reading(self) -> None:
+        """Stop reading the store at a fixed interval."""
+        self._stopped.set()
+
+
+# Set on a ZenML Pro server deployed without its organization, None on any
+# other server.
+_otel_learned_identity: Optional[_LearnedIdentity] = None
 
 
 def configure_otel(
@@ -74,7 +162,7 @@ def configure_otel(
             the configuration is loaded from the environment.
         app: Optional FastAPI application instance to instrument.
     """
-    global _otel_configured
+    global _otel_configured, _otel_learned_identity
 
     if _otel_configured:
         logger.debug("OpenTelemetry instrumentation already configured.")
@@ -96,11 +184,7 @@ def configure_otel(
         return
 
     try:
-        from opentelemetry.sdk.resources import Resource
-
-        resource = Resource.create(
-            attributes=_get_otel_resource_attributes(config)
-        )
+        resource = _create_resource(config)
     except ImportError:
         logger.debug(
             "OpenTelemetry SDK packages not installed — skipping "
@@ -127,6 +211,7 @@ def configure_otel(
             "OpenTelemetry endpoint is configured, but no telemetry signals "
             "could be initialized. Install the [otel] extra to enable."
         )
+        _otel_learned_identity = None
         return
 
     # Instrument other libraries
@@ -145,7 +230,7 @@ def configure_otel(
 
 def shutdown_otel() -> None:
     """Flush and shut down OpenTelemetry providers configured by ZenML."""
-    global _otel_configured, _otel_log_handler
+    global _otel_configured, _otel_log_handler, _otel_learned_identity
 
     # If OTel is not configured, return early.
     if (
@@ -153,8 +238,13 @@ def shutdown_otel() -> None:
         and not _otel_log_handler
         and not _otel_providers
         and not _otel_uninstrument_callbacks
+        and _otel_learned_identity is None
     ):
         return
+
+    if _otel_learned_identity is not None:
+        _otel_learned_identity.stop_reading()
+        _otel_learned_identity = None
 
     # Undo instrumentation in reverse registration order so dependent
     # instrumentation (if any) is removed before the lower-level providers it uses.
@@ -233,7 +323,20 @@ def _get_otel_resource_attributes(
         "deployment.environment.name": str(config.deployment_type),
     }
 
-    metadata = config.metadata
+    attributes.update(_get_identity_attributes(config.metadata))
+    return attributes
+
+
+def _get_identity_attributes(metadata: dict[str, str]) -> dict[str, str]:
+    """Build the resource attributes that name the workspace and its owner.
+
+    Args:
+        metadata: Server metadata, with the identity the server publishes.
+
+    Returns:
+        The attributes for the identity values the metadata has.
+    """
+    attributes: dict[str, str] = {}
     if organization_name := metadata.get("organization_name"):
         attributes["zenml.organization.name"] = organization_name
     if organization_id := metadata.get("organization_id"):
@@ -244,6 +347,69 @@ def _get_otel_resource_attributes(
         attributes["zenml.workspace.id"] = workspace_id
 
     return attributes
+
+
+def publish_learned_identity(identity: "ProWorkspaceIdentity") -> None:
+    """Send the ZenML Pro identity this process just learned with its telemetry.
+
+    Does nothing unless this is a ZenML Pro server deployed without its
+    organization that has OpenTelemetry configured.
+
+    Args:
+        identity: The identity the ZenML Pro API reported.
+    """
+    learned = _otel_learned_identity
+    if learned is not None:
+        learned.learn(identity)
+
+
+def start_reading_learned_identity(store: "SqlZenStore") -> None:
+    """Keep the ZenML Pro identity sent with telemetry the one the store holds.
+
+    Does nothing unless this is a ZenML Pro server deployed without its
+    organization that has OpenTelemetry configured.
+
+    Args:
+        store: The store of this server.
+    """
+    learned = _otel_learned_identity
+    if learned is not None:
+        learned.start_reading(store)
+
+
+def _create_resource(config: "ServerConfiguration") -> "Resource":
+    """Create the resource that describes this server in its telemetry.
+
+    A ZenML Pro server deployed without its organization learns it while it
+    runs. Its resource has the identity last learned or read, so every
+    trace, metric and log sent after that has the organization. Sending
+    telemetry never reads the store: the read logs, and those logs would be
+    sent too.
+
+    Args:
+        config: The ZenML server configuration.
+
+    Returns:
+        The resource shared by all exported telemetry signals.
+    """
+    global _otel_learned_identity
+
+    from opentelemetry.sdk.resources import Attributes, Resource
+
+    resource = Resource.create(
+        attributes=_get_otel_resource_attributes(config)
+    )
+    if not config.is_pro_server or "organization_id" in config.metadata:
+        return resource
+
+    learned = _otel_learned_identity = _LearnedIdentity()
+
+    class LearnedIdentityResource(Resource):
+        @property
+        def attributes(self) -> Attributes:
+            return {**super().attributes, **learned.attributes}
+
+    return LearnedIdentityResource(resource.attributes, resource.schema_url)
 
 
 def _configure_traces(endpoint: Optional[str], resource: "Resource") -> bool:

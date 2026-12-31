@@ -82,6 +82,7 @@ from zenml.zen_server.cloud_utils import validate_pro_workspace_identity
 from zenml.zen_server.csrf import CSRFToken
 from zenml.zen_server.exceptions import http_exception_from_error
 from zenml.zen_server.jwt import JWTToken
+from zenml.zen_server.otel import publish_learned_identity
 from zenml.zen_server.utils import (
     get_zenml_headers,
     is_same_or_subdomain,
@@ -849,9 +850,9 @@ def authenticate_external_user(
         # Before the user is created or updated, so that no account, request
         # or usage event exists without an organization or for another
         # workspace.
-        zen_store().learn_pro_identity(
-            validate_pro_workspace_identity(reported_workspace)
-        )
+        identity = validate_pro_workspace_identity(reported_workspace)
+        zen_store().learn_pro_identity(identity)
+        publish_learned_identity(identity)
 
     # With an external user object, we can now authenticate the user against
     # the ZenML server
