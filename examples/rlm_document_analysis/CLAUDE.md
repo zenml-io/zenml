@@ -36,9 +36,9 @@ python run.py --source data/emails.json --query "your query"
 
 ## Required Environment Variables
 
-- **`OPENAI_API_KEY`**: Required for LLM-powered analysis. Without it, every step degrades to keyword matching (functional but low-confidence).
+- **`OPENAI_API_KEY`**: Required for LLM-powered analysis. Without it, LLM-dependent steps use the fallbacks described below.
 - **`LLM_MODEL`** (optional): Defaults to `gpt-4o-mini`. Override with e.g. `LLM_MODEL=gpt-4o`.
-- **`LLM_TIMEOUT_S`** (optional): Request timeout in seconds for OpenAI API calls. Defaults to `60`.
+- **`LLM_TIMEOUT_S`** (optional): Request timeout in seconds for OpenAI API calls. Defaults to `60` in the environment running the OpenAI client. The example's Docker settings do not forward this variable from the client to remote runs.
 
 ## Architecture
 
@@ -96,7 +96,7 @@ The LLM cannot execute arbitrary code. Instead, `process_chunk` runs a bounded i
 4. If not sufficient, loop back to Plan with refined strategy
 5. **Summarize** — Final synthesis of all gathered evidence
 
-Each plan+reflect iteration costs 2 LLM calls; the final summarize costs 1. The `max_iterations` parameter controls the total LLM call budget per chunk. Every action is logged to a trajectory artifact for observability. Trajectories are rendered as collapsible JSON blocks in the HTML report.
+A full plan+reflect iteration costs 2 logical LLM calls. The `max_iterations` budget counts these calls per chunk, not individual HTTP attempts made during retries. The loop reserves 1 call for the final summary and skips reflection if needed. Every action is logged to a trajectory artifact for observability. Trajectories are rendered as collapsible JSON blocks in the HTML report.
 
 ### Report generation
 
@@ -120,14 +120,14 @@ Every LLM-dependent step has a fallback path when `OPENAI_API_KEY` is unset:
 - `process_chunk` → keyword matching
 - `aggregate_results` → concatenation of findings
 
-This means the pipeline always runs, just with lower-quality results.
+This lets the pipeline run without an API key, with lower-quality results.
 
 ## Budget Controls
 
 | Layer | Parameter | Default | Range | Controls |
 |-------|-----------|---------|-------|----------|
 | Pipeline | `max_chunks` | 4 | 1-10 | DAG width (number of parallel process_chunk steps) |
-| Step | `max_iterations` | 6 | 2-12 | Max LLM calls per chunk |
+| Step | `max_iterations` | 6 | 2-12 | Max logical LLM calls per chunk, including the final summary |
 
 Both are clamped in `rlm_pipeline.py` to prevent resource exhaustion.
 

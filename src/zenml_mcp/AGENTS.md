@@ -6,17 +6,18 @@ This file applies to changes in `src/zenml_mcp/` and below. For the local
 
 ## Critical Import Boundary
 
-`zenml_mcp` may only import the Python standard library, `mcp`, `httpx`, and
-`pydantic`. Never import `zenml` or anything under `zenml.*` anywhere in this
-package.
+`zenml_mcp` may only import the Python standard library, `mcp`, `httpx`,
+`pydantic`, and `pydantic_core`. Never import `zenml` or anything under
+`zenml.*` anywhere in this package.
 
 Why: hosting servers install `zenml_mcp` alongside different Pydantic and
 OpenTelemetry versions than ZenML core pins. Importing anything under `zenml.`
 executes `zenml/__init__.py` and breaks those hosts.
 
-`tests/unit/zenml_mcp/test_no_core_import.py` enforces this boundary by
+`tests/unit/zenml_mcp/test_no_core_import.py` checks the no-core-import rule by
 importing every module and building every tool's argument model in a fresh
-interpreter and asserting that no `zenml` module was loaded.
+interpreter and asserting that neither `zenml` nor any `zenml.*` module was
+loaded. It does not check the third-party import allowlist.
 
 Because `zenml_mcp` cannot import `zenml`, it carries copies of ZenML enums,
 SDK run-configuration defaults, REST routes, local flavor lists, and
