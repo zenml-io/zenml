@@ -65,7 +65,7 @@ Note: The MCP server indexes the latest released docs, not the develop branch. F
   - Automatically fixes and formats code using ruff and yamlfix
 - Check code quality with: `bash scripts/lint.sh`
   - Unlike format.sh, this doesn't auto-fix issues
-  - Runs Ruff, pydoclint (on `src/zenml tests/harness`), yamlfix, zizmor, and mypy
+  - Runs Ruff, pydoclint (on `src/zenml src/zenml_mcp tests/harness`), yamlfix, zizmor, and mypy
   - Note: Full mypy check is slow on the entire codebase
   - For faster checks, run mypy directly on specific files: `mypy src/zenml/path/to/file.py`
 - The primary code style is enforced by ruff, configured in `pyproject.toml`
@@ -113,7 +113,7 @@ When deciding whether to place a helper function in a utils file or on a class, 
 - Subclasses can simply call `self.something()` instead of finding and importing from a util file
 - Keeps related functionality co-located
 
-**Example:** `requires_resources_in_orchestration_environment` in `base_orchestrator.py:495-514`
+**Example:** `requires_resources_in_orchestration_environment` in `src/zenml/orchestrators/base_orchestrator.py`
 
 ```python
 # This is a @staticmethod on BaseOrchestrator, not a standalone util
@@ -134,7 +134,7 @@ def requires_resources_in_orchestration_environment(step: "Step") -> bool:
 ```
 
 This method could be a global util, but it's placed on the class because:
-- All orchestrator subclasses frequently need it
+- Multiple orchestrator subclasses use it, including local, local Docker, Airflow, and Kubernetes
 - Subclasses can call `self.requires_resources_in_orchestration_environment(step)` without imports
 - It's conceptually tied to orchestrator behavior
 
@@ -196,7 +196,7 @@ class MyOrchestrator(BaseOrchestrator):
 ```
 
 ### FastAPI Conventions
-Router, service, error-handling, and validation conventions for the server live in `src/zenml/zen_server/AGENTS.md` and load automatically when you work in that directory.
+Read `src/zenml/zen_server/AGENTS.md` before editing server code for router, service, error-handling, and validation conventions.
 
 ### Testing Requirements
 - Most new code requires test coverage
@@ -219,7 +219,7 @@ Router, service, error-handling, and validation conventions for the server live 
 ## Dependencies & Runtime Constraints
 - Align contributions with the FastAPI + Pydantic v2 + SQLAlchemy 2.0 + SQLModel stack defined for ZenML OSS; confirm any new dependency in `pyproject.toml` before adoption.
 - When changing server framework (e.g., `fastapi`) or database library versions, check whether related OpenTelemetry SDK, exporter, and instrumentation dependencies also need updates. Breaking changes in instrumented libraries can require coordinated OTel updates. Keep OTel SDK/exporter versions aligned with the matching OpenTelemetry instrumentation beta line.
-- The OSS runtime forbids async I/O in Claude-authored code even though FastAPI supports it—implement synchronous `def` handlers and delegate background/long-running work to workers or dependency-injected services; this supersedes generic async advice found elsewhere.
+- Use synchronous `def` handlers with the existing compatibility wrapper for ordinary store-backed endpoints. Keep async handlers for request-body access or other awaited I/O, and keep blocking store work off the event loop.
 - Prefer dependency injection over module-level singletons for clients, caches, and repositories so state management stays testable.
 - Cache static or frequently accessed data (e.g., dependency-scoped in-memory caches) and lazy-load heavyweight resources to control cold-start latency.
 - Document minimum supported versions when modifying dependency-heavy paths and explain performance trade-offs in PRs when serialization or caching strategies change.
@@ -240,15 +240,14 @@ Router, service, error-handling, and validation conventions for the server live 
   - `ZENML_LOGGING_VERBOSITY=DEBUG`: Controls logging verbosity
   - `ZENML_ANALYTICS_OPT_IN=false`: Disables analytics during development
   - `MLSTACKS_ANALYTICS_OPT_OUT=true`: Disables MLStacks analytics
-  - `AUTO_OPEN_DASHBOARD=false`: Prevents automatic dashboard opening
+  - `ZENML_AUTO_OPEN_DASHBOARD=false`: Prevents automatic dashboard opening
   - `ZENML_ENABLE_RICH_TRACEBACK=false`: Disables rich traceback formatting
   - `TOKENIZERS_PARALLELISM=false`: Avoids tokenizers parallelism warnings
 - Always set the following environment variables:
   - `ZENML_ANALYTICS_OPT_IN=false`: Disables analytics during development
-  - `ZENML_DEBUG=true`: Uses the development ZenML analytics server to avoid
-    sending analytics to the official ZenML analytics server (IMPORTANT!). This
-    must be set even if `ZENML_ANALYTICS_OPT_IN=true` because in a client-server
-    setup, the server controls the client-side analytics opt-in status.
+  - `ZENML_DEBUG=true`: Marks analytics events as debug; it does not change
+    the analytics endpoint or disable sending. In a client-server setup, the
+    server controls the client-side analytics opt-in status.
 
 
 ### Branch Management
@@ -285,7 +284,7 @@ For every PR, especially external contributions, explicitly check for malicious 
 ### Database and Migration Guidelines
 - Database schema changes require Alembic migrations
 - Create migrations with descriptive names: `alembic revision -m "Add X to Y table"`
-- Test upgrade path: `alembic upgrade head` (downgrade testing is optional—ZenML doesn't support downgrades in most cases)
+- Test upgrades with `alembic upgrade head` only against a disposable database with isolated ZenML configuration. Never use the user's configured store; follow the isolation steps referenced in `src/zenml/zen_stores/migrations/AGENTS.md`. Downgrade testing is optional—ZenML doesn't support downgrades in most cases.
 - Never modify existing migrations that are already on main/develop branches
 - Always consider backward compatibility for rolling deployments
 - Include both schema changes and data migrations when needed
@@ -315,7 +314,7 @@ For every PR, especially external contributions, explicitly check for malicious 
 - Document public APIs thoroughly
 
 ### Field Description Standards
-Templates, the quality bar, and worked examples for Pydantic `Field(description=...)` text in stack component configs live in the `field-descriptions` skill. All descriptions must pass `python scripts/validate_descriptions.py` before merging.
+Templates, the quality bar, and worked examples for Pydantic `Field(description=...)` text in stack component configs live in the `field-descriptions` skill.
 
 ### When Fixing Bugs
 - Add regression tests that would have caught the bug
@@ -346,11 +345,10 @@ Templates, the quality bar, and worked examples for Pydantic `Field(description=
 
 ### Continuous Integration
 - ZenML uses a two-tier CI approach:
-  - **Fast CI**: Runs automatically on all PRs (basic tests, linting, type checking)
+  - **Fast CI**: Runs automatically for matching changes on non-draft PRs (tests, linting, type checking); Dependabot runs omit Docker/MySQL integration tests
   - **Full CI**: Includes integration tests, tutorial pipeline regression tests, and more extensive test coverage
-- The `run-slow-ci` label triggers full CI testing
-- Full CI is required before merging - maintainers will add the label if needed
-- Tutorial pipeline testing runs all VSCode tutorial examples against the current branch to catch breaking changes
+- Full CI jobs require the `run-slow-ci` label. If it is added after the workflow starts, rerun the workflow.
+- Tutorial pipeline testing runs the VSCode tutorial examples against the current branch, excluding `robust_pipeline.py`.
 - If your changes touch integrations or core functionality, mention in the PR that full CI should be run
 - CI failures will show in the PR checks - review logs to understand any issues
 
@@ -358,7 +356,7 @@ Templates, the quality bar, and worked examples for Pydantic `Field(description=
 
 ### Important Terminology
 - The term "model" has multiple distinct meanings in the codebase:
-  1. **Pydantic models**: Data structures used throughout the codebase (like `PipelineModel`)
+  1. **Pydantic models**: Data structures used throughout the codebase (like `PipelineResponse`)
   2. **ML models**: Actual machine learning models (PyTorch, sklearn, etc.)
   3. **ZenML models**: Namespaces that group artifacts, metadata, and other resources related to an ML model
 - Be careful with these terms when reading/writing code to avoid confusion
@@ -383,7 +381,7 @@ Templates, the quality bar, and worked examples for Pydantic `Field(description=
 ### Adding New Integrations
 1. Create integration package in `/src/zenml/integrations/`
 2. Implement required abstractions and register flavors
-3. Add tests in `/tests/integrations/`
+3. Add tests in `/tests/integration/integrations/` and `/tests/unit/integrations/` as appropriate
 4. Add documentation in `/docs/book/component-guide/`
 
 ### Modifying Core Functionality
@@ -426,7 +424,7 @@ Quick reference for common review concerns. Detailed explanations live in the ne
 - [ ] **Step operator changes:** Check `BaseStepOperator`, `StepLauncher`, and at least one concrete integration
 
 ## Documentation Guidelines
-Structure, GitBook conventions, `toc.md` handling, and link checking live in `docs/book/AGENTS.md` and load automatically when you work with files under `docs/book/`.
+Read `docs/book/AGENTS.md` before editing files under `docs/book/` for structure, GitBook conventions, `toc.md` handling, and link checking.
 
 ---
 

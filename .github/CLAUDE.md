@@ -25,25 +25,27 @@ All reusable workflows use `secrets: inherit` for centralized secret management.
 
 ## Two-Tier CI Architecture
 
-### ci-fast.yml (Every PR)
+### ci-fast.yml (Fast Checks)
 
-Runs automatically on all PRs and pushes to main:
+Triggers on matching PR changes and pushes to `main` (see Path Filtering).
+Most jobs are gated to non-draft PRs:
 - Spellcheck
 - SQLite migration testing
 - Linting (ubuntu, Python 3.11) — includes Ruff, pydoclint, yamlfix, zizmor, and mypy
 - Unit tests (ubuntu, Python 3.11)
 - Integration tests (default and docker/MySQL environments, sharded, with test lanes).
-  The docker/MySQL environment is the only place the example projects run against a
-  real MySQL-backed server, so every PR runs all of it.
+  The Docker/MySQL environment runs examples against a MySQL-backed server
+  and is omitted on Dependabot runs.
 - API docs buildability test
 - Template example updates (PRs only, same-repo only)
 
 ### ci-slow.yml (Full Matrix, Requires Label)
 
-Gated by `run-slow-ci` label (checked dynamically):
+The workflow triggers independently of the label. Its test and lint jobs
+depend on the dynamic `run-slow-ci` label check:
 - Multi-OS: Ubuntu, Windows, macOS
-- Multi-Python: Ubuntu runs the most versions, macOS and Windows only the oldest and
-  newest they support (see the matrices)
+- Multi-Python: Ubuntu runs the most versions, Windows runs 3.10, and macOS
+  runs 3.10 and 3.14 (see the matrices)
 - Tests run in shards and test lanes (see below). Tests start independently of lint in
   both CI workflows; slow CI still requires the label. Lint failures still fail the
   workflow, but tests can use runner time even when lint fails. There is no Windows or
@@ -51,7 +53,7 @@ Gated by `run-slow-ci` label (checked dynamically):
   pydoclint do not depend on the OS, and `mypy-platforms` type-checks the Windows and macOS
   `sys.platform` branches from Ubuntu with `mypy --platform`.
 - Full database migration tests (MySQL, MariaDB, SQLite)
-- VSCode tutorial pipeline tests
+- VSCode tutorial pipeline tests (excluding `robust_pipeline.py`)
 - Base package functionality tests
 
 **Label mechanism**: Maintainers add `run-slow-ci` label and rerun workflow to trigger full CI without code changes.
@@ -66,9 +68,10 @@ Triggered by tag push. Sequence:
 4. Wait 4 minutes (PyPI CDN propagation)
 5. Publish Docker images (built on GitHub runners, pushed to Docker Hub)
 6. Publish Helm chart (AWS ECR Public)
-7. Wait 4 minutes
-8. Publish stack templates
-9. Tag zenml-cloud-plugins repo
+7. Wait 4 minutes, then tag the zenml-cloud-plugins repo
+
+Stack template publishing depends only on PyPI publishing (step 3), not on
+the waits or the Docker and Helm jobs.
 
 ## Security Hardening with zizmor
 
@@ -78,10 +81,10 @@ Triggered by tag push. Sequence:
 
 ```bash
 # Run analysis using the repo config; uvx installs/runs zizmor in one step
-GH_TOKEN=$(gh auth token) uvx zizmor --config=.github/zizmor.yml .github/workflows/
+GH_TOKEN=$(gh auth token) uvx --constraints .github/zizmor/requirements.txt zizmor --config=.github/zizmor.yml .github/workflows/
 
 # Auto-fix SHA pinning (IMPORTANT: requires GH_TOKEN and manual review)
-GH_TOKEN=$(gh auth token) uvx zizmor --fix=all --config=.github/zizmor.yml .github/workflows/
+GH_TOKEN=$(gh auth token) uvx --constraints .github/zizmor/requirements.txt zizmor --fix=all --config=.github/zizmor.yml .github/workflows/
 ```
 
 **Critical**: zizmor requires `GH_TOKEN` (not `GITHUB_TOKEN`) environment variable for SHA lookups when auto-fixing.
@@ -145,7 +148,7 @@ env:
 
 ### Concurrency
 
-All CI workflows use:
+`ci-fast.yml` and `ci-slow.yml` use:
 ```yaml
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -158,10 +161,11 @@ This cancels previous runs when new commits are pushed to the same branch.
 
 ci-fast and ci-slow ignore:
 - `docs/**` - Documentation changes
-- `*.md` - Markdown files
+- `**.md` - Markdown files at any depth
 - `.claude/**` - Claude configuration
+- `*` - Top-level files
 
-But explicitly include `pyproject.toml` changes.
+The negation `!pyproject.toml` keeps that top-level file included.
 
 ### Test sharding
 
@@ -205,9 +209,10 @@ shard sooner.
 
 ### Caching
 
-There is deliberately no uv cache. It was branch-scoped, so almost every run missed, and
-restoring a multi-GB cache was no faster than installing from PyPI while saving it added a
-minute to every job. Measure before adding one back.
+The shared test environment setup deliberately has no uv cache. It was
+branch-scoped, so almost every run missed, and restoring a multi-GB cache was
+no faster than installing from PyPI while saving it added a minute to every
+job. Measure before adding one back. The tutorial workflow has its own uv cache.
 
 ### Disk space
 
@@ -233,7 +238,7 @@ of space, so it costs nothing on the current large images.
 Syncs external template repos to `examples/` folder:
 - `zenml-io/template-e2e-batch` → `examples/e2e`
 - `zenml-io/template-nlp` → `examples/e2e_nlp`
-- `zenml-io/zenml-project-templates` → `examples/mlops_starter`
+- `zenml-io/template-starter` → `examples/mlops_starter`
 - `zenml-io/template-llm-finetuning` → `examples/llm_finetuning`
 
 **Important**: These template repos use `@main` branch intentionally and are excluded from SHA pinning.
@@ -250,7 +255,7 @@ Creates tracking issues from PRs when `snack-it` label is applied. Adds to GitHu
 
 ### zizmor.yml
 
-Runs GitHub Actions security analysis on workflow/config changes, pushes to `main`/`develop`, a weekly schedule, and manual dispatch. Use the same config locally with `GH_TOKEN=$(gh auth token) uvx zizmor --config=.github/zizmor.yml .github/workflows/`.
+Runs GitHub Actions security analysis on workflow/config changes, pushes to `main`/`develop`, a weekly schedule, and manual dispatch. Use the pinned local command above to match CI.
 
 ### publish_staging_workspace_runtime.yml
 
@@ -283,11 +288,11 @@ Smoke-tests `install-zenml.sh` on Linux x64/arm, macOS arm/Intel, and Windows Gi
 
 5. **Run format.sh before commits**: YAML files must pass yamlfix (`bash scripts/format.sh .github/`)
 
-6. **Two-tier CI requires label**: Full CI only runs with `run-slow-ci` label - maintainers add this for thorough testing
+6. **Full CI jobs require the label**: If `run-slow-ci` is added after the workflow starts, rerun the workflow
 
 7. **Release waits are intentional**: The 4-minute sleeps in release.yml allow PyPI CDN propagation
 
-8. **Don't modify examples/ directly**: This folder is auto-updated by CI from template repos
+8. **Don't edit synced examples directly**: CI updates only `examples/e2e`, `examples/e2e_nlp`, `examples/mlops_starter`, and `examples/llm_finetuning` from template repos
 
 ## Formatting Workflows
 
