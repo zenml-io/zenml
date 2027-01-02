@@ -52,6 +52,27 @@ router = APIRouter(
 )
 
 
+def _can_manage_device(
+    device: OAuthDeviceResponse, auth_context: AuthContext
+) -> bool:
+    """Return whether the caller may access or manage an assigned device.
+
+    Args:
+        device: The OAuth2 device model.
+        auth_context: The authenticated request context.
+
+    Returns:
+        True if the device is assigned to the caller or the caller is admin.
+    """
+    return bool(
+        device.user_id
+        and (
+            device.user_id == auth_context.user.id
+            or auth_context.user.is_admin
+        )
+    )
+
+
 @router.get(
     "",
     responses={401: error_response, 404: error_response, 422: error_response},
@@ -64,7 +85,11 @@ def list_authorized_devices(
     hydrate: bool = False,
     auth_context: AuthContext = Security(authorize),
 ) -> Page[OAuthDeviceResponse]:
-    """Gets a page of OAuth2 authorized devices belonging to the current user.
+    """Gets a page of OAuth2 authorized devices.
+
+    Non-admin callers are scoped to their own devices, while administrators
+    can list devices across users (including filtering by ``user``) for
+    device cleanup.
 
     Args:
         filter_model: Filter model used for pagination, sorting,
@@ -76,7 +101,8 @@ def list_authorized_devices(
     Returns:
         Page of OAuth2 authorized device objects.
     """
-    filter_model.set_scope_user(auth_context.user.id)
+    if not auth_context.user.is_admin:
+        filter_model.set_scope_user(auth_context.user.id)
     return zen_store().list_authorized_devices(
         filter_model=filter_model, hydrate=hydrate
     )
@@ -123,7 +149,7 @@ def get_authorization_device(
             )
             if internal_device.verify_user_code(user_code=user_code):
                 return device
-    elif device.user_id == auth_context.user.id:
+    elif _can_manage_device(device, auth_context):
         return device
 
     raise KeyError(
@@ -157,7 +183,7 @@ def update_authorized_device(
             belong to the current user.
     """
     device = zen_store().get_authorized_device(device_id=device_id)
-    if not device.user_id or device.user_id != auth_context.user.id:
+    if not _can_manage_device(device, auth_context):
         raise KeyError(
             f"Unable to get device with ID {device_id}: No device with "
             "this ID found."
@@ -295,7 +321,7 @@ def delete_authorized_device(
             belong to the current user.
     """
     device = zen_store().get_authorized_device(device_id=device_id)
-    if not device.user_id or device.user_id != auth_context.user.id:
+    if not _can_manage_device(device, auth_context):
         raise KeyError(
             f"Unable to get device with ID {device_id}: No device with "
             "this ID found."
