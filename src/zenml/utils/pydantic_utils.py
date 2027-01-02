@@ -13,17 +13,23 @@
 #  permissions and limitations under the License.
 """Utilities for pydantic models."""
 
+import ast
 import inspect
 import json
+import threading
+import weakref
 from collections import deque
+from dataclasses import dataclass
 from json.decoder import JSONDecodeError
 from types import GeneratorType
 from typing import (
     Any,
     Callable,
     Dict,
+    ForwardRef,
     Mapping,
     Optional,
+    Tuple,
     Type,
     TypeVar,
     Union,
@@ -342,6 +348,268 @@ class YAMLSerializationMixin(BaseModel):
         return cls.model_validate(dict_)
 
 
+_MISSING: Any = object()
+_MAX_CONFIGS_PER_FUNC = 16
+_ConfigCacheKey = Tuple[Tuple[str, Type[Any], Any], ...]
+_ValidatedCallable = Callable[..., Tuple[Tuple[Any, ...], Dict[str, Any]]]
+
+
+@dataclass(frozen=True)
+class _SignatureFingerprint:
+    """Snapshot of callable metadata that affects resolved validation."""
+
+    func_signature: Any
+    func_wrapped: Any
+    unwrapped_signature: Any
+    annotations: Optional[Tuple[Tuple[str, Any], ...]]
+    globalns_id: int
+    global_bindings: Tuple[Tuple[str, Any], ...]
+
+
+@dataclass
+class _FunctionValidationCacheEntry:
+    """Identity-keyed cache entry for `validate_function_args`."""
+
+    func_ref: "weakref.ref[Callable[..., Any]]"
+    fingerprint: _SignatureFingerprint
+    signature: inspect.Signature
+    variadic_keyword_parameter: Optional[str]
+    validators: Dict[Optional[_ConfigCacheKey], _ValidatedCallable]
+
+
+_VALIDATE_FUNCTION_ARGS_LOCK = threading.RLock()
+_VALIDATE_FUNCTION_ARGS_CACHE: Dict[int, _FunctionValidationCacheEntry] = {}
+
+
+def _extract_annotation_names(annotation: Any) -> Optional[Tuple[str, ...]]:
+    """Extract identifier names from a string or ForwardRef annotation.
+
+    Args:
+        annotation: Raw annotation object.
+
+    Returns:
+        Tuple of referenced identifier names, or None if parsing fails.
+    """
+    if isinstance(annotation, ForwardRef):
+        expr = annotation.__forward_arg__
+    elif isinstance(annotation, str):
+        expr = annotation
+    else:
+        return ()
+
+    try:
+        tree = ast.parse(expr, mode="eval")
+    except SyntaxError:
+        return None
+
+    return tuple(
+        dict.fromkeys(
+            node.id for node in ast.walk(tree) if isinstance(node, ast.Name)
+        )
+    )
+
+
+def _snapshot_annotations(
+    target: Any,
+) -> Optional[Tuple[Tuple[str, Any], ...]]:
+    """Snapshot a callable's `__annotations__` dict as key/value pairs.
+
+    Args:
+        target: Callable object to inspect.
+
+    Returns:
+        Tuple of `(name, value)` pairs, or None when absent/non-mapping.
+    """
+    anns = getattr(target, "__annotations__", None)
+    if isinstance(anns, Mapping):
+        return tuple(anns.items())
+    return None
+
+
+def _capture_signature_fingerprint(
+    func: Callable[..., Any],
+) -> Optional[_SignatureFingerprint]:
+    """Capture a lightweight fingerprint to detect annotation/alias changes.
+
+    Args:
+        func: Callable whose signature state should be snapshotted.
+
+    Returns:
+        A `_SignatureFingerprint`, or None if caching should be skipped.
+    """
+    unwrapped = inspect.unwrap(func)
+    func_signature = getattr(func, "__signature__", _MISSING)
+    func_wrapped = getattr(func, "__wrapped__", _MISSING)
+    unwrapped_signature = getattr(unwrapped, "__signature__", _MISSING)
+    annotations = _snapshot_annotations(unwrapped)
+    globalns = getattr(unwrapped, "__globals__", None)
+    globalns_id = id(globalns) if isinstance(globalns, Mapping) else 0
+
+    raw_anns_to_scan: list[Any] = []
+    if annotations is not None:
+        raw_anns_to_scan.extend(value for _, value in annotations)
+    if isinstance(func_signature, inspect.Signature):
+        raw_anns_to_scan.extend(
+            param.annotation for param in func_signature.parameters.values()
+        )
+        raw_anns_to_scan.append(func_signature.return_annotation)
+
+    names: dict[str, None] = {}
+    for ann in raw_anns_to_scan:
+        extracted = _extract_annotation_names(ann)
+        if extracted is None:
+            return None
+        for name in extracted:
+            names[name] = None
+
+    bindings: list[Tuple[str, Any]] = []
+    if names and isinstance(globalns, Mapping):
+        for name in names:
+            val = globalns.get(name, _MISSING)
+            if isinstance(val, (str, ForwardRef)):
+                return None
+            if val is func or val is unwrapped:
+                return None
+            bindings.append((name, val))
+
+    return _SignatureFingerprint(
+        func_signature=func_signature,
+        func_wrapped=func_wrapped,
+        unwrapped_signature=unwrapped_signature,
+        annotations=annotations,
+        globalns_id=globalns_id,
+        global_bindings=tuple(bindings),
+    )
+
+
+def _fingerprint_matches(
+    func: Callable[..., Any],
+    fingerprint: _SignatureFingerprint,
+) -> bool:
+    """Return True if `func` still matches a cached `_SignatureFingerprint`.
+
+    Args:
+        func: Callable being validated.
+        fingerprint: Previously captured fingerprint.
+
+    Returns:
+        Whether annotations, wrapper/signature attributes, and referenced
+        global bindings are all unchanged by identity.
+    """
+    if getattr(func, "__signature__", _MISSING) is not (
+        fingerprint.func_signature
+    ):
+        return False
+    if getattr(func, "__wrapped__", _MISSING) is not fingerprint.func_wrapped:
+        return False
+
+    unwrapped = inspect.unwrap(func)
+    if getattr(unwrapped, "__signature__", _MISSING) is not (
+        fingerprint.unwrapped_signature
+    ):
+        return False
+
+    anns = getattr(unwrapped, "__annotations__", None)
+    if fingerprint.annotations is None:
+        if isinstance(anns, Mapping):
+            return False
+    else:
+        if not isinstance(anns, Mapping) or len(anns) != len(
+            fingerprint.annotations
+        ):
+            return False
+        for key, expected in fingerprint.annotations:
+            if anns.get(key, _MISSING) is not expected:
+                return False
+
+    globalns = getattr(unwrapped, "__globals__", None)
+    current_globalns_id = (
+        id(globalns) if isinstance(globalns, Mapping) else 0
+    )
+    if current_globalns_id != fingerprint.globalns_id:
+        return False
+
+    if fingerprint.global_bindings:
+        if not isinstance(globalns, Mapping):
+            return False
+        for name, expected in fingerprint.global_bindings:
+            if globalns.get(name, _MISSING) is not expected:
+                return False
+
+    return True
+
+
+def _evict_cache_entry(
+    func_id: int, dead_ref: "weakref.ref[Callable[..., Any]]"
+) -> None:
+    """Remove a collected callable's entry without evicting reused ids."""
+    with _VALIDATE_FUNCTION_ARGS_LOCK:
+        entry = _VALIDATE_FUNCTION_ARGS_CACHE.get(func_id)
+        if entry is not None and entry.func_ref is dead_ref:
+            _VALIDATE_FUNCTION_ARGS_CACHE.pop(func_id, None)
+
+
+def _make_config_cache_key(
+    config: Optional[ConfigDict],
+) -> Optional[_ConfigCacheKey]:
+    """Build a hashable cache key for an optional Pydantic ConfigDict.
+
+    Args:
+        config: Optional Pydantic configuration dictionary.
+
+    Returns:
+        A sorted tuple of `(key, value_type, value)` entries if hashable,
+        otherwise None.
+    """
+    if not config:
+        return ()
+    try:
+        key = tuple(
+            (k, type(v), v)
+            for k, v in sorted(config.items(), key=lambda item: item[0])
+        )
+        hash(key)
+        return key
+    except TypeError:
+        return None
+
+
+def _build_validated_callable(
+    signature: inspect.Signature,
+    config: Optional[ConfigDict],
+) -> Callable[..., Tuple[Tuple[Any, ...], Dict[str, Any]]]:
+    """Compile a stateless Pydantic validate_call wrapper for a signature.
+
+    Args:
+        signature: Resolved function signature.
+        config: Optional Pydantic configuration dictionary.
+
+    Returns:
+        A callable that validates arguments and returns `(args, kwargs)`.
+    """
+
+    def _capture(
+        *args: Any, **kwargs: Any
+    ) -> Tuple[Tuple[Any, ...], Dict[str, Any]]:
+        return args, kwargs
+
+    # Rebuild annotations from the resolved signature so Pydantic uses resolved
+    # types rather than PEP 563 / `from __future__ import annotations` strings.
+    _capture.__signature__ = signature  # type: ignore[attr-defined]
+    _capture.__annotations__ = {
+        name: parameter.annotation
+        for name, parameter in signature.parameters.items()
+        if parameter.annotation is not inspect.Parameter.empty
+    }
+    if signature.return_annotation is not inspect.Signature.empty:
+        _capture.__annotations__["return"] = signature.return_annotation
+
+    return cast(
+        Callable[..., Tuple[Tuple[Any, ...], Dict[str, Any]]],
+        validate_call(config=config, validate_return=False)(_capture),
+    )
+
+
 def validate_function_args(
     __func: Callable[..., Any],
     __config: Optional[ConfigDict],
@@ -365,57 +633,107 @@ def validate_function_args(
     Returns:
         The validated arguments.
     """
-    from zenml.steps.utils import get_resolved_signature
+    from zenml.steps.utils import resolve_function_signature
 
-    signature = get_resolved_signature(__func)
+    func_id = id(__func)
+    config_key = _make_config_cache_key(__config)
+    signature: Optional[inspect.Signature] = None
+    variadic_keyword_parameter: Optional[str] = None
+    validated_function: Optional[_ValidatedCallable] = None
+    fingerprint: Optional[_SignatureFingerprint] = None
+    can_cache_signature = False
 
-    validated_args = ()
-    validated_kwargs = {}
+    with _VALIDATE_FUNCTION_ARGS_LOCK:
+        cached_entry = _VALIDATE_FUNCTION_ARGS_CACHE.get(func_id)
+        if cached_entry is not None and cached_entry.func_ref() is __func:
+            if _fingerprint_matches(__func, cached_entry.fingerprint):
+                signature = cached_entry.signature
+                variadic_keyword_parameter = (
+                    cached_entry.variadic_keyword_parameter
+                )
+                fingerprint = cached_entry.fingerprint
+                can_cache_signature = True
+                if config_key is not None:
+                    validated_function = cached_entry.validators.get(
+                        config_key
+                    )
 
-    def f(*args: Any, **kwargs: Dict[Any, Any]) -> None:
-        nonlocal validated_args
-        nonlocal validated_kwargs
+    if signature is None:
+        fingerprint = _capture_signature_fingerprint(__func)
+        resolved = resolve_function_signature(__func)
+        signature = resolved.signature
+        can_cache_signature = (
+            fingerprint is not None
+            and not resolved.has_unresolved_param_annotations
+        )
+        variadic_keyword_parameter = next(
+            (
+                parameter.name
+                for parameter in signature.parameters.values()
+                if parameter.kind is inspect.Parameter.VAR_KEYWORD
+            ),
+            None,
+        )
 
-        validated_args = args
-        validated_kwargs = kwargs
+    if validated_function is None:
+        validated_function = _build_validated_callable(signature, __config)
+        if can_cache_signature and fingerprint is not None:
+            func_ref: Optional[weakref.ref[Callable[..., Any]]] = None
+            try:
+                func_ref = weakref.ref(
+                    __func,
+                    lambda dead_ref, target_id=func_id: _evict_cache_entry(
+                        target_id, dead_ref
+                    ),
+                )
+            except TypeError:
+                pass
 
-    # We create a dummy function with the original function signature to run
-    # pydantic validation without actually running the function code. We
-    # rebuild the annotations dict from the resolved signature so that we use
-    # the resolved type annotations, not any
-    # PEP 563 / `from __future__ import annotations` strings.
-    f.__signature__ = signature  # type: ignore[attr-defined]
-    f.__annotations__ = {
-        name: parameter.annotation
-        for name, parameter in signature.parameters.items()
-        if parameter.annotation is not inspect.Parameter.empty
-    }
-    if signature.return_annotation is not inspect.Signature.empty:
-        f.__annotations__["return"] = signature.return_annotation
-
-    validated_function = validate_call(config=__config, validate_return=False)(
-        f
-    )
+            if func_ref is not None:
+                with _VALIDATE_FUNCTION_ARGS_LOCK:
+                    existing = _VALIDATE_FUNCTION_ARGS_CACHE.get(func_id)
+                    if (
+                        existing is not None
+                        and existing.func_ref() is __func
+                        and _fingerprint_matches(__func, existing.fingerprint)
+                    ):
+                        if config_key is not None and (
+                            config_key in existing.validators
+                            or len(existing.validators)
+                            < _MAX_CONFIGS_PER_FUNC
+                        ):
+                            existing.validators.setdefault(
+                                config_key, validated_function
+                            )
+                    else:
+                        new_validators: Dict[
+                            Optional[_ConfigCacheKey], _ValidatedCallable
+                        ] = {}
+                        if config_key is not None:
+                            new_validators[config_key] = validated_function
+                        _VALIDATE_FUNCTION_ARGS_CACHE[func_id] = (
+                            _FunctionValidationCacheEntry(
+                                func_ref=func_ref,
+                                fingerprint=fingerprint,
+                                signature=signature,
+                                variadic_keyword_parameter=(
+                                    variadic_keyword_parameter
+                                ),
+                                validators=new_validators,
+                            )
+                        )
 
     # This raises a pydantic.ValidationError in case the arguments are not valid
-    validated_function(*args, **kwargs)
+    validated_args, validated_kwargs = validated_function(*args, **kwargs)
 
     bound_arguments = dict(
         signature.bind(*validated_args, **validated_kwargs).arguments
     )
 
-    variadic_keyword_parameter = next(
-        (
-            parameter.name
-            for parameter in signature.parameters.values()
-            if parameter.kind is inspect.Parameter.VAR_KEYWORD
-        ),
-        None,
-    )
     if variadic_keyword_parameter and isinstance(
         bound_arguments.get(variadic_keyword_parameter), dict
     ):
-        # If the function defines a variadic keyword parameter, we expand the
+        # If the function defines a variadic keyword parameter, we expand them
         # and include them flat in the return dictionary.
         variadic_keyword_arguments = bound_arguments.pop(
             variadic_keyword_parameter
