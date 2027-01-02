@@ -13,12 +13,21 @@
 #  permissions and limitations under the License.
 """Unit tests for run utils."""
 
-import pytest
+from unittest.mock import MagicMock, patch
 
+import pytest
+from sqlmodel import Session
+
+from zenml import pipeline, step
+from zenml.client import Client
+from zenml.config.retry_config import StepRetryConfig
+from zenml.enums import ExecutionStatus
 from zenml.utils.run_utils import (
     build_dag,
     find_all_downstream_steps,
+    refresh_run_status,
 )
+from zenml.zen_stores.schemas import PipelineRunSchema, StepRunSchema
 
 
 class TestBuildDagWithDownstreamSteps:
@@ -169,3 +178,58 @@ class TestFindAllDownstreamSteps:
 
         with pytest.raises(KeyError):
             find_all_downstream_steps("nonexistent_step", dag)
+
+
+@step(retry=StepRetryConfig(max_retries=2))
+def retriable_step() -> None:
+    """Step with retries left after its first attempt."""
+
+
+@pipeline(enable_cache=False)
+def retriable_pipeline() -> None:
+    """Pipeline that creates one retriable step run."""
+    retriable_step()
+
+
+@pytest.mark.parametrize(
+    "current_status",
+    [ExecutionStatus.RUNNING, ExecutionStatus.RETRYING],
+)
+def test_deep_refresh_keeps_retry_of_failed_step(
+    clean_client: Client, current_status: ExecutionStatus
+) -> None:
+    """A deep refresh must not turn a pending step retry into a failure.
+
+    A running step whose job failed still gets its first retry.
+    """
+    run = retriable_pipeline()
+    step_run = run.steps["retriable_step"]
+
+    with Session(clean_client.zen_store.engine) as session:
+        run_schema = session.get(PipelineRunSchema, run.id)
+        run_schema.status = ExecutionStatus.RUNNING.value
+        run_schema.in_progress = True
+        run_schema.end_time = None
+        step_schema = session.get(StepRunSchema, step_run.id)
+        step_schema.status = current_status.value
+        step_schema.end_time = None
+        session.commit()
+
+    orchestrator = MagicMock()
+    orchestrator.fetch_status.return_value = (
+        None,
+        {"retriable_step": ExecutionStatus.FAILED},
+    )
+    with patch(
+        "zenml.utils.run_utils.StackComponent.from_model",
+        return_value=orchestrator,
+    ):
+        refresh_run_status(
+            run=clean_client.get_pipeline_run(run.id),
+            include_step_updates=True,
+        )
+
+    assert (
+        clean_client.get_run_step(step_run.id).status
+        == ExecutionStatus.RETRYING
+    )
