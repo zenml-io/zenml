@@ -295,15 +295,13 @@ def test_validate_function_args_thread_safe_and_gc_friendly():
         return temp
 
     temp_fn = make_temp_fn()
+    temp_fn_id = id(temp_fn)
     pydantic_utils.validate_function_args(temp_fn, None, "5")
-    assert temp_fn in pydantic_utils._VALIDATE_FUNCTION_ARGS_CACHE
+    assert temp_fn_id in pydantic_utils._VALIDATE_FUNCTION_ARGS_CACHE
 
     del temp_fn
     gc.collect()
-    assert all(
-        getattr(fn, "__name__", None) != "temp"
-        for fn in pydantic_utils._VALIDATE_FUNCTION_ARGS_CACHE.keys()
-    )
+    assert temp_fn_id not in pydantic_utils._VALIDATE_FUNCTION_ARGS_CACHE
 
 
 @pytest.mark.parametrize(
@@ -371,7 +369,7 @@ def test_validate_function_args_skips_caching_unresolved_forward_ref(
     # Before Expected is bound, fallback to Any accepts non-numeric input.
     result = pydantic_utils.validate_function_args(fn, config, invalid_value)
     assert result == {"value": invalid_value}
-    assert fn not in pydantic_utils._VALIDATE_FUNCTION_ARGS_CACHE
+    assert id(fn) not in pydantic_utils._VALIDATE_FUNCTION_ARGS_CACHE
 
     module.__dict__["Expected"] = int
 
@@ -380,7 +378,7 @@ def test_validate_function_args_skips_caching_unresolved_forward_ref(
 
     validated = pydantic_utils.validate_function_args(fn, config, valid_value)
     assert validated == {"value": valid_value}
-    assert fn in pydantic_utils._VALIDATE_FUNCTION_ARGS_CACHE
+    assert id(fn) in pydantic_utils._VALIDATE_FUNCTION_ARGS_CACHE
 
 
 def test_validate_function_args_caches_any_alias_and_bounds_configs(
@@ -404,7 +402,7 @@ def test_validate_function_args_caches_any_alias_and_bounds_configs(
     assert pydantic_utils.validate_function_args(fn, None, "ok") == {
         "value": "ok"
     }
-    assert fn in pydantic_utils._VALIDATE_FUNCTION_ARGS_CACHE
+    assert id(fn) in pydantic_utils._VALIDATE_FUNCTION_ARGS_CACHE
 
     assert pydantic_utils._make_config_cache_key(
         ConfigDict(strict=True)
@@ -416,5 +414,109 @@ def test_validate_function_args_caches_any_alias_and_bounds_configs(
         pydantic_utils.validate_function_args(
             fn, ConfigDict(title=f"cfg_{i}"), "ok"
         )
-    _, _, validators = pydantic_utils._VALIDATE_FUNCTION_ARGS_CACHE[fn]
-    assert len(validators) <= pydantic_utils._MAX_CONFIGS_PER_FUNC
+    entry = pydantic_utils._VALIDATE_FUNCTION_ARGS_CACHE[id(fn)]
+    assert len(entry.validators) <= pydantic_utils._MAX_CONFIGS_PER_FUNC
+
+
+def test_validate_function_args_invalidates_rebound_type_alias(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rebinding a previously resolved alias invalidates the cached entry."""
+    module_name = "_zenml_rebind_alias_test_mod"
+    module = types.ModuleType(module_name)
+    monkeypatch.setitem(sys.modules, module_name, module)
+    module.__dict__["__name__"] = module_name
+    module.__dict__["Expected"] = int
+    exec(
+        (
+            "from __future__ import annotations\n"
+            "def fn(value: Expected) -> None:\n"
+            "    pass\n"
+        ),
+        module.__dict__,
+    )
+    fn = module.__dict__["fn"]
+    config = ConfigDict(strict=True)
+
+    assert pydantic_utils.validate_function_args(fn, config, 1) == {"value": 1}
+    with pytest.raises(ValidationError):
+        pydantic_utils.validate_function_args(fn, config, "hello")
+
+    module.__dict__["Expected"] = str
+    assert pydantic_utils.validate_function_args(fn, config, "hello") == {
+        "value": "hello"
+    }
+    with pytest.raises(ValidationError):
+        pydantic_utils.validate_function_args(fn, config, 1)
+
+
+def test_validate_function_args_invalidates_updated_annotations() -> None:
+    """Updating `__annotations__` or `__signature__` invalidates the cache."""
+
+    def fn(value: int) -> None:
+        pass
+
+    config = ConfigDict(strict=True)
+    assert pydantic_utils.validate_function_args(fn, config, 1) == {"value": 1}
+
+    fn.__annotations__["value"] = str
+    assert pydantic_utils.validate_function_args(fn, config, "hello") == {
+        "value": "hello"
+    }
+    with pytest.raises(ValidationError):
+        pydantic_utils.validate_function_args(fn, config, 1)
+
+    fn.__signature__ = inspect.Signature(  # type: ignore[attr-defined]
+        [
+            inspect.Parameter(
+                "value",
+                inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                annotation=float,
+            )
+        ]
+    )
+    assert pydantic_utils.validate_function_args(fn, config, 1.5) == {
+        "value": 1.5
+    }
+    with pytest.raises(ValidationError):
+        pydantic_utils.validate_function_args(fn, config, "hello")
+
+
+def test_validate_function_args_distinguishes_equal_callables() -> None:
+    """Distinct callable instances that compare equal do not collide."""
+
+    class EqualCallable:
+        def __init__(self, key: str, kind: type) -> None:
+            self.key = key
+            self.__signature__ = inspect.Signature(
+                [
+                    inspect.Parameter(
+                        "value",
+                        inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                        annotation=kind,
+                    )
+                ]
+            )
+
+        def __call__(self, value: object) -> None:
+            pass
+
+        def __eq__(self, other: object) -> bool:
+            return isinstance(other, EqualCallable) and self.key == other.key
+
+        def __hash__(self) -> int:
+            return hash(self.key)
+
+    c1 = EqualCallable("same", int)
+    c2 = EqualCallable("same", str)
+    assert c1 == c2 and c1 is not c2
+
+    config = ConfigDict(strict=True)
+    assert pydantic_utils.validate_function_args(c1, config, 1) == {"value": 1}
+    assert pydantic_utils.validate_function_args(c2, config, "hello") == {
+        "value": "hello"
+    }
+    with pytest.raises(ValidationError):
+        pydantic_utils.validate_function_args(c1, config, "hello")
+    with pytest.raises(ValidationError):
+        pydantic_utils.validate_function_args(c2, config, 1)
