@@ -640,6 +640,57 @@ def test_password_change_check_rejects_stale_user_tokens():
     )
 
 
+def test_authenticate_device_rejects_inactive_user_without_activation(
+    monkeypatch,
+):
+    """Ensure deactivated users cannot exchange a verified device code."""
+    from zenml.enums import OAuthDeviceStatus
+    from zenml.zen_server.exceptions import OAuthError
+
+    client_id = uuid4()
+    updated_calls = []
+    inactive_user = SimpleNamespace(id=uuid4(), active=False)
+    device = SimpleNamespace(
+        id=uuid4(),
+        client_id=client_id,
+        status=OAuthDeviceStatus.VERIFIED,
+        expires=datetime.utcnow() + timedelta(minutes=10),
+        user=inactive_user,
+        failed_auth_attempts=0,
+        trusted_device=False,
+        verify_device_code=lambda code: code == "valid-code",
+    )
+
+    store = SimpleNamespace(
+        get_internal_authorized_device=lambda **kwargs: device,
+        update_internal_authorized_device=lambda **kwargs: (
+            updated_calls.append(kwargs) or device
+        ),
+    )
+    config = SimpleNamespace(
+        max_failed_device_auth_attempts=5,
+        jwt_token_expire_minutes=60,
+        device_expiration_minutes=60,
+        trusted_device_expiration_minutes=120,
+    )
+    monkeypatch.setattr(auth, "zen_store", lambda: store)
+    monkeypatch.setattr(auth, "server_config", lambda: config)
+
+    with pytest.raises(OAuthError) as exc_info:
+        auth.authenticate_device(client_id=client_id, device_code="valid-code")
+
+    assert exc_info.value.error == "access_denied"
+    assert updated_calls == []
+
+    # Invalid device code does not leak account state before verification.
+    with pytest.raises(OAuthError) as bad_code_exc:
+        auth.authenticate_device(client_id=client_id, device_code="wrong-code")
+
+    assert bad_code_exc.value.error == "access_denied"
+    assert "invalid device code" in bad_code_exc.value.error_description
+    assert len(updated_calls) == 1
+
+
 def test_password_change_check_allows_fresh_user_tokens():
     """Ensure user JWTs issued after a password change are valid."""
     password_changed_at = datetime.utcnow()
