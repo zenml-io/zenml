@@ -237,8 +237,8 @@ examples/hydra_config_management/
 ## Further Reading
 
 - **Hydra Documentation**: [hydra.cc](https://hydra.cc)
-- **ZenML Pipelines**: [docs.zenml.io/how-to/build-pipelines](https://docs.zenml.io/how-to/build-pipelines)
-- **ZenML Metadata**: [docs.zenml.io/how-to/metadata](https://docs.zenml.io/how-to/metadata)
+- **ZenML Pipelines**: [docs.zenml.io/concepts/steps_and_pipelines](https://docs.zenml.io/concepts/steps_and_pipelines)
+- **ZenML Metadata**: [docs.zenml.io/concepts/metadata](https://docs.zenml.io/concepts/metadata)
 
 ## Need Help?
 

@@ -345,9 +345,9 @@ This can happen if you modified the search space choices between runs. Since stu
 
 ## Further Reading
 
-- **ZenML Dynamic Pipelines**: [docs.zenml.io/how-to/dynamic-pipelines](https://docs.zenml.io/how-to/dynamic-pipelines)
+- **ZenML Dynamic Pipelines**: [docs.zenml.io/concepts/steps_and_pipelines/dynamic_pipelines](https://docs.zenml.io/concepts/steps_and_pipelines/dynamic_pipelines)
 - **Hyperparameter Tuning Guide**: [docs.zenml.io/user-guides/tutorial/hyper-parameter-tuning](https://docs.zenml.io/user-guides/tutorial/hyper-parameter-tuning)
-- **Resource Pools**: [docs.zenml.io/how-to/resource-pools](https://docs.zenml.io/how-to/resource-pools)
+- **Resource Pools**: [docs.zenml.io/pro/core-concepts/resource-pools](https://docs.zenml.io/pro/core-concepts/resource-pools)
 - **Optuna Documentation**: [optuna.readthedocs.io](https://optuna.readthedocs.io)
 
 ## Need Help?

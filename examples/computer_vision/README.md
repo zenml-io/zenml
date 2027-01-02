@@ -139,7 +139,7 @@ This example includes a `FiftyOneAnnotator` class that encapsulates all FiftyOne
 
 ### **Custom Materializers**
 
-This example features a [custom ZenML materializer](https://docs.zenml.io/how-to/types-and-materializers/materializers) for YOLO models that handles model weight serialization and artifact versioning, ensuring seamless model tracking across pipeline runs. ZenML automatically manages and version-controls model artifacts, making them accessible throughout your pipeline lifecycle.
+This example features a [custom ZenML materializer](https://docs.zenml.io/concepts/artifacts/materializers) for YOLO models that handles model weight serialization and artifact versioning, ensuring seamless model tracking across pipeline runs. ZenML automatically manages and version-controls model artifacts, making them accessible throughout your pipeline lifecycle.
 
 - 📖 [ZenML Materializers Documentation](https://docs.zenml.io/concepts/artifacts/materializers)
 - 📄 [View YOLO model materializer code](./materializers/ultralytics_materializer.py)

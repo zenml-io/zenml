@@ -143,5 +143,4 @@ def analyze_weather(weather_data: Dict) -> Dict[str, Any]:
 - [Pipeline Deployments Guide](https://docs.zenml.io/how-to/deployment/deployment)
 - [Pipeline Hooks](https://docs.zenml.io/how-to/steps-pipelines/advanced_features#pipeline-and-step-hooks)
 - [Custom Steps Guide](https://docs.zenml.io/how-to/steps-pipelines/steps_and_pipelines)
-- [OpenAI Integration](https://docs.zenml.io/integrations/openai)
 - [Related Example: Classical ML Deployment](../deploying_ml_model/README.md)

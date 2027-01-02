@@ -144,7 +144,7 @@ def support_agent(text: str, use_classifier: bool):
     return response
 ```
 
-The magic happens in the init hook (learn more about [ZenML hooks](https://docs.zenml.io/how-to/pipeline-development/use-pipeline-step-hooks)):
+The magic happens in the init hook (learn more about [ZenML hooks](https://docs.zenml.io/concepts/steps_and_pipelines/hooks)):
 ```python
 def on_init_hook():
     # Find artifact tagged "production"

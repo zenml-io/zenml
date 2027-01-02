@@ -32,7 +32,7 @@ markdown report on the dashboard.
 
 ## Prereqs
 
-Before running anything, you need an **active ZenML stack with a Modal Sandbox component registered** — see the [Modal sandbox docs](https://docs.zenml.io/component-guide/sandboxes/modal) for registration details:
+Before running anything, you need an **active ZenML stack with a Modal Sandbox component registered** — see the [Modal sandbox docs](https://docs.zenml.io/stacks/stack-components/sandboxes/modal) for registration details:
 
 ```bash
 zenml sandbox register modal-sb --flavor=modal
