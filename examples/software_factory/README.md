@@ -67,7 +67,7 @@ zenml sandbox register agent-sandbox --flavor=docker
 zenml stack update --sandbox agent-sandbox
 ```
 
-Use `--flavor=kubernetes` (with `--kubernetes_namespace=...` and a service connector) or `--flavor=modal` in the same way. See the [sandbox flavors](https://docs.zenml.io/component-guide/sandboxes) for their options. The containerized flavors (Docker, Kubernetes, Modal) support `attach(...)`, so one sandbox session is shared across the steps of a run.
+Use `--flavor=kubernetes` (with `--kubernetes_namespace=...` and a service connector) or `--flavor=modal` in the same way. See the [sandbox flavors](https://docs.zenml.io/stacks/stack-components/sandboxes) for their options. The containerized flavors (Docker, Kubernetes, Modal) support `attach(...)`, so one sandbox session is shared across the steps of a run.
 
 `run.py --sandbox-image <image>` puts the image into the pipeline settings under the key `sandbox:<component name>`, and `snapshot.yaml` carries the same setting for snapshots. Replace `agent-sandbox` in `snapshot.yaml` with the name of your sandbox component. The key must name a component of the stack the snapshot is created for. Settings for a component that is not in the stack are dropped with a warning, and the sandbox then runs the image configured on the component itself, which has none of the tools.
 
@@ -201,7 +201,7 @@ The dashboard's snapshot page offers the same run dialog with editable parameter
 
 ### Start runs from GitHub issues or Slack
 
-On ZenML Pro, [webhooks](https://docs.zenml.io/getting-started/zenml-pro/webhooks) receive signed deliveries from GitHub, Slack, ClickUp or any custom system, and [webhook triggers](https://docs.zenml.io/getting-started/zenml-pro/triggers#webhook-triggers) start the attached snapshot when a delivery matches. A trigger starts the snapshot with the parameters stored in it, so create a second snapshot with `issue: ""` for the trigger and keep the one with the example issue for the run dialog. The `issue_from_event` step then reads the issue from the delivery: title and body of a GitHub issue, the text of a Slack message or app mention, or the text of the message an emoji reaction was added to.
+On ZenML Pro, [webhooks](https://docs.zenml.io/pro/core-concepts/webhooks) receive signed deliveries from GitHub, Slack, ClickUp or any custom system, and [webhook triggers](https://docs.zenml.io/pro/core-concepts/triggers#webhook-triggers) start the attached snapshot when a delivery matches. A trigger starts the snapshot with the parameters stored in it, so create a second snapshot with `issue: ""` for the trigger and keep the one with the example issue for the run dialog. The `issue_from_event` step then reads the issue from the delivery: title and body of a GitHub issue, the text of a Slack message or app mention, or the text of the message an emoji reaction was added to.
 
 Run the pipeline whenever an issue labeled `agent` is opened:
 
@@ -256,7 +256,7 @@ If a run starts but the step fails to read the message, the bot token lacks `cha
 curl -s -D - -o /dev/null -H "Authorization: Bearer xoxb-..." https://slack.com/api/auth.test | grep x-oauth-scopes
 ```
 
-An `app_mention` target works the same way without the extra scope, since the mention carries its text. ClickUp task events only carry ids, extend `issue_from_webhook_body` in `factory_utils.py` with a ClickUp API call in the same way as the Slack reaction. The [webhook trigger docs](https://docs.zenml.io/getting-started/zenml-pro/triggers#webhook-triggers) describe the filters of each provider. On an OSS server, use the REST API or the Python client shown above from your own webhook handler.
+An `app_mention` target works the same way without the extra scope, since the mention carries its text. ClickUp task events only carry ids, extend `issue_from_webhook_body` in `factory_utils.py` with a ClickUp API call in the same way as the Slack reaction. The [webhook trigger docs](https://docs.zenml.io/pro/core-concepts/triggers#webhook-triggers) describe the filters of each provider. On an OSS server, use the REST API or the Python client shown above from your own webhook handler.
 
 ## 🏗️ What's Inside
 
@@ -351,9 +351,9 @@ Agent used claude-sonnet-5 for 12 turns, 41 input / 3120 output tokens, $0.42, 9
 
 ## 📚 Learn More
 
-- [Sandboxes](https://docs.zenml.io/component-guide/sandboxes)
+- [Sandboxes](https://docs.zenml.io/stacks/stack-components/sandboxes)
 - [Wait for external input and resume](https://docs.zenml.io/how-to/steps-pipelines/wait_resume)
 - [Snapshots](https://docs.zenml.io/how-to/snapshots/snapshots)
 - [Hooks](https://docs.zenml.io/how-to/steps-pipelines/hooks)
 - [Dynamic pipelines](https://docs.zenml.io/how-to/steps-pipelines/dynamic_pipelines)
-- [Metadata](https://docs.zenml.io/how-to/metadata/metadata)
+- [Metadata](https://docs.zenml.io/concepts/metadata)
