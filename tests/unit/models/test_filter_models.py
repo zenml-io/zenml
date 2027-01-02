@@ -501,13 +501,69 @@ def test_str_filter_escapes_sql_like_wildcards() -> None:
 
         def _query(expr: str) -> list[str]:
             model = SomeFilterModel(str_field=expr)
-            cond = model.list_of_filters[0].generate_query_conditions_from_column(
-                items.c.name
+            cond = model.list_of_filters[
+                0
+            ].generate_query_conditions_from_column(items.c.name)
+            return list(
+                conn.execute(select(items.c.name).where(cond)).scalars()
             )
-            return list(conn.execute(select(items.c.name).where(cond)).scalars())
 
         assert _query("contains:%") == ["100%_ready"]
         assert _query("notcontains:%") == ["plain_text", "plain"]
         assert _query("contains:_") == ["100%_ready", "plain_text"]
         assert _query("startswith:100%") == ["100%_ready"]
         assert _query("endswith:_ready") == ["100%_ready"]
+
+
+def test_str_filter_pattern_ops_coerce_non_string_values() -> None:
+    """Test that StrFilter coerces non-string values before autoescape."""
+    from uuid import UUID
+
+    from sqlalchemy import (
+        Column,
+        MetaData,
+        String,
+        Table,
+        create_engine,
+        select,
+    )
+
+    from zenml.models.v2.base.filter import StrFilter
+
+    sample_uuid = UUID("12345678-1234-5678-1234-567812345678")
+    metadata = MetaData()
+    items = Table(
+        "items",
+        metadata,
+        Column("name", String, primary_key=True),
+    )
+    engine = create_engine("sqlite:///:memory:")
+    metadata.create_all(engine)
+
+    with engine.begin() as conn:
+        conn.execute(
+            items.insert(),
+            [
+                {"name": "100_alpha"},
+                {"name": "beta_100"},
+                {"name": str(sample_uuid)},
+            ],
+        )
+
+        def _query(op: GenericFilterOps, value: object) -> list[str]:
+            filt = StrFilter(column="name", operation=op, value=value)
+            cond = filt.generate_query_conditions_from_column(items.c.name)
+            return list(
+                conn.execute(select(items.c.name).where(cond)).scalars()
+            )
+
+        assert _query(GenericFilterOps.CONTAINS, 100) == [
+            "100_alpha",
+            "beta_100",
+        ]
+        assert _query(GenericFilterOps.NOT_CONTAINS, 100) == [str(sample_uuid)]
+        assert _query(GenericFilterOps.STARTSWITH, 100) == ["100_alpha"]
+        assert _query(GenericFilterOps.ENDSWITH, 100) == ["beta_100"]
+        assert _query(GenericFilterOps.CONTAINS, sample_uuid) == [
+            str(sample_uuid)
+        ]

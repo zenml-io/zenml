@@ -316,17 +316,16 @@ class StrFilter(Filter):
             return self._handle_not_oneof(column, is_json_encoded)
 
         # Handle pattern matching operations
-        if self.operation == GenericFilterOps.CONTAINS:
-            return column.contains(self.value, autoescape=True)
-
-        if self.operation == GenericFilterOps.NOT_CONTAINS:
-            escaped = (
-                str(self.value)
-                .replace("/", "//")
-                .replace("%", "/%")
-                .replace("_", "/_")
+        if self.operation in {
+            GenericFilterOps.CONTAINS,
+            GenericFilterOps.NOT_CONTAINS,
+        }:
+            condition = column.contains(str(self.value), autoescape=True)
+            return (
+                ~condition
+                if self.operation == GenericFilterOps.NOT_CONTAINS
+                else condition
             )
-            return column.not_like(f"%{escaped}%", escape="/")
 
         if self.operation == GenericFilterOps.STARTSWITH:
             return self._handle_startswith(column, is_json_encoded)
@@ -454,13 +453,14 @@ class StrFilter(Filter):
         """
         from sqlalchemy import or_
 
+        value = str(self.value)
         if is_json_encoded:
             return or_(
-                column.startswith(self.value, autoescape=True),
-                column.startswith(f'"{self.value}', autoescape=True),
+                column.startswith(value, autoescape=True),
+                column.startswith(f'"{value}', autoescape=True),
             )
         else:
-            return column.startswith(self.value, autoescape=True)
+            return column.startswith(value, autoescape=True)
 
     def _handle_endswith(self, column: Any, is_json_encoded: bool) -> Any:
         """Handle the ENDSWITH operation.
@@ -474,13 +474,14 @@ class StrFilter(Filter):
         """
         from sqlalchemy import or_
 
+        value = str(self.value)
         if is_json_encoded:
             return or_(
-                column.endswith(self.value, autoescape=True),
-                column.endswith(f'{self.value}"', autoescape=True),
+                column.endswith(value, autoescape=True),
+                column.endswith(f'{value}"', autoescape=True),
             )
         else:
-            return column.endswith(self.value, autoescape=True)
+            return column.endswith(value, autoescape=True)
 
     def _handle_not_equals(self, column: Any, is_json_encoded: bool) -> Any:
         """Handle the NOT_EQUALS operation.
